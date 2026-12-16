@@ -55,7 +55,7 @@ export function reportView(rid: number) {
   const r = get("SELECT r.*, s.name scenario FROM reports r JOIN scenarios s ON s.id=r.scenario_id WHERE r.id=?", rid);
   if (!r) return null;
   const latest = get("SELECT id, ref, version_no FROM reports WHERE scenario_id=? ORDER BY version_no DESC LIMIT 1", r.scenario_id);
-  return { ...r, snapshot: J(r.snapshot), latest_ref: latest.ref, newer_version_available: latest.version_no > r.version_no };
+  return { ...r, snapshot: J(r.snapshot), latest_id: latest.id, latest_ref: latest.ref, newer_version_available: latest.version_no > r.version_no };
 }
 
 /** Everything tagged to a claim: notes (claim + whole-dispute, not set aside), linked evidence, reports used. */

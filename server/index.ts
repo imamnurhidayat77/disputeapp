@@ -171,6 +171,30 @@ app.get("/api/cases", (req: Req, res) => {
     FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=? ORDER BY COALESCE(last_activity, c.created_at) DESC`, req.user.id)
     .map((c) => ({ ...c, parties: J(c.parties, []) })));
 });
+// Home: what needs attention across every case the user is on, plus recent activity.
+app.get("/api/home", (req: Req, res) => {
+  const cases = all(`SELECT c.id, c.title, c.reference, m.role FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=?`, req.user.id);
+  const todo: any[] = [];
+  for (const k of cases) {
+    const libs = all("SELECT library, COUNT(*) n FROM documents WHERE case_id=? AND review_status!='reviewed' GROUP BY library ORDER BY n DESC", k.id);
+    const unreviewed = libs.reduce((n, l) => n + l.n, 0);
+    if (unreviewed) todo.push({ kind: "review", case_id: k.id, case_title: k.title, n: unreviewed, to: `library/${libs[0].library}` });
+    for (const cl of all("SELECT id, ref, title, status FROM claims WHERE case_id=? ORDER BY sort_order", k.id)) {
+      if (cl.status !== "approved") { todo.push({ kind: "claim", case_id: k.id, case_title: k.title, claim_id: cl.id, ref: cl.ref, title: cl.title, status: cl.status }); continue; }
+      const v = get("SELECT inputs FROM claim_versions WHERE claim_id=? ORDER BY version_no DESC LIMIT 1", cl.id);
+      const changes = v ? sourceChanges(J(v.inputs)) : [];
+      if (changes.length) todo.push({ kind: "stale", case_id: k.id, case_title: k.title, claim_id: cl.id, ref: cl.ref, title: cl.title, n: changes.length });
+    }
+    const lastApproval = get("SELECT MAX(v.approved_at) at FROM claim_versions v JOIN claims c ON c.id=v.claim_id WHERE c.case_id=?", k.id).at;
+    const lastPack = get("SELECT MAX(issued_at) at FROM packs WHERE case_id=?", k.id).at;
+    if (lastApproval && (!lastPack || lastApproval > lastPack)) todo.push({ kind: "pack", case_id: k.id, case_title: k.title, first: !lastPack });
+  }
+  const ids = cases.map((k) => k.id);
+  const activity = ids.length ? all(`SELECT a.id, a.case_id, a.action, a.detail, a.at, u.name, c.title case_title FROM audit a LEFT JOIN users u ON u.id=a.user_id JOIN cases c ON c.id=a.case_id
+    WHERE a.case_id IN (${ids.map(() => "?").join(",")}) ORDER BY a.id DESC LIMIT 15`, ...ids) : [];
+  res.json({ cases: cases.length, todo, activity });
+});
+
 app.post("/api/cases", (req: Req, res) => {
   const b = req.body;
   if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Enter a case title.");
@@ -199,6 +223,12 @@ app.get("/api/cases/:cid", (req: Req, res) => {
       approved: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND status='approved'", c.id).n,
       reports: get("SELECT COUNT(*) n FROM reports WHERE case_id=?", c.id).n,
       packs: get("SELECT COUNT(*) n FROM packs WHERE case_id=?", c.id).n,
+      fin_claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND remedy_type!='non_financial'", c.id).n,
+      transactions: get("SELECT COUNT(*) n FROM transactions WHERE case_id=?", c.id).n,
+      stale: all(`SELECT (SELECT inputs FROM claim_versions v WHERE v.claim_id=k.id ORDER BY version_no DESC LIMIT 1) inputs FROM claims k WHERE k.case_id=? AND k.status='approved'`, c.id)
+        .filter((r) => r.inputs && sourceChanges(J(r.inputs)).length).length,
+      pack_outdated: !!get(`SELECT 1 x FROM claim_versions v JOIN claims k ON k.id=v.claim_id WHERE k.case_id=?
+        AND v.approved_at > COALESCE((SELECT MAX(issued_at) FROM packs WHERE case_id=?), '')`, c.id, c.id),
     },
   });
 });
@@ -530,6 +560,22 @@ app.patch("/api/claims/:id", (req: Req, res) => {
   const status = f.some((k) => k in b && k !== "title") && c.status === "approved" ? "in_review" : c.status;
   run(`UPDATE claims SET ${f.map((k) => `${k}=?`).join(", ")}, status=?, updated_at=datetime('now') WHERE id=?`, ...vals, status, c.id);
   res.json({ ok: true });
+});
+
+// Move the claim amount to the latest run of the report it cites (same line), e.g. FR-2 v1 -> FR-2 v2.
+app.post("/api/claims/:id/use-latest-report", (req: Req, res) => {
+  const c = caseOf.claim(req.params.id); need(req, c, true);
+  const claim = get("SELECT * FROM claims WHERE id=?", req.params.id);
+  const rep = claim.amount_report_id && reportView(claim.amount_report_id);
+  if (!rep || !rep.newer_version_available) fail(400, "The claim already cites the latest report version.");
+  const latest = reportView(rep.latest_id)!;
+  const key = claim.amount_result_key || "result";
+  const line = (latest.snapshot.calculation || []).find((l: any) => l.key === key);
+  const amount = line ? line.value : latest.result;
+  run(`UPDATE claims SET amount_report_id=?, amount_result_key=?, amount=?, status=CASE WHEN status='approved' THEN 'in_review' ELSE status END, updated_at=datetime('now') WHERE id=?`,
+    latest.id, line ? key : "result", amount, claim.id);
+  audit(c, req.user.id, "claim.update", { claim: claim.id, report: latest.ref });
+  res.json({ ok: true, ref: latest.ref, amount });
 });
 
 app.post("/api/claims/:id/summarise", async (req: Req, res) => {

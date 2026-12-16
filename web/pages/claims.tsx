@@ -1,4 +1,5 @@
-import { useConfirm, Modal, Button, Field, Input, Select } from "../ui";
+import { Help } from "../ui";
+import { useConfirm, Modal, Button, Field, Input, Select, useToast } from "../ui";
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, money, label, fmtDateTime } from "../api";
@@ -81,6 +82,7 @@ export function CitedText({ text, evidence, reports }: { text: string; evidence:
 }
 
 export function ClaimBuilder() {
+  const toast = useToast();
   const { id } = useParams();
   const { kase, reload: reloadCase } = useCase();
   const [c, reload, loadErr] = useLoad<any>(() => api(`/claims/${id}`), [id]);
@@ -89,6 +91,25 @@ export function ClaimBuilder() {
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
   if (!c) return <div className="pad muted">Loading…</div>;
   const refresh = () => { reload(); reloadCase(); };
+  const write = canWrite(kase.role);
+  const amountRep = c.reports.find((r: any) => r.id === c.amount_report_id);
+  const staleRep = amountRep?.newer_version_available ? amountRep : null;
+  const useLatest = async () => {
+    try { const r = await api(`/claims/${c.id}/use-latest-report`, { method: "POST" }); toast(`Amount now cites ${r.ref}: ${money(r.amount)}.`); refresh(); }
+    catch (x: any) { toast(x.message, "bad"); }
+  };
+  // Where to go next: switch to the right tab and bring the right section into view.
+  const goTo = (t: string, heading?: string) => {
+    setTab(t);
+    if (heading) setTimeout(() => [...document.querySelectorAll<HTMLElement>(".h3")].find((h) => h.textContent?.startsWith(heading))?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
+  const stale = c.changes_since_approval.length > 0;
+  const next = c.status === "approved" && !stale ? null
+    : stale ? { text: "Sources changed since approval. Review the changes, redraft if needed, then approve again.", cta: "Review in AI drafting", go: () => goTo("ai", "Step 1") }
+    : !c.summary_run && !c.summary ? { text: "Start by letting AI summarise the evidence and notes linked to this claim, or write the sections yourself on the Claim tab.", cta: "Summarise with AI", go: () => goTo("ai", "Step 1") }
+    : c.summary_run && !c.confirm_run ? { text: "Check what the AI summarised and confirm which evidence, notes and report the draft may use.", cta: "Confirm the inputs", go: () => goTo("ai", "Step 2") }
+    : c.confirm_run && !c.draft_run ? { text: "Inputs are confirmed. Let AI draft the four sections.", cta: "Draft the claim", go: () => goTo("ai", "Step 3") }
+    : { text: "Read the amount, summary, detail and evidence on the Claim tab, adjust anything, then approve.", cta: "Review and approve", go: () => { goTo("claim"); setTimeout(() => document.querySelector(".sticky-actions")?.scrollIntoView({ behavior: "smooth", block: "end" }), 60); } };
   const steps = [
     ["Summarised", !!c.summary_run], ["Inputs confirmed", !!c.confirm_run], ["Drafted", !!c.draft_run], ["Approved", c.versions.length > 0],
   ] as const;
@@ -108,9 +129,25 @@ export function ClaimBuilder() {
       <ol className="stepper" aria-label="Claim progress">
         {steps.map(([t, done]) => <li key={t} className={done ? "done" : ""}>{done && <Check size={13} />}{t}</li>)}
       </ol>
-      {c.changes_since_approval.length > 0 && (
+      {next && write && (
+        <div className="nextbar">
+          <div><span className="nextlabel">Next step</span><span>{next.text}</span></div>
+          <button onClick={next.go}>{next.cta}</button>
+        </div>
+      )}
+      {stale && (
         <div className="notice"><b><Alert size={15} /> Source material changed since approved version {c.versions[0].version_no}.</b> Review these before redrafting or approving again:
-          <ul>{c.changes_since_approval.map((x: string) => <li key={x}>{x}</li>)}</ul></div>
+          <ul>{c.changes_since_approval.map((x: string) => <li key={x}>{x}</li>)}</ul>
+          {write && <div className="row gap wrap mt">
+            {staleRep && <button className="sm" onClick={useLatest}>Use {staleRep.latest_ref} for the amount</button>}
+            <button className="secondary sm" onClick={() => goTo("ai", "Step 1")}>Redraft with AI</button>
+            <button className="secondary sm" onClick={() => goTo("claim")}>Edit the claim</button>
+          </div>}
+        </div>
+      )}
+      {!stale && staleRep && write && (
+        <div className="notice row between gap wrap"><span><Alert size={15} /> The amount cites {staleRep.ref}, but the scenario has been re-run: {staleRep.latest_ref} is available.</span>
+          <button className="sm" onClick={useLatest}>Use {staleRep.latest_ref}</button></div>
       )}
       <div className="tabs" role="tablist">
         {[["claim", "Claim"], ["ai", "AI drafting"], ["inputs", `Evidence (${c.evidence.length}) & notes (${c.notes.length})`], ["versions", `Approved versions (${c.versions.length})`]].map(([k, l]) => (
@@ -186,8 +223,8 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
         <div className="grid3">
           <label className="block">Remedy<select disabled={!write} value={f.remedy_type} onChange={set("remedy_type")}><option value="financial">Financial</option><option value="non_financial">Non-financial</option><option value="both">Financial + non-financial</option></select></label>
           {fin && <label className="block">Amount sought (NZD)<input disabled={!write} type="number" step="0.01" min="0" inputMode="decimal" value={f.amount ?? ""} onChange={set("amount")} /></label>}
-          {fin && <label className="block">Amount status<select disabled={!write} value={f.amount_status} onChange={set("amount_status")}><option value="provisional">Provisional</option><option value="confirmed">Confirmed</option></select></label>}
-          {fin && <label className="block">Calculated in<select disabled={!write} value={f.amount_report_id ?? ""} onChange={(e) => { const r = c.reports.find((x: any) => x.id === Number(e.target.value)); setF({ ...f, amount_report_id: e.target.value, amount_result_key: "result", amount: r ? r.result : f.amount }); setDirty(true); }}><option value="">Not linked to a report</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref} ({r.scenario})</option>)}</select></label>}
+          {fin && <label className="block">Amount status<Help>Provisional: the figure may still change (e.g. interest still running). Confirmed: the final figure you are claiming.</Help><select disabled={!write} value={f.amount_status} onChange={set("amount_status")}><option value="provisional">Provisional</option><option value="confirmed">Confirmed</option></select></label>}
+          {fin && <label className="block">Calculated in<Help>The financial report the amount comes from. Linking it lets the pack cite the exact calculation, and warns you if the report is re-run.</Help><select disabled={!write} value={f.amount_report_id ?? ""} onChange={(e) => { const r = c.reports.find((x: any) => x.id === Number(e.target.value)); setF({ ...f, amount_report_id: e.target.value, amount_result_key: "result", amount: r ? r.result : f.amount }); setDirty(true); }}><option value="">Not linked to a report</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref} ({r.scenario})</option>)}</select></label>}
           {fin && rep && <label className="block">Report line<select disabled={!write} value={f.amount_result_key ?? "result"} onChange={(e) => { const l = rep.snapshot.calculation.find((x: any) => x.key === e.target.value); setF({ ...f, amount_result_key: e.target.value, amount: l ? l.value : f.amount }); setDirty(true); }}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.label}: {money(l.value)}</option>)}</select></label>}
         </div>
         {fin && !c.reports.length && <div className="hint">Tip: run a <Link to={`/cases/${kase.id}/scenarios`}>financial scenario</Link> and link the amount to its report so the figure is traceable.</div>}
@@ -195,7 +232,7 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
         {fin && <label className="block">How it was calculated<textarea disabled={!write} rows={2} value={f.amount_basis ?? ""} onChange={set("amount_basis")} /></label>}
         <label className="block">Outcome sought{f.remedy_type !== "financial" ? " (including non-financial remedies)" : ""}<textarea disabled={!write} rows={2} value={f.remedy_text ?? ""} onChange={set("remedy_text")} /></label>
         <div className="grid3">
-          <label className="block">Relationship to other claims<select disabled={!write} value={f.relation_type} onChange={set("relation_type")}><option value="independent">Independent (adds to the total)</option><option value="overlaps">Overlaps with another claim</option><option value="alternative">Alternative to another claim</option></select></label>
+          <label className="block">Relationship to other claims<Help>Independent claims add up to the total. Overlapping or alternative claims cover the same money another way, so they are not added again.</Help><select disabled={!write} value={f.relation_type} onChange={set("relation_type")}><option value="independent">Independent (adds to the total)</option><option value="overlaps">Overlaps with another claim</option><option value="alternative">Alternative to another claim</option></select></label>
           {f.relation_type !== "independent" && <>
             <label className="block">Which claim<select disabled={!write} value={f.relation_claim_id ?? ""} onChange={set("relation_claim_id")}><option value="">Choose…</option>{kase.claims.filter((x: any) => x.id !== c.id).map((x: any) => <option key={x.id} value={x.id}>{x.ref} {x.title}</option>)}</select></label>
             <label className="block">How they relate<input disabled={!write} value={f.relation_note ?? ""} onChange={set("relation_note")} /></label>
@@ -291,7 +328,7 @@ function AiFlow({ c, onChange, goClaim }: { c: any; onChange: () => void; goClai
       </section>
 
       <section className={`card ${s ? "" : "disabled"}`}>
-        <div className="h3">Step 2 · Confirm</div>
+        <div className="h3">Step 2 · Confirm<Help>Check and adjust what the AI summarised: the position, the arguments, and which evidence, notes and report it may use. The draft in step 3 uses only what you confirm here.</Help></div>
         <div className="small muted">Edit the summary, choose the principal and any alternative argument, and approve the exact notes, evidence and report versions the draft may use.</div>
         {c.changes_since_confirm.length > 0 && <div className="notice small"><Alert /> Since your last confirmation: {c.changes_since_confirm.join(" ")}</div>}
         <label className="block">Confirmed summary<textarea disabled={!write} rows={4} value={conf.summary} onChange={(e) => setConf({ ...conf, summary: e.target.value })} /></label>

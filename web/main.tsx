@@ -1,9 +1,9 @@
 import React, { useCallback, useContext, useEffect, useState } from "react";
-import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Grid } from "./icons";
+import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Grid, Inbox, Plus, ChevronsUpDown } from "./icons";
 import { SignIn, Setup, Account, Users as UsersPage } from "./pages/account";
 import { useLoad, MeCtx, CaseCtx, type Me } from "./shared";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Routes, Route, NavLink, Link, Outlet, useParams, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, NavLink, Link, Outlet, Navigate, useNavigate, useParams, useLocation } from "react-router-dom";
 import { api, LIBS } from "./api";
 import "./styles.css";
 import { CaseList, CaseHome, Members } from "./pages/cases";
@@ -14,6 +14,7 @@ import { Financial, ReportView, ScenarioPage } from "./pages/financial";
 import { Claims, ClaimBuilder } from "./pages/claims";
 import { Packs } from "./pages/packs";
 import { Gallery } from "./pages/gallery";
+import { HomePage } from "./pages/home";
 import { DialogProvider, ToastProvider } from "./ui";
 
 const PAGE: Record<string, string> = {
@@ -45,8 +46,80 @@ async function signOut() {
   location.assign("/");
 }
 
-/** App frame: light sidebar, breadcrumb top bar, content column. */
-function Frame({ nav, crumbs, title, note, children }: { nav?: React.ReactNode; crumbs: React.ReactNode[]; title: string; note?: React.ReactNode; children: React.ReactNode }) {
+const LAST_CASE = "lastCase";
+const lastCase = () => Number(localStorage.getItem(LAST_CASE)) || 0;
+
+/** Sidebar navigation for one case, in the order the work is done. */
+function CaseNav({ kase }: { kase: any }) {
+  const cid = kase.id;
+  const n = (k: string) => (kase.counts[k] ? <span className="count">{kase.counts[k]}</span> : null);
+  const c = (v: number) => <span className="count">{v}</span>;
+  return (
+    <>
+      <NavLink to={`/cases/${cid}`} end><Home />Case overview</NavLink>
+      <div className="navhead"><span className="stepno">1</span>Collect documents</div>
+      {["correspondence", "contracts", "legal", "reports", "financial"].map((l) => {
+        const Ic = LIB_ICON[l];
+        return <NavLink key={l} to={`/cases/${cid}/library/${l}`}><Ic />{LIBS[l]} {n(l)}</NavLink>;
+      })}
+      <div className="navhead"><span className="stepno">2</span>Build the case</div>
+      <NavLink to={`/cases/${cid}/evidence`}><Highlighter />Evidence register {c(kase.stats.evidence)}</NavLink>
+      <NavLink to={`/cases/${cid}/strategy`}><Lightbulb />Strategy &amp; Ideas {n("strategy")}</NavLink>
+      <NavLink to={`/cases/${cid}/scenarios`}><Chart />Financial scenarios {c(kase.stats.reports)}</NavLink>
+      <div className="navhead"><span className="stepno">3</span>Write claims</div>
+      <NavLink to={`/cases/${cid}/claims`}><PenLine />Claims {c(kase.stats.claims)}</NavLink>
+      <div className="navhead"><span className="stepno">4</span>Issue</div>
+      <NavLink to={`/cases/${cid}/packs`}><Package />Dispute pack {c(kase.stats.packs)}</NavLink>
+      <div className="navhead">Case settings</div>
+      <NavLink to={`/cases/${cid}/members`}><Users />Access &amp; permissions</NavLink>
+    </>
+  );
+}
+
+/** Dropdown at the top of the sidebar: which case you are in, and a quick way to switch. */
+function CaseSwitcher({ current, cases }: { current: any | null; cases: any[] | null }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const box = React.useRef<HTMLDivElement>(null);
+  const nav = useNavigate();
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  const list = (cases || []).filter((c) => !q || `${c.title} ${c.reference || ""}`.toLowerCase().includes(q.toLowerCase()));
+  const go = (to: string) => { setOpen(false); setQ(""); nav(to); };
+  return (
+    <div className="switcher" ref={box} onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}>
+      <button type="button" className="switcher-btn" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="switcher-label">Case</span>
+        <span className="switcher-name">{current ? current.title : cases && cases.length ? "Choose a case" : "No case yet"}</span>
+        <ChevronsUpDown size={15} />
+      </button>
+      {open && (
+        <div className="switcher-menu" role="listbox" aria-label="Switch case">
+          {(cases?.length || 0) > 6 && <input className="switcher-search" autoFocus placeholder="Find a case" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a case" />}
+          <div className="switcher-list">
+            {list.map((c) => (
+              <button type="button" role="option" aria-selected={current?.id === c.id} key={c.id} className={current?.id === c.id ? "on" : ""} onClick={() => go(`/cases/${c.id}`)}>
+                <span className="sw-title">{c.title}</span><span className="sw-meta">{[c.reference, c.role].filter(Boolean).join(" · ")}</span>
+              </button>
+            ))}
+            {cases && !list.length && <div className="muted small sw-empty">{q ? "No case matches." : "You are not on any case yet."}</div>}
+          </div>
+          <div className="switcher-foot">
+            <button type="button" onClick={() => go("/cases")}><Briefcase size={15} />All cases</button>
+            <button type="button" onClick={() => go("/cases?new=1")}><Plus size={15} />New case</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** App frame: sidebar (home, case switcher, case steps, workspace), breadcrumb top bar, content column. */
+function Frame({ kase, crumbs, title, note, children }: { kase?: any; crumbs: React.ReactNode[]; title: string; note?: React.ReactNode; children: React.ReactNode }) {
   const me = useContext(MeCtx)!;
   const [open, setOpen] = useState(() => localStorage.getItem("sidebar") !== "closed");
   useEffect(() => { document.title = `${title} · Dispute Platform`; }, [title]);
@@ -56,16 +129,24 @@ function Frame({ nav, crumbs, title, note, children }: { nav?: React.ReactNode; 
   const { pathname } = useLocation();
   useEffect(() => setMobileNav(false), [pathname]);
   const toggle = () => (window.matchMedia("(max-width: 800px)").matches ? setMobileNav(!mobileNav) : setOpen(!open));
+  const [cases] = useLoad<any[]>(() => api("/cases"), [kase?.id, kase?.title]);
+  // Outside a case, keep showing the last case's steps so the menu does not appear and disappear.
+  const last = !kase ? lastCase() : 0;
+  const [lastKase] = useLoad<any>(() => (last ? api(`/cases/${last}`).catch(() => null) : Promise.resolve(null)), [last]);
+  const shown = kase || lastKase;
   return (
     <div className={`app ${open ? "" : "collapsed"} ${mobileNav ? "navopen" : ""}`}>
       {mobileNav && <div className="scrim" onClick={() => setMobileNav(false)} aria-hidden="true" />}
       <aside className="side" aria-label="Main navigation">
-        <Link to="/" className="brand"><span className="mark" aria-hidden="true">DP</span>Dispute Platform</Link>
-        <div className="navhead">Platform</div>
-        <NavLink to="/" end><Briefcase />Cases</NavLink>
+        <Link to="/home" className="brand"><span className="mark" aria-hidden="true">DP</span>Dispute Platform</Link>
+        <NavLink to="/home"><Inbox />Home</NavLink>
+        <div className="navgap" />
+        <CaseSwitcher current={shown} cases={cases} />
+        {shown && <CaseNav kase={shown} />}
+        <div className="navhead">Workspace</div>
+        <NavLink to="/cases" end><Briefcase />All cases</NavLink>
         {me.user.is_admin ? <NavLink to="/admin/users"><Users />Users</NavLink> : null}
         {me.user.is_admin ? <NavLink to="/ui"><Grid />UI components</NavLink> : null}
-        {nav}
         <div className="sidefoot">
           <span className={`aistate ${me.ai.enabled ? "ok" : "warn"}`} title={me.ai.enabled ? "" : "Set ANTHROPIC_API_KEY to draft with Claude"}>
             <span className="dot" aria-hidden="true" />{me.ai.enabled ? `AI drafting: ${me.ai.model}` : "AI drafting: offline template"}
@@ -84,7 +165,7 @@ function Frame({ nav, crumbs, title, note, children }: { nav?: React.ReactNode; 
           <button className="iconbtn" onClick={toggle} aria-label="Toggle navigation"><Sidebar /></button>
           <span className="sep" aria-hidden="true" />
           <ol className="crumbs">
-            <li><Link to="/">Dispute Platform</Link></li>
+            <li><Link to="/home">Dispute Platform</Link></li>
             {crumbs.map((c, i) => <li key={i} aria-current={i === crumbs.length - 1 ? "page" : undefined}>{c}</li>)}
           </ol>
           {note && <span className="topnote">{note}</span>}
@@ -95,49 +176,42 @@ function Frame({ nav, crumbs, title, note, children }: { nav?: React.ReactNode; 
   );
 }
 
+const HOME_CRUMB: [string, string][] = [["/account", "Your account"], ["/admin/users", "Users"], ["/ui", "UI components"], ["/cases", "All cases"], ["/home", "Home"]];
 function HomeLayout() {
   const { pathname } = useLocation();
-  const crumb = pathname.startsWith("/account") ? "Your account" : pathname.startsWith("/admin/users") ? "Users" : pathname.startsWith("/ui") ? "UI components" : "Cases";
+  const crumb = HOME_CRUMB.find(([p]) => pathname.startsWith(p))?.[1] || "Home";
   return <Frame crumbs={[crumb]} title={crumb}><Outlet /></Frame>;
+}
+
+/** "/" opens the case you last worked on, your only case, or Home. */
+function Start() {
+  const last = lastCase();
+  const [cases, , err] = useLoad<any[]>(() => (last ? Promise.resolve([]) : api("/cases")), [last]);
+  if (last) return <Navigate to={`/cases/${last}`} replace />;
+  if (err) return <Navigate to="/home" replace />;
+  if (!cases) return <div className="pad muted">Loading…</div>;
+  return <Navigate to={cases.length === 1 ? `/cases/${cases[0].id}` : "/home"} replace />;
 }
 
 function CaseLayout() {
   const { cid } = useParams();
   const { pathname } = useLocation();
   const [kase, reload, err] = useLoad<any>(() => api(`/cases/${cid}`), [cid]);
-  if (err) return <Frame crumbs={["Case"]} title="Case"><div className="pad"><div className="error">{err}</div><Link to="/">Back to your cases</Link></div></Frame>;
+  useEffect(() => {
+    if (kase) localStorage.setItem(LAST_CASE, String(kase.id));
+    else if (err && lastCase() === Number(cid)) localStorage.removeItem(LAST_CASE);
+  }, [kase?.id, err]);
+  if (err) return <Frame crumbs={["Case"]} title="Case"><div className="pad"><div className="error">{err}</div><Link to="/cases">See all your cases</Link></div></Frame>;
   if (!kase) return <Frame crumbs={["Case"]} title="Case"><div className="pad muted">Loading…</div></Frame>;
-  const n = (k: string) => (kase.counts[k] ? <span className="count">{kase.counts[k]}</span> : null);
   const seg = pathname.split("/")[3];
   const lib = seg === "library" ? pathname.split("/")[4] : null;
   const caseLink = <Link to={`/cases/${cid}`}>{kase.title}</Link>;
   const sub = pathname.split("/")[4];
   const formPage = (seg === "strategy" || seg === "scenarios") && sub ? (sub === "new" ? (seg === "strategy" ? "New note" : "New scenario") : "Edit") : null;
   const crumbs = !seg ? [kase.title] : formPage ? [caseLink, <Link to={`/cases/${cid}/${seg}`}>{PAGE[seg]}</Link>, formPage] : [caseLink, lib ? LIBS[lib] : PAGE[seg] || seg];
-  const nav = (
-    <>
-      <div className="case-title">
-        <NavLink to={`/cases/${cid}`} end><Home />Case overview</NavLink>
-        <div className="muted small casemeta">{[kase.reference, `you: ${kase.role}`].filter(Boolean).join(" · ")}</div>
-      </div>
-      <div className="navhead">Libraries</div>
-      {["correspondence", "contracts", "legal", "reports", "financial"].map((l) => {
-        const Ic = LIB_ICON[l];
-        return <NavLink key={l} to={`/cases/${cid}/library/${l}`}><Ic />{LIBS[l]} {n(l)}</NavLink>;
-      })}
-      <NavLink to={`/cases/${cid}/strategy`}><Lightbulb />Strategy &amp; Ideas {n("strategy")}</NavLink>
-      <div className="navhead">Work</div>
-      <NavLink to={`/cases/${cid}/evidence`}><Highlighter />Evidence register <span className="count">{kase.stats.evidence}</span></NavLink>
-      <NavLink to={`/cases/${cid}/scenarios`}><Chart />Financial scenarios <span className="count">{kase.stats.reports}</span></NavLink>
-      <NavLink to={`/cases/${cid}/claims`}><PenLine />Claims <span className="count">{kase.stats.claims}</span></NavLink>
-      <NavLink to={`/cases/${cid}/packs`}><Package />Dispute pack <span className="count">{kase.stats.packs}</span></NavLink>
-      <div className="navhead">Case</div>
-      <NavLink to={`/cases/${cid}/members`}><Users />Access &amp; permissions</NavLink>
-    </>
-  );
   return (
     <CaseCtx.Provider value={{ kase, reload }}>
-      <Frame nav={nav} crumbs={crumbs} title={`${seg ? (lib ? LIBS[lib] : PAGE[seg] || seg) + " · " : ""}${kase.title}`}
+      <Frame kase={kase} crumbs={crumbs} title={`${seg ? (lib ? LIBS[lib] : PAGE[seg] || seg) + " · " : ""}${kase.title}`}
         note={kase.role === "viewer" ? <><Eye size={14} />Read-only access</> : undefined}><Outlet /></Frame>
     </CaseCtx.Provider>
   );
@@ -148,8 +222,10 @@ createRoot(document.getElementById("root")!).render(
     <ToastProvider><DialogProvider>
     <Routes>
       <Route element={<Shell />}>
+        <Route index element={<Start />} />
         <Route element={<HomeLayout />}>
-          <Route index element={<CaseList />} />
+          <Route path="home" element={<HomePage />} />
+          <Route path="cases" element={<CaseList />} />
           <Route path="account" element={<Account />} />
           <Route path="admin/users" element={<UsersPage />} />
           <Route path="ui" element={<Gallery />} />
@@ -171,6 +247,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="packs" element={<Packs />} />
           <Route path="members" element={<Members />} />
         </Route>
+        <Route path="*" element={<Navigate to="/home" replace />} />
       </Route>
     </Routes>
     </DialogProvider></ToastProvider>

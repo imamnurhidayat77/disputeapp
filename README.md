@@ -4,7 +4,7 @@ A working prototype of the "first build to demonstrate": one complete case from 
 
 ## Run it
 
-Requirements: Node 22+, `pdftotext` and `pdftoppm` (poppler-utils) on the PATH.
+Requirements: Node 22+, `pdftotext` and `pdftoppm` (poppler-utils) on the PATH. On a Mac where `brew install poppler` is not possible, `npm run setup:pdf` builds PDFKit stand-ins into `tools/bin`, which the server finds automatically.
 
 ```bash
 npm install

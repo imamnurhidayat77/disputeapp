@@ -517,3 +517,17 @@ export function Modal({ title, description, onClose, onSubmit, footer, children,
     </dialog>
   );
 }
+
+/* ------------------------------------------------------------------ Help: explains a term in place */
+
+/** Small (?) that explains a term on hover, focus or tap. */
+export function Help({ children, label = "What does this mean?" }: { children: React.ReactNode; label?: string }) {
+  const id = useId();
+  return (
+    <span className="help" tabIndex={0} role="button" aria-label={label} aria-describedby={id}
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>
+      ?
+      <span className="help-tip" role="tooltip" id={id}>{children}</span>
+    </span>
+  );
+}

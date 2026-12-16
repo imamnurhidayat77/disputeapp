@@ -10,7 +10,8 @@
     "seed": "tsx scripts/seed.ts",
     "demo:files": "tsx scripts/make-demo-contract.ts",
     "demo:walkthrough": "tsx scripts/walkthrough.ts",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "setup:pdf": "sh tools/macos/build.sh"
   },
   "author": "",
   "license": "ISC",

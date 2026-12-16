@@ -1,17 +1,17 @@
 import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select } from "../ui";
-import React, { useContext, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import React, { useContext, useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useLoad, useCase, MeCtx, canWrite, PageHead } from "../shared";
-import { Plus, Pencil } from "../icons";
+import { Plus, Pencil, Check } from "../icons";
 
-const ACTION: Record<string, string> = {
+export const ACTION: Record<string, string> = {
   "case.create": "created the case", "case.update": "edited case details", "member.set": "changed case access", "document.import": "imported a document",
   "document.update": "updated a document", "evidence.create": "extracted evidence", "report.run": "ran a financial scenario", "ai.summarise": "summarised a claim",
   "ai.draft": "drafted a claim", "claim.approve": "approved a claim", "pack.issue": "issued a dispute pack", "note.create": "added a strategy note", "note.delete": "deleted a strategy note",
   "scenario.create": "created a financial scenario", "claim.create": "created a claim",
 };
-const when = (s: string | null) => (s ? new Date(s.replace(" ", "T") + "Z").toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+export const when = (s: string | null) => (s ? new Date(s.replace(" ", "T") + "Z").toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 const ROLE_HINT: Record<string, string> = {
   editor: "Can import, review, extract evidence and draft claims.", viewer: "Can read everything but change nothing.", owner: "Full access, including managing who is on the case.",
 };
@@ -40,7 +40,10 @@ const toBody = (f: typeof blankCase) => ({
 
 export function CaseList() {
   const [cases, , loadErr] = useLoad<any[]>(() => api("/cases"), []);
-  const [creating, setCreating] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [creating, setCreatingRaw] = useState(params.get("new") === "1");
+  const setCreating = (v: boolean) => { setCreatingRaw(v); if (!v && params.get("new")) setParams({}, { replace: true }); };
+  useEffect(() => { if (params.get("new") === "1") setCreatingRaw(true); }, [params]);
   const [f, setF] = useState(blankCase);
   const [q, setQ] = useState("");
   const [err, setErr] = useState("");
@@ -50,7 +53,7 @@ export function CaseList() {
   return (
     <div className="pad">
       <div className="pagetitle">
-        <div><h1>Cases</h1><p className="muted">Each dispute has its own libraries, evidence, claims and access list. You see the cases you are a member of.</p></div>
+        <div><h1>All cases</h1><p className="muted">Each dispute has its own libraries, evidence, claims and access list. You see the cases you are a member of.</p></div>
         {!creating && <button onClick={() => setCreating(true)}><Plus size={15} />New case</button>}
       </div>
       {creating && (
@@ -89,6 +92,54 @@ export function CaseList() {
   );
 }
 
+/** The workflow as a checklist that ticks itself from the case data, with one "next step" button. */
+function CaseSteps({ kase }: { kase: any }) {
+  const st = kase.stats, cid = kase.id;
+  const docs = Object.entries(kase.counts).filter(([k]) => k !== "strategy").reduce((n, [, v]) => n + Number(v), 0);
+  const firstLib = (["correspondence", "contracts", "legal", "reports", "financial"].find((l) => kase.counts[l])) || "correspondence";
+  const steps = [
+    { done: docs > 0, title: "Import documents", body: "Add emails, contracts, legal material, reports and the financial ledger to the libraries.", to: `library/${firstLib}`, cta: "Import documents" },
+    { done: st.claims > 0, title: "List the claims", body: "Create one claim for each thing you are asking for, e.g. unpaid amounts or an extension of time.", to: "claims", cta: "Create a claim" },
+    { done: st.evidence > 0, title: "Mark the evidence", body: "Open a document and select the passage that proves a point, then link it to a claim.", to: `library/${firstLib}`, cta: "Open the documents" },
+    { done: st.fin_claims === 0 || st.reports > 0, optional: st.fin_claims === 0, title: "Calculate the amounts", body: st.transactions ? "Set up a financial scenario on the ledger and run it to get a citable figure." : "Import the ledger (CSV) into the Financial library, then run a financial scenario.", to: st.transactions ? "scenarios" : "library/financial", cta: st.transactions ? "Set up a scenario" : "Import the ledger" },
+    { done: st.claims > 0 && st.approved === st.claims && !st.stale, title: st.stale ? "Recheck approved claims" : "Draft and approve each claim",
+      body: st.stale ? `${st.stale} approved ${st.stale === 1 ? "claim relies" : "claims rely"} on evidence, notes or reports that changed since approval. Review and approve again.` : "Write each claim yourself or with AI, check it, then approve it.",
+      to: "claims", cta: "Go to claims", sub: st.stale ? "" : st.claims ? `${st.approved} of ${st.claims} approved` : "" },
+    { done: st.packs > 0 && !st.pack_outdated, title: "Issue the dispute pack", body: st.packs ? "Claims changed since the last pack. Issue a new version." : "Generate the Word and PDF pack from the approved claims.", to: "packs", cta: "Issue the pack" },
+  ];
+  const next = steps.findIndex((s) => !s.done);
+  const doneN = steps.filter((s) => s.done).length;
+  const [open, setOpen] = useState(next !== -1);
+  return (
+    <section className="card steps">
+      <div className="steps-head">
+        <div>
+          <div className="h3 nomb">{next === -1 ? "All steps complete" : `Next step: ${steps[next].title}`}</div>
+          <div className="muted small">{doneN} of {steps.length} steps done{next !== -1 ? ` · ${steps[next].body}` : ". The latest dispute pack includes every approved claim."}</div>
+        </div>
+        <div className="row gap">
+          {next !== -1 && canWrite(kase.role) && <Link className="btn" to={`/cases/${cid}/${steps[next].to}`}>{steps[next].cta}</Link>}
+          <button type="button" className="secondary sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide steps" : "Show steps"}</button>
+        </div>
+      </div>
+      <div className="progress" aria-hidden="true"><span style={{ width: `${(doneN / steps.length) * 100}%` }} /></div>
+      {open && (
+        <ol className="steplist">
+          {steps.map((s, i) => (
+            <li key={i} className={s.done ? "done" : i === next ? "current" : ""}>
+              <span className="stepdot">{s.done ? <Check size={13} /> : i + 1}</span>
+              <div className="steptext">
+                <Link to={`/cases/${cid}/${s.to}`} className="steptitle">{s.title}</Link>{s.optional && <span className="opt">not needed: no financial claims</span>}
+                <div className="muted small">{s.sub || s.body}</div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
 export function CaseHome() {
   const { kase, reload } = useCase();
   const [activity] = useLoad<any[]>(() => api(`/cases/${kase.id}/audit`), [kase.id]);
@@ -120,6 +171,7 @@ export function CaseHome() {
         <div><h1>{kase.title}</h1><p className="muted">{kase.reference || "No reference"} · you are {kase.role === "owner" ? "an owner" : `an ${kase.role}`}</p></div>
         {canWrite(kase.role) && <button className="secondary" onClick={startEdit}><Pencil size={14} />Edit details</button>}
       </div>
+      <CaseSteps kase={kase} />
       <div className="stats">
         {stats.map(([label, n, sub, to]) => (
           <Link key={label} to={`/cases/${kase.id}/${to}`} className="stat">

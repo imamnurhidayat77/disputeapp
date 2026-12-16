@@ -5,7 +5,23 @@ import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../sh
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { Citation } from "./library";
 import { Plus, X, ArrowLeft, Alert } from "../icons";
-import { DateInput } from "../ui";
+import { DateInput, Help } from "../ui";
+
+// Starting points for common calculations; ledger categories are guessed from their names and can be changed.
+const guess = (cats: string[], ...words: string[]) => words.map((w) => cats.find((c) => c.toLowerCase().includes(w))).find(Boolean) || "";
+const TEMPLATES: { key: string; title: string; body: string; make: (cats: string[]) => any }[] = [
+  { key: "payment", title: "Unpaid amounts", body: "Amounts claimed less payments received.",
+    make: (cats) => ({ ...blank(), name: "Unpaid amounts", config: { ...blank().config,
+      lines: [{ label: "Amounts claimed", category: guess(cats, "claim", "invoice", "certif"), multiplier: 1, basis: "" }],
+      less: [{ label: "Payments received", category: guess(cats, "payment", "paid", "receipt"), basis: "" }] } }) },
+  { key: "interest", title: "Unpaid amounts + interest", body: "As above, with simple interest on the balance.",
+    make: (cats) => { const t = TEMPLATES[0].make(cats); return { ...t, name: "Unpaid amounts with interest", config: { ...t.config, interest: { rate_pa: 10, from: "", to: "", basis: "" } } }; } },
+  { key: "delay", title: "Delay costs", body: "A daily cost multiplied by the number of days of delay.",
+    make: (cats) => ({ ...blank(), name: "Delay costs", config: { ...blank().config,
+      lines: [{ label: "Delay costs", category: guess(cats, "delay", "prolong", "time"), multiplier: 1, basis: "" }],
+      assumptions: ["Set the multiplier to the number of days if the ledger holds a daily rate."] } }) },
+  { key: "blank", title: "Start from scratch", body: "An empty scenario with one line.", make: () => blank() },
+];
 
 const blank = () => ({
   name: "", description: "",
@@ -109,10 +125,10 @@ function Compare({ ids, onClose }: { ids: number[]; onClose: () => void }) {
   );
 }
 
-type Col = { name: string; label: string; type?: "number" | "category"; width: string; ph?: string };
+type Col = { name: string; label: string; type?: "number" | "category"; width: string; ph?: string; help?: string };
 const LINE_COLS: Col[] = [
-  { name: "label", label: "Line", width: "1.4fr", ph: "e.g. Unpaid progress claims" }, { name: "category", label: "Ledger category", type: "category", width: "1.2fr" },
-  { name: "multiplier", label: "Multiplier", type: "number", width: "6rem", ph: "1" }, { name: "basis", label: "Contract basis", width: "1fr", ph: "e.g. cl. 8.5" },
+  { name: "label", label: "Line", width: "1.4fr", ph: "e.g. Unpaid progress claims" }, { name: "category", label: "Ledger category", type: "category", width: "1.2fr", help: "The category column from the imported ledger CSV. The line adds up every transaction in that category within the period." },
+  { name: "multiplier", label: "Multiplier", type: "number", width: "6rem", ph: "1", help: "Usually 1. Use another number to scale the total, e.g. 0.5 for a half share or 21 for a daily rate times 21 days." }, { name: "basis", label: "Contract basis", width: "1fr", ph: "e.g. cl. 8.5" },
 ];
 const LESS_COLS: Col[] = [
   { name: "label", label: "Deduction", width: "1.4fr", ph: "e.g. Retentions held" }, { name: "category", label: "Ledger category", type: "category", width: "1.2fr" }, { name: "basis", label: "Basis", width: "1fr" },
@@ -130,6 +146,8 @@ export function ScenarioPage() {
   const [data, , loadErr] = useLoad<any>(() => api(`/cases/${kase.id}/financial`), [kase.id]);
   const back = `/cases/${kase.id}/scenarios`;
   const found = scenarioId ? data?.scenarios.find((x: any) => String(x.id) === scenarioId) : null;
+  const cats: string[] = data ? data.categories.map((c: any) => c.category) : [];
+  const [tpl, setTpl] = useState("payment");
   return (
     <div className="pad">
       <Link to={back} className="backlink"><ArrowLeft size={14} />Financial scenarios</Link>
@@ -138,7 +156,16 @@ export function ScenarioPage() {
       <ErrorBox msg={loadErr || ""} />
       {!data && !loadErr && <div className="muted">Loading…</div>}
       {data && scenarioId && !found && <div className="error">This scenario no longer exists.</div>}
-      {data && (found || !scenarioId) && <ScenarioForm s={found || blank()} categories={data.categories.map((c: any) => c.category)} onDone={(changed) => { if (changed) reloadCase(); nav(back); }} />}
+      {data && !scenarioId && (
+        <div className="templates" role="radiogroup" aria-label="Start from a template">
+          {TEMPLATES.map((t) => (
+            <button key={t.key} type="button" role="radio" aria-checked={tpl === t.key} className={`template ${tpl === t.key ? "on" : ""}`} onClick={() => setTpl(t.key)}>
+              <span className="tpl-title">{t.title}</span><span className="tpl-body">{t.body}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {data && (found || !scenarioId) && <ScenarioForm key={tpl} s={found || TEMPLATES.find((t) => t.key === tpl)!.make(cats)} categories={cats} onDone={(changed) => { if (changed) reloadCase(); nav(back); }} />}
     </div>
   );
 }
@@ -154,7 +181,7 @@ function ScenarioForm({ s, categories, onDone }: { s: any; categories: string[];
     const list = c[k] || [];
     return (
       <div className="rowgrid">
-        {list.length > 0 && <div className="rg-head" style={{ gridTemplateColumns: tpl }}>{cols.map((x) => <span key={x.name}>{x.label}</span>)}<span /></div>}
+        {list.length > 0 && <div className="rg-head" style={{ gridTemplateColumns: tpl }}>{cols.map((x) => <span key={x.name}>{x.label}{x.help && <Help>{x.help}</Help>}</span>)}<span /></div>}
         {list.map((l: any, i: number) => (
           <div key={i} className="rg-row" style={{ gridTemplateColumns: tpl }}>
             {cols.map((x) => {
@@ -202,9 +229,9 @@ function ScenarioForm({ s, categories, onDone }: { s: any; categories: string[];
       <div className="h4 mt">Included amounts</div>
       <p className="hint nomt">Each line totals one ledger category within the period, multiplied if needed.</p>
       {rows("lines", LINE_COLS, "Add a line")}
-      <div className="h4 mt">Deductions <span className="opt">optional</span></div>
+      <div className="h4 mt">Deductions <span className="opt">optional</span><Help>Ledger categories subtracted from the total, e.g. payments already received or retentions.</Help></div>
       {rows("less", LESS_COLS, "Add a deduction")}
-      <div className="h4 mt">Adjustments <span className="opt">optional</span></div>
+      <div className="h4 mt">Adjustments <span className="opt">optional</span><Help>Fixed amounts added (positive) or taken off (negative) with a reason, for items that are not in the ledger.</Help></div>
       {rows("adjustments", ADJ_COLS, "Add an adjustment")}
       <div className="h4 mt">Interest <span className="opt">optional, simple interest</span></div>
       <div className="grid4">

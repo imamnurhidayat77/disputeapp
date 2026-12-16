@@ -1,4 +1,4 @@
-import { useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast } from "../ui";
+import { useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, Help } from "../ui";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
@@ -204,13 +204,18 @@ export function DocumentView() {
         {/* Marking important and review status are separate controls */}
         <div className="actions">
           <button disabled={!write} className={doc.important ? "" : "secondary"} aria-pressed={!!doc.important} onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important" : "Mark as important"}</button>
-          <label className="inl">Review status
+          <label className="inl">Review status<Help>Track your own reading: Unreviewed, In review, or Reviewed. Home lists documents not yet reviewed.</Help>
             <select disabled={!write} value={doc.review_status} onChange={(e) => patch({ review_status: e.target.value })}>
               <option value="unreviewed">Unreviewed</option><option value="in_review">In review</option><option value="reviewed">Reviewed</option>
             </select>
           </label>
-          {write && doc.kind !== "image" && doc.kind !== "csv" && <span className="tip"><Highlighter size={14} /> Select a passage in the text to extract it as evidence.</span>}
         </div>
+        {write && doc.kind !== "image" && doc.kind !== "csv" && !sel && (
+          <div className="howto" role="note">
+            <Highlighter size={18} />
+            <div><b>To save evidence, select the passage with your mouse.</b> A panel opens on the right where you explain what it shows and link it to a claim.</div>
+          </div>
+        )}
 
         {doc.kind === "image" && (
           <div>
@@ -267,7 +272,13 @@ export function DocumentView() {
         <ErrorBox msg={err} />
         <div className="h3 panehead">Evidence from this document <span className="count">{doc.evidence.length}</span></div>
         {doc.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={reload} />)}
-        {!doc.evidence.length && !sel && <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : doc.kind === "image" ? "Use Extract this image as evidence below the image." : "Nothing extracted yet. Select a passage in the text to start.") : "Nothing has been extracted from this document yet."}</div>}
+        {!doc.evidence.length && !sel && (write && doc.kind !== "csv" && doc.kind !== "image" ? (
+          <ol className="howto-steps">
+            <li><b>Select</b> the words in the document that prove a point.</li>
+            <li><b>Explain</b> what the passage shows, in one sentence.</li>
+            <li><b>Link</b> it to the claim it supports or contradicts, then save.</li>
+          </ol>
+        ) : <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : "Use Extract this image as evidence below the image.") : "Nothing has been extracted from this document yet."}</div>)}
       </aside>
     </div>
   );
