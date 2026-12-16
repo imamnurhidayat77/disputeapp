@@ -152,7 +152,7 @@ export function CaseHome() {
   const stats: [string, number, string, string, string, number | null][] = [
     ["Documents", docs, "In the five libraries", "library/correspondence", "correspondence", null],
     ["Evidence items", st.evidence, "Extracted and referenced", "evidence", "evidence", null],
-    ["Claims", st.claims, `${st.approved} of ${st.claims} approved`, "claims", "claims", st.claims ? st.approved / st.claims : 0],
+    ["Claims", st.claims, st.claims ? `${st.approved} of ${st.claims} approved` : "None listed yet", "claims", "claims", st.claims ? st.approved / st.claims : null],
     ["Financial reports", st.reports, "Saved scenario runs", "scenarios", "scenarios", null],
     ["Dispute packs", st.packs, st.pack_outdated ? "Newer approvals not in a pack" : st.packs ? "Up to date" : "None issued yet", "packs", "packs", null],
   ];
@@ -180,10 +180,12 @@ export function CaseHome() {
           </Link>
         ))}
       </div>
-      <div className="grid2 top">
-        <ClaimValues kase={kase} />
-        <Timeline kase={kase} />
-      </div>
+      {(docs > 0 || st.claims > 0) && (
+        <div className="grid2 top">
+          <ClaimValues kase={kase} />
+          <Timeline kase={kase} />
+        </div>
+      )}
       {editing && (
         <Modal title="Edit case details" onClose={() => setEditing(false)}
           onSubmit={async () => {
