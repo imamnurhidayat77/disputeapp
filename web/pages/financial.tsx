@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, money, fmtDate, fmtDateTime, label } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
 import { LinkEditor, type LinkDraft } from "./evidence";
@@ -15,7 +15,6 @@ const blank = () => ({
 export function Financial() {
   const { kase, reload: reloadCase } = useCase();
   const [data, reload, loadErr] = useLoad<any>(() => api(`/cases/${kase.id}/financial`), [kase.id]);
-  const [edit, setEdit] = useState<any | null>(null);
   const [cmp, setCmp] = useState<number[]>([]);
   const [busy, setBusy] = useState(0);
   const { err, run } = useAction();
@@ -28,7 +27,7 @@ export function Financial() {
   return (
     <div className="pad">
       <PageHead title="Financial scenarios" lead="Run different calculations against the same ledger. Every run is saved as a fixed report version; claims keep citing the version they were based on, even after a re-run.">
-        {write && !edit && data.categories.length > 0 && <button onClick={() => setEdit(blank())}><Plus size={15} />New scenario</button>}
+        {write && data.categories.length > 0 && <Link className="btn" to={`/cases/${kase.id}/scenarios/new`}><Plus size={15} />New scenario</Link>}
       </PageHead>
       <ErrorBox msg={err} />
 
@@ -42,15 +41,13 @@ export function Financial() {
         ) : <div className="empty"><b>No transactions yet.</b><div>Import a CSV ledger with the columns date, reference, description, category and amount into the <Link to={`/cases/${kase.id}/library/financial`}>Financial library</Link>. Scenarios can be created once records exist.</div></div>}
       </section>
 
-      {edit && <ScenarioForm s={edit} categories={data.categories.map((c: any) => c.category)} onDone={(changed) => { setEdit(null); if (changed) reload(); }} />}
-
       {data.categories.length > 0 && <section className="section">
         <div className="sectionhead"><div className="h3 nomb">Scenarios</div>{data.scenarios.some((s: any) => s.reports.length) && <span className="muted small">Tick two report versions to compare them side by side.</span>}</div>
         {!data.scenarios.length && <div className="empty">No scenarios yet. {write ? <>Use <b>New scenario</b> to define which categories count, deductions, adjustments and interest.</> : ""}</div>}
         <div className="evgrid">
           {data.scenarios.map((s: any) => (
             <div key={s.id} className="card">
-              <div className="row between gap"><span className="h3 nomb">{s.name}</span>{write && <span className="row gap"><button className="secondary sm" onClick={() => setEdit(s)}>Edit</button><button className="sm" disabled={busy === s.id} onClick={() => runIt(s.id)}>{busy === s.id ? "Running…" : s.reports.length ? "Run again" : "Run"}</button></span>}</div>
+              <div className="row between gap"><span className="h3 nomb">{s.name}</span>{write && <span className="row gap"><Link className="btn secondary sm" to={`/cases/${kase.id}/scenarios/${s.id}/edit`}>Edit</Link><button className="sm" disabled={busy === s.id} onClick={() => runIt(s.id)}>{busy === s.id ? "Running…" : s.reports.length ? "Run again" : "Run"}</button></span>}</div>
               {s.description && <div className="small muted">{s.description}</div>}
               <div className="small mt">{fmtDate(s.config.period.from)} to {fmtDate(s.config.period.to)} · {s.config.lines.map((l: any) => l.category).filter(Boolean).join(", ")}{s.config.less?.length ? ` less ${s.config.less.map((l: any) => l.category).join(", ")}` : ""}{s.config.interest?.rate_pa ? ` · interest ${s.config.interest.rate_pa}% p.a.` : ""}</div>
               <table className="tbl compact mt">
@@ -125,6 +122,27 @@ const ADJ_COLS: Col[] = [
 ];
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 30);
 
+/** New or edited financial scenario: a full page, because the line grid needs room. */
+export function ScenarioPage() {
+  const { kase, reload: reloadCase } = useCase();
+  const { scenarioId } = useParams();
+  const nav = useNavigate();
+  const [data, , loadErr] = useLoad<any>(() => api(`/cases/${kase.id}/financial`), [kase.id]);
+  const back = `/cases/${kase.id}/scenarios`;
+  const found = scenarioId ? data?.scenarios.find((x: any) => String(x.id) === scenarioId) : null;
+  return (
+    <div className="pad">
+      <Link to={back} className="backlink"><ArrowLeft size={14} />Financial scenarios</Link>
+      <PageHead title={scenarioId ? `Edit scenario${found ? `: ${found.name}` : ""}` : "New scenario"}
+        lead={scenarioId ? "Changes apply to the next run. Existing report versions stay exactly as they were." : "Choose which ledger categories count, what is deducted, any adjustments and interest. Run it afterwards to produce a report version."} />
+      <ErrorBox msg={loadErr || ""} />
+      {!data && !loadErr && <div className="muted">Loading…</div>}
+      {data && scenarioId && !found && <div className="error">This scenario no longer exists.</div>}
+      {data && (found || !scenarioId) && <ScenarioForm s={found || blank()} categories={data.categories.map((c: any) => c.category)} onDone={(changed) => { if (changed) reloadCase(); nav(back); }} />}
+    </div>
+  );
+}
+
 function ScenarioForm({ s, categories, onDone }: { s: any; categories: string[]; onDone: (changed: boolean) => void }) {
   const { kase } = useCase();
   const [f, setF] = useState(() => JSON.parse(JSON.stringify(s)));
@@ -172,8 +190,6 @@ function ScenarioForm({ s, categories, onDone }: { s: any; categories: string[];
       } };
       if (await run(() => (f.id ? api(`/scenarios/${f.id}`, { method: "PATCH", body }) : api(`/cases/${kase.id}/scenarios`, { body })))) onDone(true);
     }}>
-      <div className="h3">{f.id ? `Edit scenario: ${s.name}` : "New scenario"}</div>
-      {f.id && <p className="muted small">Changes apply to the next run. Existing report versions stay exactly as they were.</p>}
       <ErrorBox msg={err} />
       <div className="grid2">
         <label className="block">Name<input required autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Contractor's primary claim" /></label>

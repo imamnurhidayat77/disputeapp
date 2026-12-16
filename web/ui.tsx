@@ -474,3 +474,46 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     </ToastCtx.Provider>
   );
 }
+
+/* ------------------------------------------------------------------ Modal (short forms) */
+
+/**
+ * Modal for short tasks (a handful of fields). Long forms get their own page instead.
+ * Pass onSubmit to make the body a form: Enter submits, the footer holds the buttons.
+ * Esc, the close button and a click on the backdrop call onClose unless `busy`.
+ */
+export function Modal({ title, description, onClose, onSubmit, footer, children, size = "md", busy }: {
+  title: React.ReactNode; description?: React.ReactNode; onClose: () => void; onSubmit?: (e: React.FormEvent<HTMLFormElement>) => void;
+  footer?: React.ReactNode; children: React.ReactNode; size?: "sm" | "md" | "lg"; busy?: boolean;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
+    ref.current?.showModal();
+    // Put the cursor in the first field, not on the close button.
+    ref.current?.querySelector<HTMLElement>(".modal-body input:not([type=hidden]):not([disabled]), .modal-body select, .modal-body textarea")?.focus();
+    return () => back?.focus?.();
+  }, []);
+  const close = () => { if (!busy) onClose(); };
+  const inner = (
+    <>
+      <div className="modal-head">
+        <div>
+          <h2 id={titleId} className="dialog-title">{title}</h2>
+          {description && <p className="modal-desc">{description}</p>}
+        </div>
+        <button type="button" className="iconbtn" aria-label="Close" onClick={close}><X size={16} /></button>
+      </div>
+      <div className="modal-body">{children}</div>
+      {footer && <div className="modal-foot">{footer}</div>}
+    </>
+  );
+  return (
+    <dialog ref={ref} className={`dialog modal modal-${size}`} aria-labelledby={titleId}
+      onCancel={(e) => { e.preventDefault(); close(); }}
+      onMouseDown={(e) => { if (e.target === ref.current) close(); }}>
+      {onSubmit ? <form onSubmit={(e) => { e.preventDefault(); onSubmit(e); }}>{inner}</form> : inner}
+    </dialog>
+  );
+}

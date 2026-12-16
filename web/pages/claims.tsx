@@ -1,4 +1,4 @@
-import { useConfirm } from "../ui";
+import { useConfirm, Modal, Button, Field, Input, Select } from "../ui";
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, money, label, fmtDateTime } from "../api";
@@ -18,18 +18,19 @@ export function Claims() {
   return (
     <div className="pad">
       <PageHead title="Claims" lead="Each claim has four sections: amount, summary, detail and attached evidence. Draft them yourself or with AI, then approve; only approved versions go into the dispute pack.">
-        {write && !creating && <button onClick={() => setCreating(true)}><Plus size={15} />New claim</button>}
+        {write && <button onClick={() => setCreating(true)}><Plus size={15} />New claim</button>}
       </PageHead>
       {creating && (
-        <form className="card formcard" onSubmit={async (e) => { e.preventDefault(); let id = 0; if (await run(async () => { id = (await api(`/cases/${kase.id}/claims`, { body: f })).id; })) { reloadCase(); nav(`/cases/${kase.id}/claims/${id}`); } }}>
-          <div className="h3">New claim</div>
+        <Modal title="New claim" description="Start with a title. You add the amount, summary, detail and evidence on the claim page." busy={!!busy} onClose={() => setCreating(false)}
+          onSubmit={async () => { let id = 0; if (await run(async () => { id = (await api(`/cases/${kase.id}/claims`, { body: f })).id; })) { reloadCase(); nav(`/cases/${kase.id}/claims/${id}`); } }}
+          footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={() => setCreating(false)}>Cancel</Button><Button loading={!!busy}>{busy ? "Creating…" : "Create and open"}</Button></>}>
           <ErrorBox msg={err} />
-          <div className="grid2">
-            <label className="block">Title<input required autoFocus placeholder="e.g. Unpaid payment claims 7 to 9" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
-            <label className="block">Remedy<select value={f.remedy_type} onChange={(e) => setF({ ...f, remedy_type: e.target.value })}><option value="financial">Financial (an amount of money)</option><option value="non_financial">Non-financial (e.g. extension of time)</option><option value="both">Both</option></select></label>
-          </div>
-          <div className="row gap mt"><button disabled={busy}>{busy ? "Creating…" : "Create and open"}</button><button type="button" className="secondary" onClick={() => setCreating(false)}>Cancel</button></div>
-        </form>
+          <Field label="Title" required><Input required placeholder="e.g. Unpaid payment claims 7 to 9" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
+          <Field label="Remedy" hint="What you are asking for. You can change it later.">
+            <Select value={f.remedy_type} onChange={(e) => setF({ ...f, remedy_type: e.target.value })}
+              options={[{ value: "financial", label: "Financial (an amount of money)" }, { value: "non_financial", label: "Non-financial (e.g. extension of time)" }, { value: "both", label: "Both" }]} />
+          </Field>
+        </Modal>
       )}
       <ErrorBox msg={loadErr || ""} />
       {claims && claims.length === 0 && !creating ? (

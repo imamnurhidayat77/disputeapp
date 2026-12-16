@@ -1,4 +1,4 @@
-import { useConfirm, DateInput, DateRange, SearchInput } from "../ui";
+import { useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast } from "../ui";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
@@ -32,7 +32,7 @@ export function Library() {
   return (
     <div className="pad">
       <PageHead title={LIBS[lib]} lead={LEAD[lib]}>
-        {write && !importing && <button onClick={() => setImporting(true)}><Upload size={15} />Import documents</button>}
+        {write && <button onClick={() => setImporting(true)}><Upload size={15} />Import documents</button>}
       </PageHead>
       {importing && <ImportForm lib={lib} docs={docs || []} onClose={() => setImporting(false)} onDone={() => { reload(); reloadCase(); }} />}
       <div className="filters">
@@ -88,21 +88,25 @@ function ImportForm({ lib, docs, onDone, onClose }: { lib: string; docs: any[]; 
   const { kase } = useCase();
   const { busy, err, run } = useAction();
   const [files, setFiles] = useState<File[]>([]);
-  const [msg, setMsg] = useState("");
   const one = files.length === 1;
+  const toast = useToast();
   return (
-    <form className="card formcard" onSubmit={async (e) => {
-      e.preventDefault();
-      const form = e.currentTarget;
-      const fd = new FormData(form); fd.append("library", lib);
-      const ok = await run(async () => { const r = await api(`/cases/${kase.id}/documents`, { body: fd }); setMsg(`Imported ${r.ids.length} ${r.ids.length === 1 ? "document" : "documents"}${r.ids.length > files.length ? " (including email attachments)" : ""}.`); });
-      if (ok) { form.reset(); setFiles([]); onDone(); }
-    }}>
-      <div className="row between"><div className="h3">Import into {LIBS[lib]}</div><button type="button" className="iconbtn" aria-label="Close import" onClick={onClose}><X /></button></div>
-      <p className="muted small">Accepted: {ACCEPT[lib].replaceAll(",", ", ")}.{lib === "financial" && " CSV columns: date, reference, description, category, amount."} Up to 50 MB per file.</p>
+    <Modal size="lg" title={`Import into ${LIBS[lib]}`} busy={!!busy} onClose={onClose}
+      description={<>Accepted: {ACCEPT[lib].replaceAll(",", ", ")}.{lib === "financial" && " CSV columns: date, reference, description, category, amount."} Up to 50 MB per file.</>}
+      onSubmit={async (e) => {
+        const fd = new FormData(e.currentTarget); fd.append("library", lib);
+        let note = "";
+        const ok = await run(async () => { const r = await api(`/cases/${kase.id}/documents`, { body: fd }); note = `Imported ${r.ids.length} ${r.ids.length === 1 ? "document" : "documents"}${r.ids.length > files.length ? " (including email attachments)" : ""}.`; });
+        if (ok) { toast(note); onDone(); onClose(); }
+      }}
+      footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
       <ErrorBox msg={err} />
-      {msg && <div className="okmsg" role="status">{msg}</div>}
-      <label className="block">Files<input type="file" name="files" multiple required accept={ACCEPT[lib]} onChange={(e) => { setFiles([...(e.target.files || [])]); setMsg(""); }} /></label>
+      <label className={`dropzone ${files.length ? "has-files" : ""}`}>
+        <Upload size={20} />
+        <span className="dz-main">{files.length ? files.map((f) => f.name).join(", ") : "Choose files or drop them here"}</span>
+        <span className="dz-sub">{files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} selected · click to change` : "You can select several at once."}</span>
+        <input type="file" name="files" multiple required accept={ACCEPT[lib]} onChange={(e) => setFiles([...(e.target.files || [])])} />
+      </label>
       <div className="grid2">
         {one && <label className="block">Title <span className="opt">optional</span><input name="title" placeholder={files[0].name.replace(/\.[^.]+$/, "")} /></label>}
         <label className="block">Document date <span className="opt">optional</span><DateInput name="doc_date" /></label>
@@ -114,8 +118,7 @@ function ImportForm({ lib, docs, onDone, onClose }: { lib: string; docs: any[]; 
           </select></label>}
         {one && docs.length > 0 && <label className="block">Version label <span className="opt">optional</span><input name="version_label" placeholder="e.g. Amendment 1" /></label>}
       </div>
-      <div className="row gap mt"><button disabled={busy || !files.length}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</button><button type="button" className="secondary" onClick={onClose}>Done</button></div>
-    </form>
+    </Modal>
   );
 }
 

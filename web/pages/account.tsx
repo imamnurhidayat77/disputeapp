@@ -1,7 +1,8 @@
-import { usePrompt } from "../ui";
+import { usePrompt, Modal, Field, Input, Checkbox, Button } from "../ui";
+import { Plus } from "../icons";
 import React, { useContext, useState } from "react";
 import { api } from "../api";
-import { useLoad, MeCtx } from "../shared";
+import { useLoad, MeCtx, PageHead } from "../shared";
 
 /** Shared submit helper: runs fn, shows its error, tracks busy state. */
 function useSubmit() {
@@ -100,7 +101,9 @@ export function Users() {
   const [users, reload] = useLoad<any[]>(() => api("/users"), []);
   const [f, setF] = useState({ name: "", email: "", password: "", is_admin: false });
   const [msg, setMsg] = useState("");
+  const [adding, setAdding] = useState(false);
   const { busy, err, setErr, submit } = useSubmit();
+  const add = useSubmit();
   if (!me.user.is_admin) return <div className="pad"><div className="error">Only an administrator can manage users.</div></div>;
   const patch = async (u: any, body: any, note: string) => {
     try { await api(`/users/${u.id}`, { method: "PATCH", body }); setMsg(note); setErr(""); reload(); } catch (x: any) { setErr(x.message); }
@@ -111,8 +114,9 @@ export function Users() {
   };
   return (
     <div className="pad">
-      <h1>Users</h1>
-      <p className="muted">Everyone who can sign in to this workspace. Access to each case is granted separately by that case's owners.</p>
+      <PageHead title="Users" lead="Everyone who can sign in to this workspace. Access to each case is granted separately by that case's owners.">
+        <Button icon={<Plus size={15} />} onClick={() => { setAdding(true); add.setErr(""); }}>Add user</Button>
+      </PageHead>
       {err && <div className="error" role="alert">{err}</div>}
       {msg && <div className="okmsg" role="status">{msg}</div>}
       <table className="tbl">
@@ -139,20 +143,22 @@ export function Users() {
         </tbody>
       </table>
 
-      <form className="card formcard mt" onSubmit={submit(async () => {
-        await api("/users", { body: f });
-        setMsg(`${f.name} was added. Share the temporary password with them privately.`);
-        setF({ name: "", email: "", password: "", is_admin: false }); reload();
-      })}>
-        <div className="h3">Add a user</div>
-        <div className="grid2">
-          <label className="block">Full name<input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
-          <label className="block">Email<input type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
-          <label className="block">Temporary password<input type="text" required minLength={10} autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></label>
-          <label className="chk mtl"><input type="checkbox" checked={f.is_admin} onChange={(e) => setF({ ...f, is_admin: e.target.checked })} /> Administrator (can manage users)</label>
-        </div>
-        <div className="mt"><button disabled={busy}>{busy ? "Adding…" : "Add user"}</button></div>
-      </form>
+      {adding && (
+        <Modal title="Add a user" description="They sign in with this email and the temporary password, then change it under Your account." busy={add.busy}
+          onClose={() => { setAdding(false); setF({ name: "", email: "", password: "", is_admin: false }); }}
+          onSubmit={add.submit(async () => {
+            await api("/users", { body: f });
+            setMsg(`${f.name} was added. Share the temporary password with them privately.`);
+            setF({ name: "", email: "", password: "", is_admin: false }); setAdding(false); reload();
+          })}
+          footer={<><Button type="button" variant="secondary" onClick={() => setAdding(false)} disabled={add.busy}>Cancel</Button><Button loading={add.busy}>{add.busy ? "Adding…" : "Add user"}</Button></>}>
+          {add.err && <div className="error" role="alert">{add.err}</div>}
+          <Field label="Full name" required><Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+          <Field label="Email" required><Input type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+          <Field label="Temporary password" required hint="At least 10 characters. Share it with them privately."><Input type="text" required minLength={10} autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+          <div className="mt"><Checkbox label="Administrator" hint="Can add users and reset passwords." checked={f.is_admin} onChange={(e) => setF({ ...f, is_admin: e.target.checked })} /></div>
+        </Modal>
+      )}
     </div>
   );
 }

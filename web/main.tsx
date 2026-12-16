@@ -9,8 +9,8 @@ import "./styles.css";
 import { CaseList, CaseHome, Members } from "./pages/cases";
 import { Library, DocumentView } from "./pages/library";
 import { EvidenceRegister } from "./pages/evidence";
-import { Strategy } from "./pages/strategy";
-import { Financial, ReportView } from "./pages/financial";
+import { Strategy, NotePage } from "./pages/strategy";
+import { Financial, ReportView, ScenarioPage } from "./pages/financial";
 import { Claims, ClaimBuilder } from "./pages/claims";
 import { Packs } from "./pages/packs";
 import { Gallery } from "./pages/gallery";
@@ -111,7 +111,9 @@ function CaseLayout() {
   const seg = pathname.split("/")[3];
   const lib = seg === "library" ? pathname.split("/")[4] : null;
   const caseLink = <Link to={`/cases/${cid}`}>{kase.title}</Link>;
-  const crumbs = !seg ? [kase.title] : [caseLink, lib ? LIBS[lib] : PAGE[seg] || seg];
+  const sub = pathname.split("/")[4];
+  const formPage = (seg === "strategy" || seg === "scenarios") && sub ? (sub === "new" ? (seg === "strategy" ? "New note" : "New scenario") : "Edit") : null;
+  const crumbs = !seg ? [kase.title] : formPage ? [caseLink, <Link to={`/cases/${cid}/${seg}`}>{PAGE[seg]}</Link>, formPage] : [caseLink, lib ? LIBS[lib] : PAGE[seg] || seg];
   const nav = (
     <>
       <div className="case-title">
@@ -158,7 +160,11 @@ createRoot(document.getElementById("root")!).render(
           <Route path="documents/:id" element={<DocumentView />} />
           <Route path="evidence" element={<EvidenceRegister />} />
           <Route path="strategy" element={<Strategy />} />
+          <Route path="strategy/new" element={<NotePage />} />
+          <Route path="strategy/:noteId/edit" element={<NotePage />} />
           <Route path="scenarios" element={<Financial />} />
+          <Route path="scenarios/new" element={<ScenarioPage />} />
+          <Route path="scenarios/:scenarioId/edit" element={<ScenarioPage />} />
           <Route path="reports/:id" element={<ReportView />} />
           <Route path="claims" element={<Claims />} />
           <Route path="claims/:id" element={<ClaimBuilder />} />

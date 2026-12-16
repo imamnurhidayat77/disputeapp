@@ -1,4 +1,4 @@
-import { useConfirm, SearchInput, DataTable } from "../ui";
+import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select } from "../ui";
 import React, { useContext, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
@@ -12,6 +12,9 @@ const ACTION: Record<string, string> = {
   "scenario.create": "created a financial scenario", "claim.create": "created a claim",
 };
 const when = (s: string | null) => (s ? new Date(s.replace(" ", "T") + "Z").toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+const ROLE_HINT: Record<string, string> = {
+  editor: "Can import, review, extract evidence and draft claims.", viewer: "Can read everything but change nothing.", owner: "Full access, including managing who is on the case.",
+};
 const blankCase = { title: "", reference: "", claimant: "", respondent: "", description: "", outcome_sought: "" };
 
 /** Title, reference, parties, description and outcome: used for both new and edited cases. */
@@ -19,14 +22,14 @@ function CaseFields({ f, set }: { f: typeof blankCase; set: (f: typeof blankCase
   const on = (k: keyof typeof blankCase) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => set({ ...f, [k]: e.target.value });
   return (
     <>
+      <Field label="Case title" required><Input required value={f.title} onChange={on("title")} placeholder="e.g. Totara Civil Ltd v Rimu Bay Developments Ltd" /></Field>
       <div className="grid2">
-        <label className="block">Case title<input required value={f.title} onChange={on("title")} placeholder="e.g. Totara Civil Ltd v Rimu Bay Developments Ltd" /></label>
-        <label className="block">Reference<input value={f.reference} onChange={on("reference")} placeholder="Internal or tribunal reference" /></label>
-        <label className="block">Claimant<input value={f.claimant} onChange={on("claimant")} /></label>
-        <label className="block">Respondent<input value={f.respondent} onChange={on("respondent")} /></label>
+        <Field label="Claimant" optional><Input value={f.claimant} onChange={on("claimant")} /></Field>
+        <Field label="Respondent" optional><Input value={f.respondent} onChange={on("respondent")} /></Field>
       </div>
-      <label className="block">What the dispute is about<textarea rows={3} value={f.description} onChange={on("description")} /></label>
-      <label className="block">Outcome sought<textarea rows={2} value={f.outcome_sought} onChange={on("outcome_sought")} /></label>
+      <Field label="Reference" optional hint="Your file number or the tribunal's reference."><Input value={f.reference} onChange={on("reference")} /></Field>
+      <Field label="What the dispute is about" optional><Textarea rows={2} value={f.description} onChange={on("description")} /></Field>
+      <Field label="Outcome sought" optional><Textarea rows={2} value={f.outcome_sought} onChange={on("outcome_sought")} /></Field>
     </>
   );
 }
@@ -51,16 +54,16 @@ export function CaseList() {
         {!creating && <button onClick={() => setCreating(true)}><Plus size={15} />New case</button>}
       </div>
       {creating && (
-        <form className="card formcard" onSubmit={async (e) => {
-          e.preventDefault(); setBusy(true); setErr("");
-          try { const r = await api("/cases", { body: toBody(f) }); nav(`/cases/${r.id}`); } catch (x: any) { setErr(x.message); setBusy(false); }
-        }}>
-          <div className="h3">New case</div>
-          <p className="muted small">You become the owner and can add your team afterwards.</p>
+        <Modal title="New case" description="You become the owner and can add your team afterwards." busy={busy}
+          onClose={() => { setCreating(false); setF(blankCase); setErr(""); }}
+          onSubmit={async () => {
+            setBusy(true); setErr("");
+            try { const r = await api("/cases", { body: toBody(f) }); nav(`/cases/${r.id}`); } catch (x: any) { setErr(x.message); setBusy(false); }
+          }}
+          footer={<><Button type="button" variant="secondary" disabled={busy} onClick={() => { setCreating(false); setF(blankCase); }}>Cancel</Button><Button loading={busy}>{busy ? "Creating…" : "Create case"}</Button></>}>
           {err && <div className="error" role="alert">{err}</div>}
           <CaseFields f={f} set={setF} />
-          <div className="row gap mt"><button disabled={busy}>{busy ? "Creating…" : "Create case"}</button><button type="button" className="secondary" onClick={() => { setCreating(false); setF(blankCase); }}>Cancel</button></div>
-        </form>
+        </Modal>
       )}
       {loadErr && <div className="error">{loadErr}</div>}
       {!cases && !loadErr && <div className="muted">Loading cases…</div>}
@@ -115,7 +118,7 @@ export function CaseHome() {
     <div className="pad">
       <div className="pagetitle">
         <div><h1>{kase.title}</h1><p className="muted">{kase.reference || "No reference"} · you are {kase.role === "owner" ? "an owner" : `an ${kase.role}`}</p></div>
-        {canWrite(kase.role) && !editing && <button className="secondary" onClick={startEdit}><Pencil size={14} />Edit details</button>}
+        {canWrite(kase.role) && <button className="secondary" onClick={startEdit}><Pencil size={14} />Edit details</button>}
       </div>
       <div className="stats">
         {stats.map(([label, n, sub, to]) => (
@@ -124,17 +127,17 @@ export function CaseHome() {
           </Link>
         ))}
       </div>
-      {editing ? (
-        <form className="card formcard" onSubmit={async (e) => {
-          e.preventDefault();
-          try { await api(`/cases/${kase.id}`, { method: "PATCH", body: toBody(f) }); setEditing(false); reload(); } catch (x: any) { setErr(x.message); }
-        }}>
-          <div className="h3">Case details</div>
+      {editing && (
+        <Modal title="Edit case details" onClose={() => setEditing(false)}
+          onSubmit={async () => {
+            try { await api(`/cases/${kase.id}`, { method: "PATCH", body: toBody(f) }); setEditing(false); reload(); } catch (x: any) { setErr(x.message); }
+          }}
+          footer={<><Button type="button" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button><Button>Save details</Button></>}>
           {err && <div className="error" role="alert">{err}</div>}
           <CaseFields f={f} set={setF} />
-          <div className="row gap mt"><button>Save details</button><button type="button" className="secondary" onClick={() => setEditing(false)}>Cancel</button></div>
-        </form>
-      ) : (
+        </Modal>
+      )}
+      {(
         <div className="grid2 top">
           <div className="card">
             <div className="h3">Case details</div>
@@ -171,10 +174,13 @@ export function Members() {
   };
   const [users] = useLoad<any[]>(() => api("/users"), []);
   const [pick, setPick] = useState({ user_id: "", role: "editor" });
+  const [adding, setAdding] = useState(false);
   const others = (users || []).filter((u) => !u.disabled && !kase.members.some((m: any) => m.id === u.id));
   return (
     <div className="pad narrow">
-      <PageHead title="Access & permissions" lead="Owners manage who can see this case. Editors can import, review, extract evidence and draft claims. Viewers can read everything but change nothing." />
+      <PageHead title="Access & permissions" lead="Owners manage who can see this case. Editors can import, review, extract evidence and draft claims. Viewers can read everything but change nothing.">
+        {kase.role === "owner" && <Button icon={<Plus size={15} />} onClick={() => setAdding(true)}>Add person</Button>}
+      </PageHead>
       {err && <div className="error">{err}</div>}
       <table className="tbl">
         <thead><tr><th>Member</th><th>Role</th><th /></tr></thead>
@@ -192,22 +198,21 @@ export function Members() {
           ))}
         </tbody>
       </table>
-      {kase.role === "owner" && (
-        <form className="card formcard mt" onSubmit={(e) => { e.preventDefault(); if (pick.user_id) { set(Number(pick.user_id), pick.role); setPick({ ...pick, user_id: "" }); } }}>
-          <div className="h3">Add someone to this case</div>
-          {others.length === 0 ? <p className="muted small">Everyone in the workspace is already on this case.{me.user.is_admin ? <> Add new people under <Link to="/admin/users">Users</Link>.</> : " Ask an administrator to add new people."}</p> : (
-            <div className="row gap wrap">
-              <select aria-label="Person" required value={pick.user_id} onChange={(e) => setPick({ ...pick, user_id: e.target.value })}>
-                <option value="">Choose a person…</option>
-                {others.map((u) => <option key={u.id} value={u.id}>{u.name} ({u.email})</option>)}
-              </select>
-              <select aria-label="Role" value={pick.role} onChange={(e) => setPick({ ...pick, role: e.target.value })}>
-                <option value="editor">Editor</option><option value="viewer">Viewer</option><option value="owner">Owner</option>
-              </select>
-              <button>Add to case</button>
-            </div>
-          )}
-        </form>
+      {adding && (
+        <Modal size="sm" title="Add someone to this case" onClose={() => setAdding(false)}
+          onSubmit={async () => { if (pick.user_id) { await set(Number(pick.user_id), pick.role); setPick({ ...pick, user_id: "" }); setAdding(false); } }}
+          footer={others.length ? <><Button type="button" variant="secondary" onClick={() => setAdding(false)}>Cancel</Button><Button>Add to case</Button></> : <Button type="button" variant="secondary" onClick={() => setAdding(false)}>Close</Button>}>
+          {others.length === 0 ? <p className="muted small">Everyone in the workspace is already on this case.{me.user.is_admin ? <> Add new people under <Link to="/admin/users">Users</Link>.</> : " Ask an administrator to add new people."}</p> : <>
+            <Field label="Person" required>
+              <Select required placeholder="Choose a person…" value={pick.user_id} onChange={(e) => setPick({ ...pick, user_id: e.target.value })}
+                options={others.map((u) => ({ value: u.id, label: `${u.name} (${u.email})` }))} />
+            </Field>
+            <Field label="Role" hint={ROLE_HINT[pick.role]}>
+              <Select value={pick.role} onChange={(e) => setPick({ ...pick, role: e.target.value })}
+                options={[{ value: "editor", label: "Editor" }, { value: "viewer", label: "Viewer" }, { value: "owner", label: "Owner" }]} />
+            </Field>
+          </>}
+        </Modal>
       )}
     </div>
   );
