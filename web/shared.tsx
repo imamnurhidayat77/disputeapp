@@ -17,10 +17,10 @@ export const canWrite = (role: string) => role === "owner" || role === "editor";
 
 
 /** Page heading: title, one-line purpose and the page's main actions on the right. */
-export function PageHead({ title, lead, children }: { title: React.ReactNode; lead?: React.ReactNode; children?: React.ReactNode }) {
+export function PageHead({ title, lead, icon, children }: { title: React.ReactNode; lead?: React.ReactNode; icon?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="pagetitle">
-      <div><h1>{title}</h1>{lead && <p className="muted">{lead}</p>}</div>
+      <div className="pt-main">{icon}<div><h1>{title}</h1>{lead && <p className="muted">{lead}</p>}</div></div>
       {children && <div className="row gap">{children}</div>}
     </div>
   );

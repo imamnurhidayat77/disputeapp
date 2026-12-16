@@ -1,7 +1,8 @@
-import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select } from "../ui";
+import { areaTile, AREAS } from "../areas";
+import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select, AvatarStack, Avatar } from "../ui";
+import { api, money, fmtDate, LIBS } from "../api";
 import React, { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api } from "../api";
 import { useLoad, useCase, MeCtx, canWrite, PageHead } from "../shared";
 import { Plus, Pencil, Check } from "../icons";
 
@@ -147,13 +148,14 @@ export function CaseHome() {
   const [f, setF] = useState(blankCase);
   const [err, setErr] = useState("");
   const docs = Object.entries(kase.counts).filter(([k]) => k !== "strategy").reduce((n, [, v]) => n + Number(v), 0);
-  const stats = [
-    ["Documents", docs, "In the five libraries", "library/correspondence"],
-    ["Evidence items", kase.stats.evidence, "Extracted and referenced", "evidence"],
-    ["Claims", kase.stats.claims, `${kase.stats.approved} approved`, "claims"],
-    ["Financial reports", kase.stats.reports, "Saved scenario runs", "scenarios"],
-    ["Dispute packs", kase.stats.packs, "Issued versions", "packs"],
-  ] as const;
+  const st = kase.stats;
+  const stats: [string, number, string, string, string, number | null][] = [
+    ["Documents", docs, "In the five libraries", "library/correspondence", "correspondence", null],
+    ["Evidence items", st.evidence, "Extracted and referenced", "evidence", "evidence", null],
+    ["Claims", st.claims, `${st.approved} of ${st.claims} approved`, "claims", "claims", st.claims ? st.approved / st.claims : 0],
+    ["Financial reports", st.reports, "Saved scenario runs", "scenarios", "scenarios", null],
+    ["Dispute packs", st.packs, st.pack_outdated ? "Newer approvals not in a pack" : st.packs ? "Up to date" : "None issued yet", "packs", "packs", null],
+  ];
   // Name the claim an activity concerns, when the audit detail records one.
   const subject = (a: any) => {
     let d: any = null; try { d = JSON.parse(a.detail || "null"); } catch { /* plain text */ }
@@ -167,17 +169,20 @@ export function CaseHome() {
   };
   return (
     <div className="pad">
-      <div className="pagetitle">
-        <div><h1>{kase.title}</h1><p className="muted">{kase.reference || "No reference"} · you are {kase.role === "owner" ? "an owner" : `an ${kase.role}`}</p></div>
-        {canWrite(kase.role) && <button className="secondary" onClick={startEdit}><Pencil size={14} />Edit details</button>}
-      </div>
+      <CaseHero kase={kase} onEdit={canWrite(kase.role) ? startEdit : undefined} />
       <CaseSteps kase={kase} />
       <div className="stats">
-        {stats.map(([label, n, sub, to]) => (
-          <Link key={label} to={`/cases/${kase.id}/${to}`} className="stat">
-            <span className="lbl">{label}</span><span className="val">{n}</span><span className="sub">{sub}</span>
+        {stats.map(([label, n, sub, to, area, ratio]) => (
+          <Link key={label} to={`/cases/${kase.id}/${to}`} className={`stat t-${AREAS[area].tone === "ink" ? "blue" : AREAS[area].tone}`}>
+            <span className="lbl">{label}</span><span className="val">{n}</span>{areaTile(area)}
+            {ratio != null && <span className="meter" aria-hidden="true"><span style={{ width: `${Math.round(ratio * 100)}%` }} /></span>}
+            <span className="sub">{sub}</span>
           </Link>
         ))}
+      </div>
+      <div className="grid2 top">
+        <ClaimValues kase={kase} />
+        <Timeline kase={kase} />
       </div>
       {editing && (
         <Modal title="Edit case details" onClose={() => setEditing(false)}
@@ -197,7 +202,7 @@ export function CaseHome() {
               {kase.parties.map((p: any) => <React.Fragment key={p.name + p.role}><dt>{p.role}</dt><dd>{p.name}</dd></React.Fragment>)}
               <dt>About</dt><dd className="prewrap">{kase.description || <span className="muted">Not set</span>}</dd>
               <dt>Outcome sought</dt><dd className="prewrap">{kase.outcome_sought || <span className="muted">Not set</span>}</dd>
-              <dt>Team</dt><dd>{kase.members.map((m: any) => m.name).join(", ")} · <Link to={`/cases/${kase.id}/members`}>manage access</Link></dd>
+              <dt>Team</dt><dd className="team">{kase.members.map((m: any) => <span key={m.id} className="teammate"><Avatar name={m.name} size={22} />{m.name}</span>)} <Link to={`/cases/${kase.id}/members`}>Manage access</Link></dd>
             </dl>
           </div>
           <div className="card">
@@ -230,7 +235,7 @@ export function Members() {
   const others = (users || []).filter((u) => !u.disabled && !kase.members.some((m: any) => m.id === u.id));
   return (
     <div className="pad">
-      <PageHead title="Access & permissions" lead="Owners manage who can see this case. Editors can import, review, extract evidence and draft claims. Viewers can read everything but change nothing.">
+      <PageHead icon={areaTile("members")} title="Access & permissions" lead="Owners manage who can see this case. Editors can import, review, extract evidence and draft claims. Viewers can read everything but change nothing.">
         {kase.role === "owner" && <Button icon={<Plus size={15} />} onClick={() => setAdding(true)}>Add person</Button>}
       </PageHead>
       {err && <div className="error">{err}</div>}
@@ -265,6 +270,102 @@ export function Members() {
             </Field>
           </>}
         </Modal>
+      )}
+    </div>
+  );
+}
+
+const cur = (n: number) => { const m = money(n); return <span className="amt"><span className="cur">NZ$</span>{m.replace("$", "")}</span>; };
+
+/** Case header: reference, parties, team, the total claimed. */
+function CaseHero({ kase, onEdit }: { kase: any; onEdit?: () => void }) {
+  const claimant = kase.parties.find((p: any) => /claimant|contractor/i.test(p.role));
+  const others = kase.parties.filter((p: any) => p !== claimant);
+  const total = kase.claims.filter((c: any) => c.relation_type === "independent").reduce((n: number, c: any) => n + (Number(c.amount) || 0), 0);
+  return (
+    <section className="hero">
+      <div className="hero-main">
+        {areaTile("overview", "lg")}
+        <div style={{ minWidth: 0 }}>
+          <h1>{kase.title}</h1>
+          {claimant && others.length > 0 ? (
+            <div className="hero-parties">
+              <span className="party">{claimant.name}<span className="prole">{claimant.role}</span></span><span className="vs">v</span>
+              {others.map((p: any) => <span key={p.name} className="party">{p.name}<span className="prole">{p.role}</span></span>)}
+            </div>
+          ) : <p className="muted">{kase.description?.slice(0, 140)}</p>}
+          <div className="hero-meta">
+            <span className="chip ref">{kase.reference || "No reference"}</span>
+            <span className="chip">You are {kase.role === "owner" ? "an owner" : `an ${kase.role}`}</span>
+            <AvatarStack names={kase.members.map((m: any) => m.name)} />
+          </div>
+        </div>
+      </div>
+      <div className="hero-side">
+        {onEdit && <button className="secondary sm" onClick={onEdit}><Pencil size={14} />Edit details</button>}
+        {total > 0 && <div className="hero-total"><div className="lbl">Total claimed</div>{cur(total)}</div>}
+      </div>
+    </section>
+  );
+}
+
+/** One bar per claim, scaled to the largest; overlapping/alternative claims are hatched as they do not add to the total. */
+function ClaimValues({ kase }: { kase: any }) {
+  const rows = kase.claims.filter((c: any) => Number(c.amount) > 0);
+  const max = Math.max(1, ...rows.map((c: any) => Number(c.amount)));
+  return (
+    <div className="card">
+      <div className="h3">Claim values</div>
+      {!rows.length ? <div className="muted small">No amounts yet. Set an amount on a claim, or calculate one in Financial scenarios.</div> : (
+        <>
+          <div className="bars">
+            {rows.map((c: any) => (
+              <Link key={c.id} to={`/cases/${kase.id}/claims/${c.id}`} className="bar-row">
+                <span className="bar-title"><b>{c.ref}</b>{c.title}</span><span className="bar-amt">{money(c.amount)}</span>
+                <span className="bar-track"><span className={`bar-fill ${c.relation_type !== "independent" ? "overlap" : c.status === "approved" ? "approved" : ""}`} style={{ width: `${(Number(c.amount) / max) * 100}%`, display: "block" }} /></span>
+              </Link>
+            ))}
+          </div>
+          <div className="bar-legend"><span><i style={{ background: "#22a06b" }} />Approved</span><span><i style={{ background: "#3b5bdb" }} />Not approved yet</span><span><i style={{ background: "#c7cedb" }} />Alternative or overlapping (not added to the total)</span></div>
+        </>
+      )}
+    </div>
+  );
+}
+
+const TL: Record<string, { tone: string; text: (e: any) => React.ReactNode; to?: (e: any, cid: number) => string; sub: (e: any) => string }> = {
+  document: { tone: "", text: (e) => e.title, to: (e, cid) => `/cases/${cid}/documents/${e.id}`, sub: (e) => LIBS[e.library] || e.library },
+  report: { tone: "scenarios", text: (e) => <>Financial report {e.ref}</>, sub: (e) => (e.result != null ? `Result ${money(e.result)}` : "Scenario run") },
+  approval: { tone: "claims", text: (e) => <>{e.ref} approved (version {e.version_no})</>, to: (e, cid) => `/cases/${cid}/claims/${e.claim_id}`, sub: () => "Claim" },
+  pack: { tone: "packs", text: (e) => <>Dispute pack v{e.version_no} issued</>, to: (_e, cid) => `/cases/${cid}/packs`, sub: () => "Pack" },
+};
+
+/** Chronology: dated documents, then the team's milestones. */
+function Timeline({ kase }: { kase: any }) {
+  const [items] = useLoad<any[]>(() => api(`/cases/${kase.id}/timeline`), [kase.id]);
+  const [all, setAll] = useState(false);
+  const list = items || [];
+  const shown = all ? list : list.slice(-8);
+  let year = "";
+  return (
+    <div className="card">
+      <div className="sectionhead"><div className="h3 nomb">Chronology</div>{list.length > 8 && <button className="link" onClick={() => setAll(!all)}>{all ? "Show recent" : `Show all ${list.length}`}</button>}</div>
+      {!items ? <div className="muted small">Loading…</div> : !list.length ? <div className="muted small">Dated documents and milestones appear here as you import and work on the case.</div> : (
+        <ol className="timeline">
+          {shown.flatMap((e, i) => {
+            const t = TL[e.type]; const y = String(e.date || "").slice(0, 4); const out: React.ReactNode[] = [];
+            if (y && y !== year) { year = y; out.push(<li key={`y${y}${i}`} className="tl-year"><span /><span>{y}</span></li>); }
+            const to = t.to?.(e, kase.id);
+            out.push(
+              <li key={`${e.type}${e.id ?? e.claim_id}-${e.version_no ?? ""}-${i}`}>
+                {areaTile(e.type === "document" ? e.library : t.tone, "sm")}
+                <span style={{ minWidth: 0 }}>{to ? <Link className="tl-title" to={to}>{t.text(e)}</Link> : <span className="tl-title">{t.text(e)}</span>}<div className="tl-sub">{t.sub(e)}</div></span>
+                <span className="tl-date">{fmtDate(e.date)}</span>
+              </li>,
+            );
+            return out;
+          })}
+        </ol>
       )}
     </div>
   );

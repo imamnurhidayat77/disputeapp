@@ -1,3 +1,4 @@
+import { areaTile } from "../areas";
 import { useConfirm } from "../ui";
 import React, { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -21,7 +22,7 @@ export function Strategy() {
   const setStatus = (n: any, k: string) => run(async () => { await api(`/notes/${n.id}`, { method: "PATCH", body: { status: k } }); reload(); });
   return (
     <div className="pad">
-      <PageHead title="Strategy & Ideas" lead="Arguments, counterarguments, open questions and working notes. Private to the case team: never exported in the dispute pack. Notes approved for drafting feed the AI summary.">
+      <PageHead icon={areaTile("strategy")} title="Strategy & Ideas" lead="Arguments, counterarguments, open questions and working notes. Private to the case team: never exported in the dispute pack. Notes approved for drafting feed the AI summary.">
         {write && <Link className="btn" to={`/cases/${kase.id}/strategy/new`}><Plus size={15} />New note</Link>}
       </PageHead>
       <div className="filters">
@@ -73,7 +74,7 @@ export function NotePage() {
   return (
     <div className="pad">
       <Link to={back} className="backlink"><ArrowLeft size={14} />Strategy &amp; Ideas</Link>
-      <PageHead title={noteId ? "Edit note" : "New note"} lead={noteId && found ? `Saving creates version ${found.version_no + 1}; approved claim drafts keep citing the version they used.` : "Notes are private to the case team and never exported in the dispute pack."} />
+      <PageHead icon={areaTile("strategy")} title={noteId ? "Edit note" : "New note"} lead={noteId && found ? `Saving creates version ${found.version_no + 1}; approved claim drafts keep citing the version they used.` : "Notes are private to the case team and never exported in the dispute pack."} />
       {noteId && notes && !found && <div className="error">This note no longer exists.</div>}
       {(!evidence || (noteId && !notes)) && <div className="muted">Loading…</div>}
       {note && evidence && <NoteForm note={note} evidence={evidence} onDone={(changed) => { if (changed) reloadCase(); nav(back); }} />}

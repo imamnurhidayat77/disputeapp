@@ -1,3 +1,4 @@
+import { areaTile } from "../areas";
 import { usePrompt, Modal, Field, Input, Checkbox, Button } from "../ui";
 import { Plus } from "../icons";
 import React, { useContext, useState } from "react";
@@ -18,12 +19,27 @@ function useSubmit() {
 
 function AuthCard({ title, lead, children }: { title: string; lead: string; children: React.ReactNode }) {
   return (
-    <div className="auth">
-      <div className="authcard">
-        <div className="brand"><span className="mark" aria-hidden="true">DP</span>Dispute Platform</div>
-        <h1>{title}</h1>
-        <p className="muted">{lead}</p>
-        {children}
+    <div className="auth split">
+      <aside className="auth-art" aria-hidden="true">
+        <div className="brand"><span className="mark">DP</span>Dispute Platform</div>
+        <div>
+          <h2>Every claim, backed by the evidence behind it.</h2>
+          <p>Collect correspondence and contracts, mark the passages that matter, calculate the amounts and issue a dispute pack your team can stand behind.</p>
+          <ul className="auth-points">
+            <li><span>1</span>Every passage links back to its source page</li>
+            <li><span>2</span>Amounts recalculate when the ledger changes</li>
+            <li><span>3</span>Approvals and pack versions are recorded</li>
+          </ul>
+        </div>
+        <p className="small">Private workspace · access by invitation</p>
+      </aside>
+      <div className="auth-form">
+        <div className="authcard">
+          <div className="brand"><span className="mark" aria-hidden="true">DP</span>Dispute Platform</div>
+          <h1>{title}</h1>
+          <p className="muted">{lead}</p>
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -115,7 +131,7 @@ export function Users() {
   };
   return (
     <div className="pad">
-      <PageHead title="Users" lead="Everyone who can sign in to this workspace. Access to each case is granted separately by that case's owners.">
+      <PageHead icon={areaTile("members")} title="Users" lead="Everyone who can sign in to this workspace. Access to each case is granted separately by that case's owners.">
         <Button icon={<Plus size={15} />} onClick={() => { setAdding(true); add.setErr(""); }}>Add user</Button>
       </PageHead>
       {err && <div className="error" role="alert">{err}</div>}

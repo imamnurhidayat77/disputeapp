@@ -1,3 +1,4 @@
+import { areaTile } from "../areas";
 import { useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, Help } from "../ui";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -31,7 +32,7 @@ export function Library() {
   const write = canWrite(kase.role);
   return (
     <div className="pad">
-      <PageHead title={LIBS[lib]} lead={LEAD[lib]}>
+      <PageHead icon={areaTile(lib!)} title={LIBS[lib]} lead={LEAD[lib]}>
         {write && <button onClick={() => setImporting(true)}><Upload size={15} />Import documents</button>}
       </PageHead>
       {importing && <ImportForm lib={lib} docs={docs || []} onClose={() => setImporting(false)} onDone={() => { reload(); reloadCase(); }} />}

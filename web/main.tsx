@@ -15,7 +15,8 @@ import { Claims, ClaimBuilder } from "./pages/claims";
 import { Packs } from "./pages/packs";
 import { Gallery } from "./pages/gallery";
 import { HomePage } from "./pages/home";
-import { DialogProvider, ToastProvider } from "./ui";
+import { DialogProvider, ToastProvider, Avatar } from "./ui";
+import { areaIcon } from "./areas";
 
 const PAGE: Record<string, string> = {
   library: "Library", documents: "Document", evidence: "Evidence register", strategy: "Strategy & Ideas", scenarios: "Financial scenarios",
@@ -56,20 +57,19 @@ function CaseNav({ kase }: { kase: any }) {
   const c = (v: number) => <span className="count">{v}</span>;
   return (
     <>
-      <NavLink to={`/cases/${cid}`} end><Home />Case overview</NavLink>
+      <NavLink to={`/cases/${cid}`} end>{areaIcon("overview")}Case overview</NavLink>
       <div className="navhead"><span className="stepno">1</span>Collect documents</div>
       {["correspondence", "contracts", "legal", "reports", "financial"].map((l) => {
-        const Ic = LIB_ICON[l];
-        return <NavLink key={l} to={`/cases/${cid}/library/${l}`}><Ic />{LIBS[l]} {n(l)}</NavLink>;
+        return <NavLink key={l} to={`/cases/${cid}/library/${l}`}>{areaIcon(l)}{LIBS[l]} {n(l)}</NavLink>;
       })}
       <div className="navhead"><span className="stepno">2</span>Build the case</div>
-      <NavLink to={`/cases/${cid}/evidence`}><Highlighter />Evidence register {c(kase.stats.evidence)}</NavLink>
-      <NavLink to={`/cases/${cid}/strategy`}><Lightbulb />Strategy &amp; Ideas {n("strategy")}</NavLink>
-      <NavLink to={`/cases/${cid}/scenarios`}><Chart />Financial scenarios {c(kase.stats.reports)}</NavLink>
+      <NavLink to={`/cases/${cid}/evidence`}>{areaIcon("evidence")}Evidence register {c(kase.stats.evidence)}</NavLink>
+      <NavLink to={`/cases/${cid}/strategy`}>{areaIcon("strategy")}Strategy &amp; Ideas {n("strategy")}</NavLink>
+      <NavLink to={`/cases/${cid}/scenarios`}>{areaIcon("scenarios")}Financial scenarios {c(kase.stats.reports)}</NavLink>
       <div className="navhead"><span className="stepno">3</span>Write claims</div>
-      <NavLink to={`/cases/${cid}/claims`}><PenLine />Claims {c(kase.stats.claims)}</NavLink>
+      <NavLink to={`/cases/${cid}/claims`}>{areaIcon("claims")}Claims {c(kase.stats.claims)}</NavLink>
       <div className="navhead"><span className="stepno">4</span>Issue</div>
-      <NavLink to={`/cases/${cid}/packs`}><Package />Dispute pack {c(kase.stats.packs)}</NavLink>
+      <NavLink to={`/cases/${cid}/packs`}>{areaIcon("packs")}Dispute pack {c(kase.stats.packs)}</NavLink>
       <div className="navhead">Case settings</div>
       <NavLink to={`/cases/${cid}/members`}><Users />Access &amp; permissions</NavLink>
     </>
@@ -153,7 +153,7 @@ function Frame({ kase, crumbs, title, note, children }: { kase?: any; crumbs: Re
           </span>
           <div className="user">
             <NavLink to="/account" className="userlink" title="Your account">
-              <span className="avatar" aria-hidden="true">{me.user.name.charAt(0)}</span>
+              <Avatar name={me.user.name} size={30} />
               <span className="who"><span className="nm">{me.user.name}</span><span className="em">{me.user.email}</span></span>
             </NavLink>
             <button className="iconbtn" onClick={signOut} aria-label="Sign out" title="Sign out"><LogOut /></button>
