@@ -71,7 +71,7 @@ export function NotePage() {
   const found = noteId ? notes?.find((n) => String(n.id) === noteId) : null;
   const note = noteId ? found && { ...found, claim_ids: found.claims.map((c: any) => c.id), evidence_ids: found.evidence.map((e: any) => e.id) } : { ...blank };
   return (
-    <div className="pad narrow">
+    <div className="pad">
       <Link to={back} className="backlink"><ArrowLeft size={14} />Strategy &amp; Ideas</Link>
       <PageHead title={noteId ? "Edit note" : "New note"} lead={noteId && found ? `Saving creates version ${found.version_no + 1}; approved claim drafts keep citing the version they used.` : "Notes are private to the case team and never exported in the dispute pack."} />
       {noteId && notes && !found && <div className="error">This note no longer exists.</div>}

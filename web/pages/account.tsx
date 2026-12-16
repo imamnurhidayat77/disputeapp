@@ -74,9 +74,8 @@ export function Account() {
   const [done, setDone] = useState(false);
   const { busy, err, setErr, submit } = useSubmit();
   return (
-    <div className="pad narrow">
-      <h1>Your account</h1>
-      <p className="muted">{me.user.name} · {me.user.email}{me.user.is_admin ? " · administrator" : ""}</p>
+    <div className="pad">
+      <PageHead title="Your account" lead={<>{me.user.name} · {me.user.email}{me.user.is_admin ? " · administrator" : ""}</>} />
       <form className="card formcard" onSubmit={submit(async () => {
         if (f.password !== f.confirm) { setErr("The two new passwords do not match."); return; }
         await api("/auth/password", { body: { current: f.current, password: f.password } });
@@ -86,9 +85,11 @@ export function Account() {
         <p className="muted small">Changing your password signs you out on every other device.</p>
         {err && <div className="error" role="alert">{err}</div>}
         {done && <div className="okmsg" role="status">Password changed.</div>}
+<div className="grid3">
         <label className="block">Current password<input type="password" required autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></label>
         <label className="block">New password<input type="password" required minLength={10} autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></label>
         <label className="block">Confirm new password<input type="password" required autoComplete="new-password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></label>
+        </div>
         <div className="mt"><button disabled={busy}>{busy ? "Saving…" : "Change password"}</button></div>
       </form>
     </div>

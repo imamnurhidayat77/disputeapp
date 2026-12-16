@@ -177,7 +177,7 @@ export function Members() {
   const [adding, setAdding] = useState(false);
   const others = (users || []).filter((u) => !u.disabled && !kase.members.some((m: any) => m.id === u.id));
   return (
-    <div className="pad narrow">
+    <div className="pad">
       <PageHead title="Access & permissions" lead="Owners manage who can see this case. Editors can import, review, extract evidence and draft claims. Viewers can read everything but change nothing.">
         {kase.role === "owner" && <Button icon={<Plus size={15} />} onClick={() => setAdding(true)}>Add person</Button>}
       </PageHead>

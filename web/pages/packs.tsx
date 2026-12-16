@@ -22,7 +22,7 @@ export function Packs() {
     run(async () => { await api(`/cases/${kase.id}/packs`, { method: "POST" }); reload(); reloadCase(); });
   };
   return (
-    <div className="pad narrow">
+    <div className="pad">
       <PageHead title="Dispute pack" lead="Generates the Word (for review) and PDF (for issue) pack from approved claim versions and the evidence they cite. Strategy notes are never included. Every issue is kept as a dated version." />
       <div className="grid2 top">
         <div className="card">

@@ -522,3 +522,5 @@ label.block > .dateinput, label.block > .inputwrap { display: flex; width: 100%;
 .modal, .modal-body { overflow: visible; max-height: none; }
 .modal { margin: auto; }
 .modal > form > .modal-foot, .modal > .modal-foot { border-radius: 0 0 14px 14px; }
+/* Pages use the full content width; only running text keeps a readable line length. */
+.narrow, .formcard, .formcard.wide { max-width: none; }
