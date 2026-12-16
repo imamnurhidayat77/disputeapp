@@ -312,8 +312,11 @@ app.get("/api/documents/:id/file", (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
   if (!d) fail(404, "Not found");
   need(req, d.case_id);
-  res.setHeader("Content-Type", d.mime || "application/octet-stream");
-  res.setHeader("Content-Disposition", `inline; filename="${path.basename(d.file_path).replace(/^\d+_[0-9a-f]+_/, "")}"`);
+  // Only types the browser renders safely are shown inline; anything else (HTML, SVG, ...) downloads.
+  const safe = /^(application\/pdf|image\/(png|jpe?g|gif|webp)|text\/plain)$/.test(d.mime || "");
+  const name = path.basename(d.file_path).replace(/^\d+_[0-9a-f]+_/, "").replace(/[^\w.\- ]/g, "_");
+  res.setHeader("Content-Type", safe ? d.mime : "application/octet-stream");
+  res.setHeader("Content-Disposition", `${safe ? "inline" : "attachment"}; filename="${name}"`);
   fs.createReadStream(d.file_path).pipe(res);
 });
 app.patch("/api/documents/:id", (req: Req, res) => {

@@ -1,5 +1,5 @@
 import React, { useCallback, useContext, useEffect, useState } from "react";
-import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Grid, Inbox, Plus, ChevronsUpDown } from "./icons";
+import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Inbox, Plus, ChevronsUpDown } from "./icons";
 import { SignIn, Setup, Account, Users as UsersPage } from "./pages/account";
 import { useLoad, MeCtx, CaseCtx, type Me } from "./shared";
 import { createRoot } from "react-dom/client";
@@ -146,7 +146,6 @@ function Frame({ kase, crumbs, title, note, children }: { kase?: any; crumbs: Re
         <div className="navhead">Workspace</div>
         <NavLink to="/cases" end><Briefcase />All cases</NavLink>
         {me.user.is_admin ? <NavLink to="/admin/users"><Users />Users</NavLink> : null}
-        {me.user.is_admin ? <NavLink to="/ui"><Grid />UI components</NavLink> : null}
         <div className="sidefoot">
           <span className={`aistate ${me.ai.enabled ? "ok" : "warn"}`} title={me.ai.enabled ? "" : "Set ANTHROPIC_API_KEY to draft with Claude"}>
             <span className="dot" aria-hidden="true" />{me.ai.enabled ? `AI drafting: ${me.ai.model}` : "AI drafting: offline template"}
