@@ -2,13 +2,17 @@
 // Usage: npm run seed && npm run demo:walkthrough
 import fs from "node:fs";
 import { app } from "../server/index.ts";
+import { createSession, COOKIE } from "../server/auth.ts";
+
+const sessions: Record<number, string> = {};
+const auth = (user: number) => ({ cookie: `${COOKIE}=${(sessions[user] ??= createSession(user))}` });
 
 const server = app.listen(0);
 const port = (server.address() as any).port;
 const base = `http://localhost:${port}/api`;
 async function api(method: string, url: string, body?: any, user = 1) {
   const isForm = body instanceof FormData;
-  const r = await fetch(base + url, { method, headers: { "x-user-id": String(user), ...(isForm || !body ? {} : { "content-type": "application/json" }) }, body: isForm ? body : body ? JSON.stringify(body) : undefined });
+  const r = await fetch(base + url, { method, headers: { ...auth(user), ...(isForm || !body ? {} : { "content-type": "application/json" }) }, body: isForm ? body : body ? JSON.stringify(body) : undefined });
   const j = await r.json();
   if (!r.ok) throw new Error(`${method} ${url}: ${r.status} ${j.error}`);
   return j;
@@ -139,7 +143,7 @@ console.log("issued", packs[0].title);
 const manifest = await api("GET", `/packs/${pack.id}/manifest`);
 console.log("manifest:", manifest.claims.length, "claims,", manifest.evidence.length, "evidence items,", manifest.reports.map((r: any) => r.ref).join(", "));
 for (const fmt of ["docx", "pdf"]) {
-  const r = await fetch(`${base}/packs/${pack.id}/${fmt}`, { headers: { "x-user-id": "1" } });
+  const r = await fetch(`${base}/packs/${pack.id}/${fmt}`, { headers: auth(1) });
   const buf = Buffer.from(await r.arrayBuffer());
   fs.writeFileSync(`demo/output_pack_v${pack.version_no}.${fmt}`, buf);
   console.log(fmt, buf.length, "bytes -> demo/output_pack_v" + pack.version_no + "." + fmt);

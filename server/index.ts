@@ -8,24 +8,134 @@ import { ingestFile, clauseAt, docPages, type Library } from "./ingest.ts";
 import { runScenario } from "./finance.ts";
 import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL } from "./ai.ts";
 import { issuePack } from "./pack.ts";
+import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
+  passwordProblem, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.use(express.json({ limit: "5mb" }));
+app.use((req, _res, next) => { req.body ??= {}; next(); });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 
 class HttpError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 const fail = (s: number, m: string): never => { throw new HttpError(s, m); };
 
-/* ------------------------------------------------------------------ identity and case permissions
-   Prototype identity: the acting user comes from the X-User-Id header (user switcher in the UI).
-   Replace with real authentication (SSO/OIDC) for production; permission checks below stay the same. */
-type Req = express.Request & { user?: any };
-app.use("/api", (req: Req, _res, next) => {
-  const id = Number(req.header("x-user-id") || req.query.as || 1);
-  req.user = get("SELECT * FROM users WHERE id=?", id) || get("SELECT * FROM users ORDER BY id LIMIT 1");
+/* ------------------------------------------------------------------ security headers, same-origin writes */
+app.disable("x-powered-by");
+if (process.env.TRUST_PROXY) app.set("trust proxy", process.env.TRUST_PROXY);
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
+  // Cookie auth: refuse state-changing requests that a browser sent from another site.
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    const origin = req.header("origin");
+    let host = "";
+    try { host = origin ? new URL(origin).host : ""; } catch { /* "null" or malformed origin */ }
+    if (origin && host !== req.header("host")) return res.status(403).json({ error: "Cross-site request refused." });
+  }
   next();
 });
+
+/* ------------------------------------------------------------------ accounts and sign-in */
+type Req = express.Request & { user?: any };
+const clientIp = (req: express.Request) => req.ip || req.socket.remoteAddress || "?";
+
+app.get("/api/auth/state", (req: Req, res) => {
+  res.json({ setupNeeded: setupNeeded(), user: userForToken(readCookie(req, COOKIE)) ?? null });
+});
+app.post("/api/auth/setup", (req: Req, res) => {
+  if (!setupNeeded()) fail(409, "This workspace already has an administrator. Sign in instead.");
+  const name = String(req.body.name || "").trim(), email = normEmail(req.body.email), pw = req.body.password;
+  if (!name) fail(400, "Enter your name.");
+  if (!validEmail(email)) fail(400, "Enter a valid email address.");
+  const bad = passwordProblem(pw); if (bad) fail(400, bad);
+  const id = tx(() => {
+    const existing = get("SELECT id FROM users WHERE email=?", email);
+    const uid = existing
+      ? (run("UPDATE users SET name=?, password_hash=?, is_admin=1, disabled=0 WHERE id=?", name, hashPassword(pw), existing.id), existing.id)
+      : run("INSERT INTO users (name, email, password_hash, is_admin) VALUES (?,?,?,1)", name, email, hashPassword(pw)).id;
+    // The first administrator takes ownership of any case created before accounts existed.
+    run("INSERT OR IGNORE INTO case_members (case_id, user_id, role) SELECT id, ?, 'owner' FROM cases", uid);
+    return uid;
+  });
+  audit(null, id, "account.setup");
+  setSessionCookie(req, res, createSession(id));
+  res.json({ ok: true });
+});
+app.post("/api/auth/login", (req: Req, res) => {
+  const email = normEmail(req.body.email), key = `${clientIp(req)}|${email}`;
+  if (tooManyAttempts(key)) fail(429, "Too many attempts. Wait 15 minutes and try again.");
+  const u = get("SELECT * FROM users WHERE email=?", email);
+  if (!u || u.disabled || !verifyPassword(String(req.body.password || ""), u.password_hash)) {
+    noteFailedAttempt(key);
+    fail(401, "Email or password is incorrect.");
+  }
+  clearAttempts(key);
+  audit(null, u.id, "account.login");
+  setSessionCookie(req, res, createSession(u.id));
+  res.json({ ok: true });
+});
+app.post("/api/auth/logout", (req: Req, res) => {
+  endSession(readCookie(req, COOKIE));
+  setSessionCookie(req, res, null);
+  res.json({ ok: true });
+});
+
+// Everything below needs a signed-in user.
+app.use("/api", (req: Req, _res, next) => {
+  req.user = userForToken(readCookie(req, COOKIE));
+  if (!req.user) return next(new HttpError(401, "Your session has ended. Sign in again."));
+  next();
+});
+const needAdmin = (req: Req) => { if (!req.user.is_admin) fail(403, "Only an administrator can do this."); };
+
+app.post("/api/auth/password", (req: Req, res) => {
+  const u = get("SELECT password_hash FROM users WHERE id=?", req.user.id);
+  if (!verifyPassword(String(req.body.current || ""), u.password_hash)) fail(400, "Your current password is incorrect.");
+  const bad = passwordProblem(req.body.password); if (bad) fail(400, bad);
+  run("UPDATE users SET password_hash=? WHERE id=?", hashPassword(req.body.password), req.user.id);
+  endAllSessions(req.user.id);
+  setSessionCookie(req, res, createSession(req.user.id));
+  audit(null, req.user.id, "account.password");
+  res.json({ ok: true });
+});
+
+app.get("/api/users", (req: Req, res) => {
+  res.json(all(`SELECT ${PUBLIC_USER}, password_hash IS NOT NULL AS can_sign_in FROM users ORDER BY name`));
+});
+app.post("/api/users", (req: Req, res) => {
+  needAdmin(req);
+  const name = String(req.body.name || "").trim(), email = normEmail(req.body.email);
+  if (!name) fail(400, "Enter a name.");
+  if (!validEmail(email)) fail(400, "Enter a valid email address.");
+  if (get("SELECT 1 FROM users WHERE email=?", email)) fail(409, "A user with that email already exists.");
+  const bad = passwordProblem(req.body.password); if (bad) fail(400, bad);
+  const r = run("INSERT INTO users (name, email, password_hash, is_admin) VALUES (?,?,?,?)", name, email, hashPassword(req.body.password), req.body.is_admin ? 1 : 0);
+  audit(null, req.user.id, "user.create", { user_id: r.id, email });
+  res.json({ id: r.id });
+});
+app.patch("/api/users/:id", (req: Req, res) => {
+  needAdmin(req);
+  const id = Number(req.params.id), b = req.body;
+  const u = get("SELECT * FROM users WHERE id=?", id) || fail(404, "User not found.");
+  if (id === req.user.id && (b.disabled || b.is_admin === false)) fail(400, "You cannot remove your own administrator access.");
+  tx(() => {
+    if (typeof b.name === "string" && b.name.trim()) run("UPDATE users SET name=? WHERE id=?", b.name.trim(), id);
+    if (b.is_admin !== undefined) run("UPDATE users SET is_admin=? WHERE id=?", b.is_admin ? 1 : 0, id);
+    if (b.disabled !== undefined) { run("UPDATE users SET disabled=? WHERE id=?", b.disabled ? 1 : 0, id); if (b.disabled) endAllSessions(id); }
+    if (b.password !== undefined) {
+      const bad = passwordProblem(b.password); if (bad) fail(400, bad);
+      run("UPDATE users SET password_hash=? WHERE id=?", hashPassword(b.password), id);
+      endAllSessions(id);
+    }
+  });
+  audit(null, req.user.id, "user.update", { user_id: id, email: u.email, fields: Object.keys(b).filter((k) => k !== "password").concat(b.password ? ["password reset"] : []) });
+  res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ case permissions */
 function roleIn(caseId: number, userId: number): string | null {
   return get("SELECT role FROM case_members WHERE case_id=? AND user_id=?", caseId, userId)?.role ?? null;
 }
@@ -51,14 +161,21 @@ const cid = (req: Req) => Number(req.params.cid);
 
 /* ------------------------------------------------------------------ users and cases */
 
-app.get("/api/me", (req: Req, res) => res.json({ user: req.user, users: all("SELECT * FROM users ORDER BY id"), ai: { enabled: aiEnabled(), model: MODEL } }));
+app.get("/api/me", (req: Req, res) => res.json({ user: req.user, ai: { enabled: aiEnabled(), model: MODEL } }));
 
 app.get("/api/cases", (req: Req, res) => {
-  res.json(all(`SELECT c.*, m.role FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=? ORDER BY c.id`, req.user.id)
+  res.json(all(`SELECT c.*, m.role,
+      (SELECT COUNT(*) FROM documents d WHERE d.case_id=c.id) AS documents,
+      (SELECT COUNT(*) FROM claims k WHERE k.case_id=c.id) AS claims,
+      (SELECT MAX(at) FROM audit a WHERE a.case_id=c.id) AS last_activity
+    FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=? ORDER BY COALESCE(last_activity, c.created_at) DESC`, req.user.id)
     .map((c) => ({ ...c, parties: J(c.parties, []) })));
 });
 app.post("/api/cases", (req: Req, res) => {
   const b = req.body;
+  if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Enter a case title.");
+  if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
+  b.title = b.title.trim();
   const id = tx(() => {
     const r = run("INSERT INTO cases (title, reference, description, parties, outcome_sought) VALUES (?,?,?,?,?)", b.title, b.reference ?? null, b.description ?? null, JSON.stringify(b.parties ?? []), b.outcome_sought ?? null);
     run("INSERT INTO case_members (case_id, user_id, role) VALUES (?,?, 'owner')", r.id, req.user.id);
@@ -88,17 +205,24 @@ app.get("/api/cases/:cid", (req: Req, res) => {
 app.patch("/api/cases/:cid", (req: Req, res) => {
   need(req, cid(req), true);
   const b = req.body;
+  if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim())) fail(400, "A case needs a title.");
+  if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
   const cur = get("SELECT * FROM cases WHERE id=?", cid(req));
   run("UPDATE cases SET title=?, reference=?, description=?, parties=?, outcome_sought=? WHERE id=?",
     b.title ?? cur.title, b.reference ?? cur.reference, b.description ?? cur.description, b.parties ? JSON.stringify(b.parties) : cur.parties, b.outcome_sought ?? cur.outcome_sought, cur.id);
+  audit(cur.id, req.user.id, "case.update");
   res.json({ ok: true });
 });
 app.put("/api/cases/:cid/members", (req: Req, res) => {
   need(req, cid(req), true, true);
   const { user_id, role } = req.body;
-  if (role === null) run("DELETE FROM case_members WHERE case_id=? AND user_id=?", cid(req), user_id);
-  else run("INSERT INTO case_members (case_id, user_id, role) VALUES (?,?,?) ON CONFLICT(case_id, user_id) DO UPDATE SET role=excluded.role", cid(req), user_id, role);
-  if (!get("SELECT 1 FROM case_members WHERE case_id=? AND role='owner'", cid(req))) fail(400, "A case needs at least one owner.");
+  if (role !== null && !["owner", "editor", "viewer"].includes(role)) fail(400, "Unknown role.");
+  if (!get("SELECT 1 FROM users WHERE id=?", user_id)) fail(404, "User not found.");
+  tx(() => {
+    if (role === null) run("DELETE FROM case_members WHERE case_id=? AND user_id=?", cid(req), user_id);
+    else run("INSERT INTO case_members (case_id, user_id, role) VALUES (?,?,?) ON CONFLICT(case_id, user_id) DO UPDATE SET role=excluded.role", cid(req), user_id, role);
+    if (!get("SELECT 1 FROM case_members WHERE case_id=? AND role='owner'", cid(req))) fail(400, "A case needs at least one owner.");
+  });
   audit(cid(req), req.user.id, "member.set", { user_id, role });
   res.json({ ok: true });
 });
@@ -201,6 +325,9 @@ app.get("/api/cases/:cid/evidence", (req: Req, res) => {
 app.post("/api/cases/:cid/evidence", (req: Req, res) => {
   need(req, cid(req), true);
   const b = req.body;
+  if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Enter a case title.");
+  if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
+  b.title = b.title.trim();
   const id = tx(() => {
     let kind = "passage", extract = String(b.extract || ""), location: any = {}, docId = null, repId = null;
     if (b.document_id) {
@@ -295,6 +422,9 @@ app.get("/api/cases/:cid/notes", (req: Req, res) => {
 app.post("/api/cases/:cid/notes", (req: Req, res) => {
   need(req, cid(req), true);
   const b = req.body;
+  if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Enter a case title.");
+  if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
+  b.title = b.title.trim();
   const id = tx(() => {
     const r = run("INSERT INTO notes (case_id, title, body, note_type, status, whole_dispute, created_by) VALUES (?,?,?,?,?,?,?)",
       cid(req), b.title, b.body ?? "", b.note_type ?? "argument", b.status ?? "working", b.whole_dispute ? 1 : 0, req.user.id);

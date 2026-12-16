@@ -9,7 +9,7 @@ export function useLoad<T>(fn: () => Promise<T>, deps: any[]): [T | null, () => 
   return [d, load, err];
 }
 
-export type Me = { user: any; users: any[]; ai: { enabled: boolean; model: string } };
+export type Me = { user: { id: number; name: string; email: string; is_admin: number }; ai: { enabled: boolean; model: string } };
 export const MeCtx = createContext<Me | null>(null);
 export const CaseCtx = createContext<{ kase: any; reload: () => void } | null>(null);
 export const useCase = () => useContext(CaseCtx)!;
