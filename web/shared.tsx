@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 
 /** Load data with a reload function. */
 export function useLoad<T>(fn: () => Promise<T>, deps: any[]): [T | null, () => void, string | null] {
@@ -15,3 +15,25 @@ export const CaseCtx = createContext<{ kase: any; reload: () => void } | null>(n
 export const useCase = () => useContext(CaseCtx)!;
 export const canWrite = (role: string) => role === "owner" || role === "editor";
 
+
+/** Page heading: title, one-line purpose and the page's main actions on the right. */
+export function PageHead({ title, lead, children }: { title: React.ReactNode; lead?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <div className="pagetitle">
+      <div><h1>{title}</h1>{lead && <p className="muted">{lead}</p>}</div>
+      {children && <div className="row gap">{children}</div>}
+    </div>
+  );
+}
+
+/** Runs an async action, keeping its error message and busy flag. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const run = async (fn: () => Promise<any>) => {
+    setBusy(true); setErr("");
+    try { await fn(); return true; } catch (e: any) { setErr(e.message || "Something went wrong."); return false; } finally { setBusy(false); }
+  };
+  return { busy, err, setErr, run };
+}
+export const ErrorBox = ({ msg }: { msg: string }) => (msg ? <div className="error" role="alert">{msg}</div> : null);

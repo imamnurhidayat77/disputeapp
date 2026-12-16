@@ -1,13 +1,14 @@
 import React, { useContext, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
-import { useLoad, useCase, MeCtx, canWrite } from "../shared";
+import { useLoad, useCase, MeCtx, canWrite, PageHead } from "../shared";
 import { Plus, Pencil } from "../icons";
 
 const ACTION: Record<string, string> = {
   "case.create": "created the case", "case.update": "edited case details", "member.set": "changed case access", "document.import": "imported a document",
   "document.update": "updated a document", "evidence.create": "extracted evidence", "report.run": "ran a financial scenario", "ai.summarise": "summarised a claim",
-  "ai.draft": "drafted a claim", "claim.approve": "approved a claim", "pack.issue": "issued a dispute pack",
+  "ai.draft": "drafted a claim", "claim.approve": "approved a claim", "pack.issue": "issued a dispute pack", "note.create": "added a strategy note", "note.delete": "deleted a strategy note",
+  "scenario.create": "created a financial scenario", "claim.create": "created a claim",
 };
 const when = (s: string | null) => (s ? new Date(s.replace(" ", "T") + "Z").toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 const blankCase = { title: "", reference: "", claimant: "", respondent: "", description: "", outcome_sought: "" };
@@ -103,6 +104,12 @@ export function CaseHome() {
     ["Financial reports", kase.stats.reports, "Saved scenario runs", "scenarios"],
     ["Dispute packs", kase.stats.packs, "Issued versions", "packs"],
   ] as const;
+  // Name the claim an activity concerns, when the audit detail records one.
+  const subject = (a: any) => {
+    let d: any = null; try { d = JSON.parse(a.detail || "null"); } catch { /* plain text */ }
+    const ref = d?.claim && kase.claims.find((c: any) => c.id === Number(d.claim))?.ref;
+    return ref ? <> {ref}</> : d?.ref ? <> {d.ref}</> : null;
+  };
   const party = (role: string) => kase.parties.find((p: any) => p.role.toLowerCase().startsWith(role))?.name || "";
   const startEdit = () => {
     setF({ title: kase.title, reference: kase.reference || "", claimant: party("claimant"), respondent: party("respondent"), description: kase.description || "", outcome_sought: kase.outcome_sought || "" });
@@ -147,7 +154,7 @@ export function CaseHome() {
             {!activity ? <div className="muted small">Loading…</div> : activity.length === 0 ? <div className="muted small">Nothing yet. Import correspondence or a contract to start.</div> : (
               <ul className="activity">
                 {activity.slice(0, 8).map((a) => (
-                  <li key={a.id}><span><b>{a.name || "Someone"}</b> {ACTION[a.action] || a.action.replace(".", " ")}</span><span className="muted small">{when(a.at)}</span></li>
+                  <li key={a.id}><span><b>{a.name || "Someone"}</b> {ACTION[a.action] || a.action.replace(".", " ")}{subject(a)}</span><span className="muted small">{when(a.at)}</span></li>
                 ))}
               </ul>
             )}
@@ -170,21 +177,20 @@ export function Members() {
   const others = (users || []).filter((u) => !u.disabled && !kase.members.some((m: any) => m.id === u.id));
   return (
     <div className="pad narrow">
-      <h1>Access &amp; permissions</h1>
-      <p className="muted">Owners manage access. Editors can import, review, extract and draft. Viewers have read-only access. Permissions apply to this case only.</p>
+      <PageHead title="Access & permissions" lead="Owners manage who can see this case. Editors can import, review, extract evidence and draft claims. Viewers can read everything but change nothing." />
       {err && <div className="error">{err}</div>}
       <table className="tbl">
         <thead><tr><th>Member</th><th>Role</th><th /></tr></thead>
         <tbody>
           {kase.members.map((m: any) => (
             <tr key={m.id}>
-              <td>{m.name} <span className="muted small">{m.email}</span></td>
+              <td><span className="strong">{m.name}</span>{m.id === me.user.id && <span className="muted small"> (you)</span>}<div className="muted small">{m.email}</div></td>
               <td>
-                <select disabled={kase.role !== "owner"} value={m.role} onChange={(e) => set(m.id, e.target.value)}>
-                  <option value="owner">owner</option><option value="editor">editor</option><option value="viewer">viewer</option>
+                <select aria-label={`Role for ${m.name}`} disabled={kase.role !== "owner"} value={m.role} onChange={(e) => set(m.id, e.target.value)}>
+                  <option value="owner">Owner</option><option value="editor">Editor</option><option value="viewer">Viewer</option>
                 </select>
               </td>
-              <td>{kase.role === "owner" && <button className="link danger" onClick={() => set(m.id, null)}>Remove</button>}</td>
+              <td className="rowactions">{kase.role === "owner" && m.id !== me.user.id && <button className="link danger" onClick={() => { if (confirm(`Remove ${m.name} from this case? They will lose access immediately.`)) set(m.id, null); }}>Remove</button>}</td>
             </tr>
           ))}
         </tbody>

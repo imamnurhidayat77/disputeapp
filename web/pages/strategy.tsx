@@ -1,78 +1,98 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../api";
-import { useLoad, useCase, canWrite } from "../shared";
+import { api, fmtDateTime } from "../api";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
+import { Plus } from "../icons";
 
 const STATUS: Record<string, string> = { working: "Working idea", approved: "Approved for drafting", set_aside: "Set aside" };
 const TYPES: Record<string, string> = { argument: "Argument", counterargument: "Counterargument", question: "Question", note: "Working note" };
+const blank = { title: "", body: "", note_type: "argument", status: "working", whole_dispute: false, claim_ids: [] as number[], evidence_ids: [] as number[] };
 
 export function Strategy() {
   const { kase, reload: reloadCase } = useCase();
   const [f, setF] = useState({ status: "", claim: "" });
   const qs = new URLSearchParams(Object.fromEntries(Object.entries(f).filter(([, v]) => v))).toString();
-  const [notes, reload] = useLoad<any[]>(() => api(`/cases/${kase.id}/notes?${qs}`), [kase.id, qs]);
+  const [notes, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/notes?${qs}`), [kase.id, qs]);
   const [evidence] = useLoad<any[]>(() => api(`/cases/${kase.id}/evidence`), [kase.id]);
   const [editing, setEditing] = useState<any | null>(null);
+  const { err, run } = useAction();
   const write = canWrite(kase.role);
+  const filtered = !!(f.status || f.claim);
+  const setStatus = (n: any, k: string) => run(async () => { await api(`/notes/${n.id}`, { method: "PATCH", body: { status: k } }); reload(); });
   return (
     <div className="pad">
-      <h1>Strategy &amp; Ideas</h1>
-      <p className="muted">Working notes, arguments, counterarguments and questions. Notes stay in the case workspace and are never exported in the dispute pack.</p>
+      <PageHead title="Strategy & Ideas" lead="Arguments, counterarguments, open questions and working notes. Private to the case team: never exported in the dispute pack. Notes approved for drafting feed the AI summary.">
+        {write && !editing && <button onClick={() => setEditing({ ...blank })}><Plus size={15} />New note</button>}
+      </PageHead>
+      {editing && <NoteForm note={editing} evidence={evidence || []} onDone={(changed) => { setEditing(null); if (changed) { reload(); reloadCase(); } }} />}
       <div className="filters">
-        <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">Any status</option>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <select value={f.claim} onChange={(e) => setF({ ...f, claim: e.target.value })}><option value="">Any claim</option>{kase.claims.map((c: any) => <option key={c.id} value={c.id}>{c.ref} {c.title}</option>)}</select>
-        {write && <button onClick={() => setEditing({ title: "", body: "", note_type: "argument", status: "working", whole_dispute: false, claim_ids: [], evidence_ids: [] })}>+ New note</button>}
+        <select aria-label="Status" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">Any status</option>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        {kase.claims.length > 0 && <select aria-label="Claim" value={f.claim} onChange={(e) => setF({ ...f, claim: e.target.value })}><option value="">Any claim</option>{kase.claims.map((c: any) => <option key={c.id} value={c.id}>{c.ref} {c.title}</option>)}</select>}
+        {filtered && <button className="link" onClick={() => setF({ status: "", claim: "" })}>Clear filters</button>}
       </div>
-      {editing && <NoteForm note={editing} evidence={evidence || []} onDone={() => { setEditing(null); reload(); reloadCase(); }} />}
+      <ErrorBox msg={err || loadErr || ""} />
+      {!notes && !loadErr && <div className="muted">Loading…</div>}
       <div className="evgrid">
         {notes?.map((n) => (
           <div key={n.id} className={`card note ${n.status}`}>
-            <div className="row between"><b>{n.title}</b><span className={`badge ${n.status}`}>{STATUS[n.status]}</span></div>
-            <div className="small muted">{TYPES[n.note_type]} · v{n.version_no} · {n.whole_dispute ? "Whole dispute" : n.claims.map((c: any) => <Link key={c.id} to={`/cases/${kase.id}/claims/${c.id}`}>{c.ref} </Link>)}</div>
-            <p className="prewrap">{n.body}</p>
+            <div className="row between gap"><span className="h3 nomb">{n.title}</span><span className={`badge ${n.status}`}>{STATUS[n.status]}</span></div>
+            <div className="small muted">
+              {TYPES[n.note_type]} · version {n.version_no} · {n.whole_dispute ? "Whole dispute" : n.claims.length ? n.claims.map((c: any, i: number) => <React.Fragment key={c.id}>{i ? ", " : ""}<Link to={`/cases/${kase.id}/claims/${c.id}`}>{c.ref}</Link></React.Fragment>) : "Not tagged to a claim"}
+              {n.updated_at && <> · updated {fmtDateTime(n.updated_at)}</>}
+            </div>
+            {n.body && <p className="prewrap notebody">{n.body}</p>}
             {n.evidence.length > 0 && <div className="small">Evidence: {n.evidence.map((e: any) => <span key={e.id} className="evtag">{e.ref}</span>)}</div>}
             {write && (
-              <div className="row gap mt small">
+              <div className="row gap mt small cardactions">
                 <button className="link" onClick={() => setEditing({ ...n, claim_ids: n.claims.map((c: any) => c.id), evidence_ids: n.evidence.map((e: any) => e.id) })}>Edit</button>
                 {Object.entries(STATUS).filter(([k]) => k !== n.status).map(([k, v]) => (
-                  <button key={k} className="link" onClick={async () => { await api(`/notes/${n.id}`, { method: "PATCH", body: { status: k } }); reload(); }}>Mark {v.toLowerCase()}</button>
+                  <button key={k} className="link" onClick={() => setStatus(n, k)}>{k === "working" ? "Move back to working" : `Mark ${v.toLowerCase()}`}</button>
                 ))}
+                <button className="link danger push" onClick={() => { if (confirm(`Delete the note "${n.title}"? This cannot be undone.`)) run(async () => { await api(`/notes/${n.id}`, { method: "DELETE" }); reload(); reloadCase(); }); }}>Delete</button>
               </div>
             )}
           </div>
         ))}
       </div>
+      {notes && !notes.length && (filtered
+        ? <div className="empty">No notes match these filters.</div>
+        : <div className="empty"><b>No strategy notes yet.</b><div>Record your arguments, the other side's likely counterarguments and open questions, and tag them to claims.</div></div>)}
     </div>
   );
 }
 
-function NoteForm({ note, evidence, onDone }: { note: any; evidence: any[]; onDone: () => void }) {
+function NoteForm({ note, evidence, onDone }: { note: any; evidence: any[]; onDone: (changed: boolean) => void }) {
   const { kase } = useCase();
   const [n, setN] = useState(note);
+  const { busy, err, run } = useAction();
   const toggle = (k: "claim_ids" | "evidence_ids", id: number) => setN({ ...n, [k]: n[k].includes(id) ? n[k].filter((x: number) => x !== id) : [...n[k], id] });
   return (
-    <form className="card mt" onSubmit={async (e) => {
+    <form className="card formcard" onSubmit={async (e) => {
       e.preventDefault();
       const body = { title: n.title, body: n.body, note_type: n.note_type, status: n.status, whole_dispute: !!n.whole_dispute, claim_ids: n.claim_ids, evidence_ids: n.evidence_ids };
-      if (n.id) await api(`/notes/${n.id}`, { method: "PATCH", body }); else await api(`/cases/${kase.id}/notes`, { body });
-      onDone();
+      if (await run(() => (n.id ? api(`/notes/${n.id}`, { method: "PATCH", body }) : api(`/cases/${kase.id}/notes`, { body })))) onDone(true);
     }}>
-      <div className="row gap">
-        <input className="grow" placeholder="Title" value={n.title} onChange={(e) => setN({ ...n, title: e.target.value })} required />
-        <select value={n.note_type} onChange={(e) => setN({ ...n, note_type: e.target.value })}>{Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <select value={n.status} onChange={(e) => setN({ ...n, status: e.target.value })}>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+      <div className="h3">{n.id ? "Edit note" : "New note"}</div>
+      {n.id && <p className="muted small">Saving creates version {n.version_no + 1}; approved claim drafts keep citing the version they used.</p>}
+      <ErrorBox msg={err} />
+      <label className="block">Title<input required autoFocus value={n.title} onChange={(e) => setN({ ...n, title: e.target.value })} /></label>
+      <div className="grid2">
+        <label className="block">Type<select value={n.note_type} onChange={(e) => setN({ ...n, note_type: e.target.value })}>{Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        <label className="block">Status<select value={n.status} onChange={(e) => setN({ ...n, status: e.target.value })}>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
       </div>
-      <textarea rows={5} className="mt" value={n.body} onChange={(e) => setN({ ...n, body: e.target.value })} placeholder="Note" />
-      <div className="row gap wrap mt">
-        <b>Tag to:</b>
-        <label><input type="checkbox" checked={!!n.whole_dispute} onChange={(e) => setN({ ...n, whole_dispute: e.target.checked })} /> Whole dispute</label>
-        {kase.claims.map((c: any) => <label key={c.id}><input type="checkbox" checked={n.claim_ids.includes(c.id)} onChange={() => toggle("claim_ids", c.id)} /> {c.ref} {c.title}</label>)}
-      </div>
-      <div className="row gap wrap mt">
-        <b>Link evidence:</b>
-        {evidence.map((e) => <label key={e.id} title={e.extract}><input type="checkbox" checked={n.evidence_ids.includes(e.id)} onChange={() => toggle("evidence_ids", e.id)} /> {e.ref}</label>)}
-      </div>
-      <div className="row gap mt"><button>Save note</button><button type="button" className="secondary" onClick={onDone}>Cancel</button></div>
+      <label className="block">Note<textarea rows={6} value={n.body} onChange={(e) => setN({ ...n, body: e.target.value })} /></label>
+      <fieldset className="mt">
+        <legend>Applies to</legend>
+        <label className="chk"><input type="checkbox" checked={!!n.whole_dispute} onChange={(e) => setN({ ...n, whole_dispute: e.target.checked })} /> The whole dispute</label>
+        {kase.claims.map((c: any) => <label key={c.id} className="chk"><input type="checkbox" checked={n.claim_ids.includes(c.id)} onChange={() => toggle("claim_ids", c.id)} /> {c.ref} {c.title}</label>)}
+        {!kase.claims.length && <div className="muted small">No claims yet. You can tag this note once claims exist.</div>}
+      </fieldset>
+      <fieldset className="mt">
+        <legend>Evidence it relies on</legend>
+        {evidence.length ? <div className="chkgrid">{evidence.map((e) => <label key={e.id} className="chk" title={e.extract}><input type="checkbox" checked={n.evidence_ids.includes(e.id)} onChange={() => toggle("evidence_ids", e.id)} /> <b>{e.ref}</b> <span className="muted trunc">{e.citation.replace(/^EV-\d+: /, "")}</span></label>)}</div>
+          : <div className="muted small">No evidence extracted yet.</div>}
+      </fieldset>
+      <div className="row gap mt"><button disabled={busy}>{busy ? "Saving…" : "Save note"}</button><button type="button" className="secondary" onClick={() => onDone(false)}>Cancel</button></div>
     </form>
   );
 }

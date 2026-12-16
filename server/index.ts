@@ -325,9 +325,6 @@ app.get("/api/cases/:cid/evidence", (req: Req, res) => {
 app.post("/api/cases/:cid/evidence", (req: Req, res) => {
   need(req, cid(req), true);
   const b = req.body;
-  if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Enter a case title.");
-  if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
-  b.title = b.title.trim();
   const id = tx(() => {
     let kind = "passage", extract = String(b.extract || ""), location: any = {}, docId = null, repId = null;
     if (b.document_id) {
@@ -422,15 +419,13 @@ app.get("/api/cases/:cid/notes", (req: Req, res) => {
 app.post("/api/cases/:cid/notes", (req: Req, res) => {
   need(req, cid(req), true);
   const b = req.body;
-  if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Enter a case title.");
-  if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
-  b.title = b.title.trim();
   const id = tx(() => {
     const r = run("INSERT INTO notes (case_id, title, body, note_type, status, whole_dispute, created_by) VALUES (?,?,?,?,?,?,?)",
       cid(req), b.title, b.body ?? "", b.note_type ?? "argument", b.status ?? "working", b.whole_dispute ? 1 : 0, req.user.id);
     setNoteTags(r.id, b);
     return r.id;
   });
+  audit(cid(req), req.user.id, "note.create", { note: id });
   res.json(noteView(id));
 });
 app.patch("/api/notes/:id", (req: Req, res) => {
@@ -443,7 +438,14 @@ app.patch("/api/notes/:id", (req: Req, res) => {
   });
   res.json(noteView(n.id));
 });
-app.delete("/api/notes/:id", (req: Req, res) => { need(req, caseOf.note(req.params.id), true); run("DELETE FROM notes WHERE id=?", req.params.id); res.json({ ok: true }); });
+app.delete("/api/notes/:id", (req: Req, res) => {
+  const c = caseOf.note(req.params.id);
+  need(req, c, true);
+  const n = get("SELECT title FROM notes WHERE id=?", req.params.id);
+  run("DELETE FROM notes WHERE id=?", req.params.id);
+  audit(c, req.user.id, "note.delete", { title: n?.title });
+  res.json({ ok: true });
+});
 
 /* ------------------------------------------------------------------ financial */
 
@@ -460,7 +462,10 @@ app.get("/api/cases/:cid/financial", (req: Req, res) => {
 });
 app.post("/api/cases/:cid/scenarios", (req: Req, res) => {
   need(req, cid(req), true);
-  const r = run("INSERT INTO scenarios (case_id, name, description, config) VALUES (?,?,?,?)", cid(req), req.body.name, req.body.description ?? "", JSON.stringify(req.body.config));
+  if (typeof req.body.name !== "string" || !req.body.name.trim()) fail(400, "Give the scenario a name.");
+  if (!req.body.config?.period?.from || !req.body.config?.period?.to) fail(400, "Set the period the scenario covers.");
+  const r = run("INSERT INTO scenarios (case_id, name, description, config) VALUES (?,?,?,?)", cid(req), req.body.name.trim(), req.body.description ?? "", JSON.stringify(req.body.config));
+  audit(cid(req), req.user.id, "scenario.create", { scenario: r.id });
   res.json({ id: r.id });
 });
 app.patch("/api/scenarios/:id", (req: Req, res) => {
@@ -492,10 +497,13 @@ app.get("/api/cases/:cid/claims", (req: Req, res) => {
 app.post("/api/cases/:cid/claims", (req: Req, res) => {
   need(req, cid(req), true);
   const b = req.body;
+  if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Give the claim a title.");
+  b.title = b.title.trim();
   const n = get("SELECT COUNT(*) n FROM claims WHERE case_id=?", cid(req)).n + 1;
   const r = run(`INSERT INTO claims (case_id, ref, title, remedy_type, amount, amount_status, remedy_text, relation_type, relation_claim_id, relation_note, sort_order) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
     cid(req), b.ref || `C-${String(n).padStart(2, "0")}`, b.title, b.remedy_type ?? "financial", b.amount ?? null, b.amount_status ?? "provisional", b.remedy_text ?? null,
     b.relation_type ?? "independent", b.relation_claim_id ?? null, b.relation_note ?? null, n);
+  audit(cid(req), req.user.id, "claim.create", { claim: r.id });
   res.json({ id: r.id });
 });
 app.get("/api/claims/:id", (req: Req, res) => {

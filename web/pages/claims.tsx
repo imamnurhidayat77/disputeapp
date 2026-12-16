@@ -1,36 +1,56 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, money } from "../api";
-import { useLoad, useCase, canWrite } from "../shared";
+import { api, money, label, fmtDateTime } from "../api";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
 import { EvidenceCard, Citation } from "./library";
-import { Alert } from "../icons";
+import { Alert, Plus, ArrowLeft, Check } from "../icons";
 
 export function Claims() {
   const { kase, reload: reloadCase } = useCase();
-  const [claims, reload] = useLoad<any[]>(() => api(`/cases/${kase.id}/claims`), [kase.id]);
+  const [claims, , loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/claims`), [kase.id]);
+  const [creating, setCreating] = useState(false);
   const [f, setF] = useState({ title: "", remedy_type: "financial" });
+  const { busy, err, run } = useAction();
   const nav = useNavigate();
+  const write = canWrite(kase.role);
+  const total = (claims || []).filter((c) => c.relation_type === "independent").reduce((n, c) => n + (c.amount || 0), 0);
   return (
     <div className="pad">
-      <h1>Claim Builder</h1>
-      <table className="tbl">
-        <thead><tr><th>Claim</th><th>Title</th><th>Remedy</th><th className="num">Amount</th><th>Amount status</th><th>Relationship</th><th>Evidence links</th><th>Status</th></tr></thead>
-        <tbody>{claims?.map((c) => (
-          <tr key={c.id}>
-            <td><Link to={`/cases/${kase.id}/claims/${c.id}`}>{c.ref}</Link></td><td><Link to={`/cases/${kase.id}/claims/${c.id}`}>{c.title}</Link></td>
-            <td>{c.remedy_type.replace("_", "-")}</td><td className="num">{money(c.amount)}</td><td>{c.amount_status}</td>
-            <td className="small">{c.relation_type === "independent" ? "Independent" : `${c.relation_type} ${claims.find((x) => x.id === c.relation_claim_id)?.ref ?? ""}`}</td>
-            <td>{c.links}</td><td><span className={`badge ${c.status}`}>{c.status.replace("_", " ")}</span>{c.approved_version ? <span className="small muted"> v{c.approved_version}</span> : ""}</td>
-          </tr>
-        ))}
-        {claims && !claims.length && <tr><td colSpan={8} className="empty">No claims yet. Create the claims you expect to make; evidence and notes can then be linked to them.</td></tr>}</tbody>
-      </table>
-      {canWrite(kase.role) && (
-        <form className="row gap mt" onSubmit={async (e) => { e.preventDefault(); const r = await api(`/cases/${kase.id}/claims`, { body: f }); reload(); reloadCase(); nav(`/cases/${kase.id}/claims/${r.id}`); }}>
-          <input className="grow" required placeholder="New claim title" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
-          <select value={f.remedy_type} onChange={(e) => setF({ ...f, remedy_type: e.target.value })}><option value="financial">Financial</option><option value="non_financial">Non-financial</option><option value="both">Financial and non-financial</option></select>
-          <button>Create claim</button>
+      <PageHead title="Claims" lead="Each claim has four sections: amount, summary, detail and attached evidence. Draft them yourself or with AI, then approve; only approved versions go into the dispute pack.">
+        {write && !creating && <button onClick={() => setCreating(true)}><Plus size={15} />New claim</button>}
+      </PageHead>
+      {creating && (
+        <form className="card formcard" onSubmit={async (e) => { e.preventDefault(); let id = 0; if (await run(async () => { id = (await api(`/cases/${kase.id}/claims`, { body: f })).id; })) { reloadCase(); nav(`/cases/${kase.id}/claims/${id}`); } }}>
+          <div className="h3">New claim</div>
+          <ErrorBox msg={err} />
+          <div className="grid2">
+            <label className="block">Title<input required autoFocus placeholder="e.g. Unpaid payment claims 7 to 9" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
+            <label className="block">Remedy<select value={f.remedy_type} onChange={(e) => setF({ ...f, remedy_type: e.target.value })}><option value="financial">Financial (an amount of money)</option><option value="non_financial">Non-financial (e.g. extension of time)</option><option value="both">Both</option></select></label>
+          </div>
+          <div className="row gap mt"><button disabled={busy}>{busy ? "Creating…" : "Create and open"}</button><button type="button" className="secondary" onClick={() => setCreating(false)}>Cancel</button></div>
         </form>
+      )}
+      <ErrorBox msg={loadErr || ""} />
+      {claims && claims.length === 0 && !creating ? (
+        <div className="empty"><b>No claims yet.</b><div>Create the claims you expect to make. Evidence and strategy notes can then be linked to them.</div></div>
+      ) : (
+        <table className="tbl">
+          <thead><tr><th>Ref</th><th>Claim</th><th>Remedy</th><th className="num">Amount</th><th>Relationship</th><th className="num">Evidence</th><th>Status</th></tr></thead>
+          <tbody>{claims?.map((c) => (
+            <tr key={c.id} className="clickrow" onClick={(e) => { if (!(e.target as HTMLElement).closest("a")) nav(`/cases/${kase.id}/claims/${c.id}`); }}>
+              <td className="nowrap"><Link to={`/cases/${kase.id}/claims/${c.id}`} className="strong">{c.ref}</Link></td>
+              <td><Link to={`/cases/${kase.id}/claims/${c.id}`} className="strong">{c.title}</Link></td>
+              <td className="small">{label(c.remedy_type)}</td>
+              <td className="num">{c.amount != null ? <>{money(c.amount)}<div className="muted small">{label(c.amount_status)}</div></> : <span className="muted">—</span>}</td>
+              <td className="small">{c.relation_type === "independent" ? "Independent" : `${label(c.relation_type)} ${claims.find((x) => x.id === c.relation_claim_id)?.ref ?? ""}`}</td>
+              <td className="num">{c.links || <span className="muted">—</span>}</td>
+              <td className="nowrap"><span className={`badge ${c.status}`}>{label(c.status)}</span>{c.approved_version ? <span className="small muted"> v{c.approved_version}</span> : ""}</td>
+            </tr>
+          ))}
+          {claims && claims.length > 0 && <tr className="total"><td colSpan={3}>Total of independent claims</td><td className="num">{money(total)}</td><td colSpan={3} className="muted small">Overlapping and alternative claims are not added.</td></tr>}
+          {!claims && !loadErr && <tr><td colSpan={7} className="muted">Loading…</td></tr>}
+          </tbody>
+        </table>
       )}
     </div>
   );
@@ -61,110 +81,156 @@ export function CitedText({ text, evidence, reports }: { text: string; evidence:
 export function ClaimBuilder() {
   const { id } = useParams();
   const { kase, reload: reloadCase } = useCase();
-  const [c, reload] = useLoad<any>(() => api(`/claims/${id}`), [id]);
+  const [c, reload, loadErr] = useLoad<any>(() => api(`/claims/${id}`), [id]);
   const [tab, setTab] = useState("claim");
-  if (!c) return <div className="pad">Loading…</div>;
+  useEffect(() => setTab("claim"), [id]);
+  if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
+  if (!c) return <div className="pad muted">Loading…</div>;
   const refresh = () => { reload(); reloadCase(); };
+  const steps = [
+    ["Summarised", !!c.summary_run], ["Inputs confirmed", !!c.confirm_run], ["Drafted", !!c.draft_run], ["Approved", c.versions.length > 0],
+  ] as const;
   return (
     <div className="pad">
-      <div className="muted small"><Link to={`/cases/${kase.id}/claims`}>Claim Builder</Link></div>
-      <h1>{c.ref} {c.title} <span className={`badge ${c.status}`}>{c.status.replace("_", " ")}</span></h1>
+      <Link className="backlink" to={`/cases/${kase.id}/claims`}><ArrowLeft size={14} />Claims</Link>
+      <div className="pagetitle">
+        <div>
+          <h1>{c.ref} · {c.title}</h1>
+          <p className="muted row gap wrap">
+            <span className={`badge ${c.status}`}>{label(c.status)}</span>
+            <span>{label(c.remedy_type)}{c.amount != null ? ` · ${money(c.amount)} (${label(c.amount_status).toLowerCase()})` : ""}</span>
+            {c.versions.length > 0 && <span>· approved version {c.versions[0].version_no}</span>}
+          </p>
+        </div>
+      </div>
+      <ol className="stepper" aria-label="Claim progress">
+        {steps.map(([t, done]) => <li key={t} className={done ? "done" : ""}>{done && <Check size={13} />}{t}</li>)}
+      </ol>
       {c.changes_since_approval.length > 0 && (
-        <div className="notice"><b><Alert /> Source material changed since approved version {c.versions[0].version_no}.</b> Review before regenerating or updating:
+        <div className="notice"><b><Alert size={15} /> Source material changed since approved version {c.versions[0].version_no}.</b> Review these before redrafting or approving again:
           <ul>{c.changes_since_approval.map((x: string) => <li key={x}>{x}</li>)}</ul></div>
       )}
       <div className="tabs" role="tablist">
-        {[["claim", "Claim (4 sections)"], ["ai", "Summarise → Confirm → Draft"], ["inputs", `Evidence & notes (${c.evidence.length}/${c.notes.length})`], ["versions", `Approved versions (${c.versions.length})`]].map(([k, l]) => (
+        {[["claim", "Claim"], ["ai", "AI drafting"], ["inputs", `Evidence (${c.evidence.length}) & notes (${c.notes.length})`], ["versions", `Approved versions (${c.versions.length})`]].map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)}>{l}</button>
         ))}
       </div>
-      {tab === "claim" && <ClaimForm c={c} onSaved={refresh} />}
+      {tab === "claim" && <ClaimForm c={c} onSaved={refresh} goAi={() => setTab("ai")} />}
       {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} />}
       {tab === "inputs" && (
-        <div className="grid2">
-          <div><div className="h3">Linked evidence</div>{c.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={refresh} />)}{!c.evidence.length && <div className="empty">No evidence linked. Extract passages in the libraries and link them to {c.ref}.</div>}</div>
-          <div><div className="h3">Strategy notes (tagged + whole dispute)</div>{c.notes.map((n: any) => <div key={n.id} className="card"><b>{n.title}</b> <span className={`badge ${n.status}`}>{n.status.replace("_", " ")}</span><p className="prewrap small">{n.body}</p></div>)}</div>
+        <div className="grid2 top">
+          <div><div className="h3">Linked evidence</div>{c.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={refresh} />)}{!c.evidence.length && <div className="empty small">No evidence linked yet. Extract passages from documents (or results from financial reports) and link them to {c.ref}.</div>}</div>
+          <div><div className="h3">Strategy notes</div><p className="muted small nomt">Notes tagged to {c.ref} and notes for the whole dispute.</p>
+            {c.notes.map((n: any) => <div key={n.id} className="card"><div className="row between gap"><b>{n.title}</b><span className={`badge ${n.status}`}>{label(n.status)}</span></div><p className="prewrap small notebody">{n.body}</p></div>)}
+            {!c.notes.length && <div className="empty small">No notes yet. Add them in <Link to={`/cases/${kase.id}/strategy`}>Strategy &amp; Ideas</Link>.</div>}
+          </div>
         </div>
       )}
       {tab === "versions" && (
         <div>{c.versions.map((v: any) => (
           <div key={v.id} className="card">
-            <div className="row between"><b>Version {v.version_no}</b><span className="small muted">approved {v.approved_at}</span></div>
-            <div className="small">Amount {v.content.amount != null ? money(v.content.amount) : "non-financial"} ({v.content.amount_status}){v.content.amount_report_ref && <> from {v.content.amount_report_ref}: {v.content.amount_result_key}</>}</div>
-            <div className="small mt"><b>Exact inputs:</b> notes {v.inputs.notes.map((n: any) => `"${n.title}" v${n.version_no}`).join(", ") || "none"}; evidence {v.inputs.evidence.map((e: any) => e.ref + (e.document_version ? ` (${e.document_version})` : "")).join(", ")}; reports {v.inputs.reports.map((r: any) => r.ref).join(", ") || "none"}</div>
+            <div className="row between"><span className="h3 nomb">Version {v.version_no}</span><span className="small muted">Approved {fmtDateTime(v.approved_at)}</span></div>
+            <div className="small">Amount: {v.content.amount != null ? money(v.content.amount) : "non-financial"} ({label(v.content.amount_status).toLowerCase()}){v.content.amount_report_ref && <> from {v.content.amount_report_ref}: {v.content.amount_result_key}</>}</div>
+            <div className="small mt"><b>Exact inputs:</b> notes {v.inputs.notes.map((n: any) => `"${n.title}" v${n.version_no}`).join(", ") || "none"}; evidence {v.inputs.evidence.map((e: any) => e.ref + (e.document_version ? ` (${e.document_version})` : "")).join(", ") || "none"}; reports {v.inputs.reports.map((r: any) => r.ref).join(", ") || "none"}</div>
             <details className="mt"><summary>Approved text</summary><CitedText text={`${v.content.summary}\n\n${v.content.detail}`} evidence={c.evidence} reports={c.reports} /></details>
           </div>
-        ))}{!c.versions.length && <div className="empty">Not approved yet.</div>}</div>
+        ))}{!c.versions.length && <div className="empty">Not approved yet. Approve the claim on the Claim tab when its four sections are ready.</div>}</div>
       )}
     </div>
   );
 }
 
-function ClaimForm({ c, onSaved }: { c: any; onSaved: () => void }) {
+function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: () => void }) {
   const { kase } = useCase();
   const write = canWrite(kase.role);
   const init = () => ({ ...c, attached_evidence: JSON.parse(c.attached_evidence || "[]") });
   const [f, setF] = useState<any>(init);
+  const [dirty, setDirty] = useState(false);
   const [msg, setMsg] = useState("");
-  useEffect(() => setF(init()), [c]);
-  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
-  const save = async () => {
-    await api(`/claims/${c.id}`, { method: "PATCH", body: {
-      title: f.title, remedy_type: f.remedy_type, amount: f.amount === "" || f.amount == null ? null : Number(f.amount), amount_basis: f.amount_basis, amount_status: f.amount_status, remedy_text: f.remedy_text,
-      relation_type: f.relation_type, relation_claim_id: f.relation_claim_id ? Number(f.relation_claim_id) : null, relation_note: f.relation_note, summary: f.summary, detail: f.detail, attached_evidence: f.attached_evidence,
-      amount_report_id: f.amount_report_id ? Number(f.amount_report_id) : null, amount_result_key: f.amount_result_key || null,
-    } });
-    setMsg("Saved."); onSaved();
-  };
-  const approve = async () => {
-    try { await save(); const r = await api(`/claims/${c.id}/approve`, { body: { amount_status: f.amount_status } }); setMsg(`Approved as version ${r.version_no}, with the exact input versions recorded.`); onSaved(); }
-    catch (e: any) { setMsg(e.message); }
+  const { busy, err, setErr, run } = useAction();
+  useEffect(() => { setF(init()); setDirty(false); }, [c]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  const set = (k: string) => (e: any) => { setF({ ...f, [k]: e.target.value }); setDirty(true); setMsg(""); };
+  const body = () => ({
+    title: f.title, remedy_type: f.remedy_type, amount: f.amount === "" || f.amount == null ? null : Number(f.amount), amount_basis: f.amount_basis, amount_status: f.amount_status, remedy_text: f.remedy_text,
+    relation_type: f.relation_type, relation_claim_id: f.relation_claim_id ? Number(f.relation_claim_id) : null, relation_note: f.relation_note, summary: f.summary, detail: f.detail, attached_evidence: f.attached_evidence,
+    amount_report_id: f.amount_report_id ? Number(f.amount_report_id) : null, amount_result_key: f.amount_report_id ? f.amount_result_key || "result" : null,
+  });
+  const save = () => run(async () => { await api(`/claims/${c.id}`, { method: "PATCH", body: body() }); setDirty(false); setMsg("Changes saved."); onSaved(); });
+  const approve = () => {
+    if (!f.summary?.trim() || !f.detail?.trim()) { setMsg(""); setErr("Write the Summary and Detail sections before approving."); return; }
+    if (!confirm(`Approve ${c.ref} as version ${(c.versions[0]?.version_no || 0) + 1}? The text and the exact versions of the evidence, notes and reports it relies on will be recorded, and this version can be issued in the dispute pack.`)) return;
+    run(async () => {
+      await api(`/claims/${c.id}`, { method: "PATCH", body: body() });
+      const r = await api(`/claims/${c.id}/approve`, { body: { amount_status: f.amount_status } });
+      setDirty(false); setMsg(`Approved as version ${r.version_no}.`); onSaved();
+    });
   };
   const rep = c.reports.find((r: any) => r.id === Number(f.amount_report_id));
+  const fin = f.remedy_type !== "non_financial";
+  const empty = !f.summary && !f.detail;
   return (
     <div className="claimform">
+      {empty && write && <div className="tipbox">Write the sections below yourself, or let <button className="link" onClick={goAi}>AI drafting</button> summarise your notes and evidence and draft them for you.</div>}
       <section className="card">
-        <div className="h3">1. Claim Amount</div>
-        <div className="row gap wrap">
-          <label>Remedy type <select disabled={!write} value={f.remedy_type} onChange={set("remedy_type")}><option value="financial">Financial</option><option value="non_financial">Non-financial</option><option value="both">Both</option></select></label>
-          {f.remedy_type !== "non_financial" && <label>Amount sought <input disabled={!write} type="number" step="0.01" value={f.amount ?? ""} onChange={set("amount")} /></label>}
-          <label>Status <select disabled={!write} value={f.amount_status} onChange={set("amount_status")}><option value="provisional">Provisional</option><option value="confirmed">Confirmed</option></select></label>
-          {f.remedy_type !== "non_financial" && <label>Calculated in <select disabled={!write} value={f.amount_report_id ?? ""} onChange={set("amount_report_id")}><option value="">No report</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref} ({r.scenario})</option>)}</select></label>}
-          {rep && <label>Line <select disabled={!write} value={f.amount_result_key ?? "result"} onChange={set("amount_result_key")}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.key}: {money(l.value)}</option>)}</select></label>}
+        <div className="h3">1. Claim amount and remedy</div>
+        <div className="grid3">
+          <label className="block">Remedy<select disabled={!write} value={f.remedy_type} onChange={set("remedy_type")}><option value="financial">Financial</option><option value="non_financial">Non-financial</option><option value="both">Financial + non-financial</option></select></label>
+          {fin && <label className="block">Amount sought (NZD)<input disabled={!write} type="number" step="0.01" min="0" inputMode="decimal" value={f.amount ?? ""} onChange={set("amount")} /></label>}
+          {fin && <label className="block">Amount status<select disabled={!write} value={f.amount_status} onChange={set("amount_status")}><option value="provisional">Provisional</option><option value="confirmed">Confirmed</option></select></label>}
+          {fin && <label className="block">Calculated in<select disabled={!write} value={f.amount_report_id ?? ""} onChange={(e) => { const r = c.reports.find((x: any) => x.id === Number(e.target.value)); setF({ ...f, amount_report_id: e.target.value, amount_result_key: "result", amount: r ? r.result : f.amount }); setDirty(true); }}><option value="">Not linked to a report</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref} ({r.scenario})</option>)}</select></label>}
+          {fin && rep && <label className="block">Report line<select disabled={!write} value={f.amount_result_key ?? "result"} onChange={(e) => { const l = rep.snapshot.calculation.find((x: any) => x.key === e.target.value); setF({ ...f, amount_result_key: e.target.value, amount: l ? l.value : f.amount }); setDirty(true); }}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.label}: {money(l.value)}</option>)}</select></label>}
         </div>
-        {rep?.newer_version_available && <div className="small warn-text">This claim cites {rep.ref}; {rep.latest_ref} is available. The citation will not change unless you select the new version.</div>}
-        <label className="block">How it was calculated<textarea disabled={!write} rows={2} value={f.amount_basis ?? ""} onChange={set("amount_basis")} /></label>
-        <label className="block">Outcome sought (including non-financial remedies)<textarea disabled={!write} rows={2} value={f.remedy_text ?? ""} onChange={set("remedy_text")} /></label>
-        <div className="row gap wrap">
-          <label>Relationship to other claims <select disabled={!write} value={f.relation_type} onChange={set("relation_type")}><option value="independent">Independent (adds to total)</option><option value="overlaps">Overlaps with</option><option value="alternative">Alternative to</option></select></label>
+        {fin && !c.reports.length && <div className="hint">Tip: run a <Link to={`/cases/${kase.id}/scenarios`}>financial scenario</Link> and link the amount to its report so the figure is traceable.</div>}
+        {rep?.newer_version_available && <div className="small warn-text"><Alert size={13} /> This claim cites {rep.ref}; {rep.latest_ref} is available. The amount stays on {rep.ref} unless you select the newer version.</div>}
+        {fin && <label className="block">How it was calculated<textarea disabled={!write} rows={2} value={f.amount_basis ?? ""} onChange={set("amount_basis")} /></label>}
+        <label className="block">Outcome sought{f.remedy_type !== "financial" ? " (including non-financial remedies)" : ""}<textarea disabled={!write} rows={2} value={f.remedy_text ?? ""} onChange={set("remedy_text")} /></label>
+        <div className="grid3">
+          <label className="block">Relationship to other claims<select disabled={!write} value={f.relation_type} onChange={set("relation_type")}><option value="independent">Independent (adds to the total)</option><option value="overlaps">Overlaps with another claim</option><option value="alternative">Alternative to another claim</option></select></label>
           {f.relation_type !== "independent" && <>
-            <select disabled={!write} value={f.relation_claim_id ?? ""} onChange={set("relation_claim_id")}><option value="">Choose claim…</option>{kase.claims.filter((x: any) => x.id !== c.id).map((x: any) => <option key={x.id} value={x.id}>{x.ref} {x.title}</option>)}</select>
-            <input disabled={!write} className="grow" placeholder="Note (how they overlap)" value={f.relation_note ?? ""} onChange={set("relation_note")} />
+            <label className="block">Which claim<select disabled={!write} value={f.relation_claim_id ?? ""} onChange={set("relation_claim_id")}><option value="">Choose…</option>{kase.claims.filter((x: any) => x.id !== c.id).map((x: any) => <option key={x.id} value={x.id}>{x.ref} {x.title}</option>)}</select></label>
+            <label className="block">How they relate<input disabled={!write} value={f.relation_note ?? ""} onChange={set("relation_note")} /></label>
           </>}
         </div>
       </section>
       <section className="card">
         <div className="h3">2. Summary</div>
-        <textarea disabled={!write} rows={4} value={f.summary ?? ""} onChange={set("summary")} placeholder="What happened, the basis of the claim and the outcome sought." />
-        {f.summary && <div className="preview"><CitedText text={f.summary} evidence={c.evidence} reports={c.reports} /></div>}
+        <p className="hint nomt">What happened, the basis of the claim and the outcome sought. Cite evidence as [EV-001] and reports as [FR-1 v1: result].</p>
+        <textarea disabled={!write} rows={4} value={f.summary ?? ""} onChange={set("summary")} />
+        {f.summary && <div className="preview"><div className="previewlabel">Preview with citations</div><CitedText text={f.summary} evidence={c.evidence} reports={c.reports} /></div>}
       </section>
       <section className="card">
         <div className="h3">3. Detail</div>
-        <textarea disabled={!write} rows={10} value={f.detail ?? ""} onChange={set("detail")} placeholder="Facts, chronology, basis and reasoning, citing evidence as [EV-001]." />
-        {f.detail && <div className="preview"><CitedText text={f.detail} evidence={c.evidence} reports={c.reports} /></div>}
+        <p className="hint nomt">Facts, chronology, contractual basis and reasoning. Attribute disputed statements; mark unsupported points as [GAP: …].</p>
+        <textarea disabled={!write} rows={12} value={f.detail ?? ""} onChange={set("detail")} />
+        {f.detail && <div className="preview"><div className="previewlabel">Preview with citations</div><CitedText text={f.detail} evidence={c.evidence} reports={c.reports} /></div>}
       </section>
       <section className="card">
-        <div className="h3">4. Attached Evidence</div>
+        <div className="h3">4. Attached evidence</div>
         <table className="tbl compact">
-          <thead><tr><th>Evidence</th><th>Point it supports</th><th>Relation</th></tr></thead>
+          <thead><tr><th>Evidence</th><th>Point it addresses</th><th>Relation</th></tr></thead>
           <tbody>{f.attached_evidence.map((a: any, i: number) => {
             const e = c.evidence.find((x: any) => x.ref === a.ref);
-            return <tr key={i}><td>{e ? <Citation e={e} /> : a.ref}</td><td>{a.point}</td><td><span className={`rel ${a.relation}`}>{a.relation}</span></td></tr>;
+            return <tr key={i}><td>{e ? <Citation e={e} /> : a.ref}</td><td>{a.point}</td><td><span className={`rel ${a.relation}`}>{label(a.relation)}</span></td></tr>;
           })}
-          {!f.attached_evidence.length && <tr><td colSpan={3} className="muted small">Populated by the draft step from the approved evidence.</td></tr>}</tbody>
+          {!f.attached_evidence.length && <tr><td colSpan={3} className="muted small">Filled in by the AI draft step from the confirmed evidence. Linked evidence is listed on the Evidence tab.</td></tr>}</tbody>
         </table>
       </section>
-      {write && <div className="row gap sticky-actions"><button className="secondary" onClick={save}>Save changes</button><button onClick={approve}>Approve claim</button>{msg && <span className="small">{msg}</span>}</div>}
+      {write && (
+        <div className="sticky-actions">
+          <div className="row gap">
+            <button className="secondary" disabled={busy || !dirty} onClick={save}>{busy ? "Saving…" : "Save changes"}</button>
+            <button disabled={busy} onClick={approve}><Check size={15} />{c.versions.length ? "Approve new version" : "Approve claim"}</button>
+            <span className="small" role="status">{dirty ? <span className="warn-text">Unsaved changes</span> : msg}</span>
+          </div>
+          <ErrorBox msg={err} />
+        </div>
+      )}
     </div>
   );
 }
@@ -200,12 +266,13 @@ function AiFlow({ c, onChange, goClaim }: { c: any; onChange: () => void; goClai
   const d = c.draft_run;
   return (
     <div className="flow">
-      {err && <div className="error">{err}</div>}
+      <ErrorBox msg={err} />
+      <p className="muted">Three steps. The AI only uses what you confirm in step 2, cites every factual statement and flags anything it cannot support. You review and approve the result on the Claim tab.</p>
       <section className="card">
         <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button disabled={!!busy} onClick={() => go("summarise")}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Generate notes-and-evidence summary"}</button>}</div>
         <div className="small muted">Reads the strategy notes tagged to {c.ref} (and whole-dispute notes) and the evidence linked to it.</div>
         {s && <>
-          <div className="small muted mt">Generated {c.summary_run.created_at} by {c.summary_run.engine}</div>
+          <div className="small muted mt">Generated {fmtDateTime(c.summary_run.created_at)} using {label(c.summary_run.engine)}</div>
           <div className="h4">Proposed position</div><CitedText text={s.proposed_position} evidence={c.evidence} reports={c.reports} />
           <div className="grid2">
             <div><div className="h4">Supporting evidence</div><ul>{s.supporting.map((x: any, i: number) => <li key={i}><b>{x.ref}</b> {x.point}</li>)}</ul></div>
@@ -235,16 +302,16 @@ function AiFlow({ c, onChange, goClaim }: { c: any; onChange: () => void; goClai
           </fieldset>
         </div>
         {write && <button className="mt" disabled={!s || !!busy} onClick={() => go("confirm", { ...conf, alternatives: conf.alternatives.split("\n").map((x: string) => x.trim()).filter(Boolean), amount_report_id: conf.amount_report_id ? Number(conf.amount_report_id) : null })}>Confirm inputs</button>}
-        {c.confirm_run && <span className="small muted"> Last confirmed {c.confirm_run.created_at}: {c.confirm_run.output.evidence.length} evidence, {c.confirm_run.output.notes.length} notes, {c.confirm_run.output.reports.length} reports.</span>}
+        {c.confirm_run && <span className="small muted"> Last confirmed {fmtDateTime(c.confirm_run.created_at)}: {c.confirm_run.output.evidence.length} evidence items, {c.confirm_run.output.notes.length} notes, {c.confirm_run.output.reports.length} reports.</span>}
       </section>
 
       <section className={`card ${c.confirm_run ? "" : "disabled"}`}>
-        <div className="row between"><div className="h3">Step 3 · Draft</div>{write && <button disabled={!c.confirm_run || !!busy} onClick={() => go("draft")}>{busy === "draft" ? "Drafting…" : d ? "Redraft from confirmed inputs" : "Draft the four sections"}</button>}</div>
+        <div className="row between"><div className="h3">Step 3 · Draft</div>{write && <button disabled={!c.confirm_run || !!busy} onClick={() => { if (!(c.summary || c.detail) || confirm("Drafting replaces the current amount, summary, detail and attached evidence on the Claim tab. Continue?")) go("draft"); }}>{busy === "draft" ? "Drafting…" : d ? "Redraft from confirmed inputs" : "Draft the four sections"}</button>}</div>
         <div className="small muted">Writes Claim Amount, Summary, Detail and Attached Evidence within the confirmed strategy and evidence only. Factual statements are cited; disputed statements are attributed; unsupported points are flagged as gaps.</div>
         {d && <>
-          <div className="small muted mt">Drafted {d.created_at} by {d.engine}</div>
+          <div className="small muted mt">Drafted {fmtDateTime(d.created_at)} using {label(d.engine)}. The four sections on the Claim tab were replaced with this draft.</div>
           {d.output.gaps.length > 0 && <div className="notice small"><b>Gaps flagged:</b><ul>{d.output.gaps.map((g: string, i: number) => <li key={i}>{g}</li>)}</ul></div>}
-          <div className="row gap"><button className="secondary" onClick={goClaim}>Step 4 · Review, edit and approve</button></div>
+          <div className="row gap mt"><button className="secondary" onClick={goClaim}>Review, edit and approve on the Claim tab</button></div>
         </>}
       </section>
     </div>

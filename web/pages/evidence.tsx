@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, LIBS } from "../api";
-import { useLoad, useCase } from "../shared";
+import { useLoad, useCase, PageHead, ErrorBox } from "../shared";
 import { EvidenceCard } from "./library";
-import { X } from "../icons";
+import { X, Plus } from "../icons";
 
 export type LinkDraft = { claim_id: number; point: string; relation: "supports" | "contradicts" | "context" };
 
@@ -16,18 +16,18 @@ export function LinkEditor({ claims, links, onChange }: { claims: any[]; links: 
     <div className="linked">
       {links.map((l, i) => (
         <div key={i} className="linkrow">
-          <select value={l.claim_id} onChange={(e) => upd(i, "claim_id", Number(e.target.value))}>
-            <option value={0}>Choose claim…</option>
+          <select aria-label="Claim" value={l.claim_id} onChange={(e) => upd(i, "claim_id", Number(e.target.value))}>
+            <option value={0}>Choose a claim…</option>
             {claims.map((c) => <option key={c.id} value={c.id}>{c.ref} {c.title}</option>)}
           </select>
-          <select value={l.relation} onChange={(e) => upd(i, "relation", e.target.value)}>
-            <option value="supports">supports</option><option value="contradicts">contradicts</option><option value="context">provides context for</option>
+          <select aria-label="Relation" value={l.relation} onChange={(e) => upd(i, "relation", e.target.value)}>
+            <option value="supports">Supports</option><option value="contradicts">Contradicts</option><option value="context">Gives context to</option>
           </select>
-          <input placeholder="Specific point it addresses" value={l.point} onChange={(e) => upd(i, "point", e.target.value)} />
-          <button className="link danger" aria-label="Remove link" onClick={() => onChange(links.filter((_, j) => j !== i))}><X size={14} /></button>
+          <input aria-label="Point it addresses" placeholder="Point it addresses (e.g. notice given in time)" value={l.point} onChange={(e) => upd(i, "point", e.target.value)} />
+          <button type="button" className="iconbtn sm" aria-label="Remove this claim link" onClick={() => onChange(links.filter((_, j) => j !== i))}><X size={14} /></button>
         </div>
       ))}
-      <button className="link small" onClick={() => onChange([...links, { claim_id: 0, point: "", relation: "supports" }])}>+ Add claim link</button>
+      <button type="button" className="link small addbtn" onClick={() => onChange([...links, { claim_id: 0, point: "", relation: "supports" }])}><Plus size={13} />{links.length ? "Add another claim" : "Add a claim link"}</button>
     </div>
   );
 }
@@ -36,27 +36,33 @@ export function EvidenceRegister() {
   const { kase } = useCase();
   const [f, setF] = useState<Record<string, string>>({});
   const qs = new URLSearchParams(Object.fromEntries(Object.entries(f).filter(([, v]) => v))).toString();
-  const [rows, reload] = useLoad<any[]>(() => api(`/cases/${kase.id}/evidence?${qs}`), [kase.id, qs]);
+  const [rows, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/evidence?${qs}`), [kase.id, qs]);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const filtered = Object.values(f).some(Boolean);
   return (
     <div className="pad">
-      <h1>Evidence register</h1>
-      <p className="muted">Each item is stored once with a unique reference, its source version and precise location. Link it to as many claims as needed; the same item is reused, never copied.</p>
+      <PageHead title="Evidence register" lead="Every extracted passage, row, image and report result, each with its reference, source version and exact location. One item can support several claims." />
       <div className="filters">
-        <input placeholder="Search…" value={f.q || ""} onChange={set("q")} />
-        <select value={f.library || ""} onChange={set("library")}>
+        <input type="search" className="grow" placeholder="Search extracts and explanations" aria-label="Search evidence" value={f.q || ""} onChange={set("q")} />
+        <select aria-label="Library" value={f.library || ""} onChange={set("library")}>
           <option value="">All libraries</option>
           {Object.entries(LIBS).filter(([k]) => k !== "strategy").map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <select value={f.claim || ""} onChange={set("claim")}>
+        {kase.claims.length > 0 && <select aria-label="Claim" value={f.claim || ""} onChange={set("claim")}>
           <option value="">Any claim</option>
           {kase.claims.map((c: any) => <option key={c.id} value={c.id}>{c.ref} {c.title}</option>)}
-        </select>
+        </select>}
+        {filtered && <button className="link" onClick={() => setF({})}>Clear filters</button>}
       </div>
+      <ErrorBox msg={loadErr || ""} />
+      {rows && (rows.length > 0 || filtered) && <div className="resultcount">{rows.length} {rows.length === 1 ? "item" : "items"}{filtered ? " match the filters" : ""}</div>}
+      {!rows && !loadErr && <div className="muted">Loading…</div>}
       <div className="evgrid">
         {rows?.map((e) => <EvidenceCard key={e.id} e={e} onChange={reload} />)}
-        {rows && !rows.length && <div className="muted">No evidence yet. Open a document in a library and select a passage to extract it.</div>}
       </div>
+      {rows && !rows.length && (filtered
+        ? <div className="empty">No evidence matches these filters. <button className="link" onClick={() => setF({})}>Clear filters</button></div>
+        : <div className="empty"><b>No evidence yet.</b><div>Open a document in one of the <Link to={`/cases/${kase.id}/library/correspondence`}>libraries</Link> and select a passage, or extract a result from a <Link to={`/cases/${kase.id}/scenarios`}>financial report</Link>.</div></div>)}
     </div>
   );
 }

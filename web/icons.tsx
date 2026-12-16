@@ -26,3 +26,7 @@ export const Users = I(<><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.
 export const Sidebar = I(<><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>);
 export const LogOut = I(<><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4" /><path d="M16 16l4-4-4-4M20 12H9" /></>);
 export const Pencil = I(<><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></>);
+export const Upload = I(<><path d="M12 16V4M7 9l5-5 5 5" /><path d="M5 20h14" /></>);
+export const ArrowLeft = I(<path d="M19 12H5M11 18l-6-6 6-6" />);
+export const Check = I(<path d="M5 12.5l4.5 4.5L19 7" />);
+export const Eye = I(<><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>);

@@ -1,5 +1,5 @@
 import React, { useCallback, useContext, useEffect, useState } from "react";
-import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut } from "./icons";
+import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye } from "./icons";
 import { SignIn, Setup, Account, Users as UsersPage } from "./pages/account";
 import { useLoad, MeCtx, CaseCtx, type Me } from "./shared";
 import { createRoot } from "react-dom/client";
@@ -16,7 +16,7 @@ import { Packs } from "./pages/packs";
 
 const PAGE: Record<string, string> = {
   library: "Library", documents: "Document", evidence: "Evidence register", strategy: "Strategy & Ideas", scenarios: "Financial scenarios",
-  reports: "Financial scenarios", claims: "Claim Builder", packs: "Dispute pack", members: "Access & permissions",
+  reports: "Financial scenarios", claims: "Claims", packs: "Dispute pack", members: "Access & permissions",
 };
 const LIB_ICON: Record<string, React.ComponentType<any>> = { correspondence: Mail, contracts: FileText, legal: Scale, reports: Clipboard, financial: Coins };
 
@@ -44,11 +44,19 @@ async function signOut() {
 }
 
 /** App frame: light sidebar, breadcrumb top bar, content column. */
-function Frame({ nav, crumbs, children }: { nav?: React.ReactNode; crumbs: React.ReactNode[]; children: React.ReactNode }) {
+function Frame({ nav, crumbs, title, note, children }: { nav?: React.ReactNode; crumbs: React.ReactNode[]; title: string; note?: React.ReactNode; children: React.ReactNode }) {
   const me = useContext(MeCtx)!;
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(() => localStorage.getItem("sidebar") !== "closed");
+  useEffect(() => { document.title = `${title} · Dispute Platform`; }, [title]);
+  useEffect(() => { localStorage.setItem("sidebar", open ? "open" : "closed"); }, [open]);
+  // Small screens: the sidebar is an overlay that closes after each navigation.
+  const [mobileNav, setMobileNav] = useState(false);
+  const { pathname } = useLocation();
+  useEffect(() => setMobileNav(false), [pathname]);
+  const toggle = () => (window.matchMedia("(max-width: 800px)").matches ? setMobileNav(!mobileNav) : setOpen(!open));
   return (
-    <div className={`app ${open ? "" : "collapsed"}`}>
+    <div className={`app ${open ? "" : "collapsed"} ${mobileNav ? "navopen" : ""}`}>
+      {mobileNav && <div className="scrim" onClick={() => setMobileNav(false)} aria-hidden="true" />}
       <aside className="side" aria-label="Main navigation">
         <Link to="/" className="brand"><span className="mark" aria-hidden="true">DP</span>Dispute Platform</Link>
         <div className="navhead">Platform</div>
@@ -70,12 +78,13 @@ function Frame({ nav, crumbs, children }: { nav?: React.ReactNode; crumbs: React
       </aside>
       <div className="content">
         <header className="topbar">
-          <button className="iconbtn" onClick={() => setOpen(!open)} aria-label={open ? "Hide sidebar" : "Show sidebar"} aria-expanded={open}><Sidebar /></button>
+          <button className="iconbtn" onClick={toggle} aria-label="Toggle navigation"><Sidebar /></button>
           <span className="sep" aria-hidden="true" />
           <ol className="crumbs">
             <li><Link to="/">Dispute Platform</Link></li>
             {crumbs.map((c, i) => <li key={i} aria-current={i === crumbs.length - 1 ? "page" : undefined}>{c}</li>)}
           </ol>
+          {note && <span className="topnote">{note}</span>}
         </header>
         <main className="main">{children}</main>
       </div>
@@ -86,15 +95,15 @@ function Frame({ nav, crumbs, children }: { nav?: React.ReactNode; crumbs: React
 function HomeLayout() {
   const { pathname } = useLocation();
   const crumb = pathname.startsWith("/account") ? "Your account" : pathname.startsWith("/admin/users") ? "Users" : "Cases";
-  return <Frame crumbs={[crumb]}><Outlet /></Frame>;
+  return <Frame crumbs={[crumb]} title={crumb}><Outlet /></Frame>;
 }
 
 function CaseLayout() {
   const { cid } = useParams();
   const { pathname } = useLocation();
   const [kase, reload, err] = useLoad<any>(() => api(`/cases/${cid}`), [cid]);
-  if (err) return <Frame crumbs={["Case"]}><div className="pad error">{err}</div></Frame>;
-  if (!kase) return <Frame crumbs={["Case"]}><div className="pad muted">Loading…</div></Frame>;
+  if (err) return <Frame crumbs={["Case"]} title="Case"><div className="pad"><div className="error">{err}</div><Link to="/">Back to your cases</Link></div></Frame>;
+  if (!kase) return <Frame crumbs={["Case"]} title="Case"><div className="pad muted">Loading…</div></Frame>;
   const n = (k: string) => (kase.counts[k] ? <span className="count">{kase.counts[k]}</span> : null);
   const seg = pathname.split("/")[3];
   const lib = seg === "library" ? pathname.split("/")[4] : null;
@@ -115,7 +124,7 @@ function CaseLayout() {
       <div className="navhead">Work</div>
       <NavLink to={`/cases/${cid}/evidence`}><Highlighter />Evidence register <span className="count">{kase.stats.evidence}</span></NavLink>
       <NavLink to={`/cases/${cid}/scenarios`}><Chart />Financial scenarios <span className="count">{kase.stats.reports}</span></NavLink>
-      <NavLink to={`/cases/${cid}/claims`}><PenLine />Claim Builder <span className="count">{kase.stats.claims}</span></NavLink>
+      <NavLink to={`/cases/${cid}/claims`}><PenLine />Claims <span className="count">{kase.stats.claims}</span></NavLink>
       <NavLink to={`/cases/${cid}/packs`}><Package />Dispute pack <span className="count">{kase.stats.packs}</span></NavLink>
       <div className="navhead">Case</div>
       <NavLink to={`/cases/${cid}/members`}><Users />Access &amp; permissions</NavLink>
@@ -123,7 +132,8 @@ function CaseLayout() {
   );
   return (
     <CaseCtx.Provider value={{ kase, reload }}>
-      <Frame nav={nav} crumbs={crumbs}><Outlet /></Frame>
+      <Frame nav={nav} crumbs={crumbs} title={`${seg ? (lib ? LIBS[lib] : PAGE[seg] || seg) + " · " : ""}${kase.title}`}
+        note={kase.role === "viewer" ? <><Eye size={14} />Read-only access</> : undefined}><Outlet /></Frame>
     </CaseCtx.Provider>
   );
 }
