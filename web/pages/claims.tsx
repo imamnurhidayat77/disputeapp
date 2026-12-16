@@ -1,3 +1,4 @@
+import { useConfirm } from "../ui";
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, money, label, fmtDateTime } from "../api";
@@ -141,6 +142,7 @@ export function ClaimBuilder() {
 }
 
 function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: () => void }) {
+  const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
   const init = () => ({ ...c, attached_evidence: JSON.parse(c.attached_evidence || "[]") });
@@ -162,9 +164,10 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
     amount_report_id: f.amount_report_id ? Number(f.amount_report_id) : null, amount_result_key: f.amount_report_id ? f.amount_result_key || "result" : null,
   });
   const save = () => run(async () => { await api(`/claims/${c.id}`, { method: "PATCH", body: body() }); setDirty(false); setMsg("Changes saved."); onSaved(); });
-  const approve = () => {
+  const approve = async () => {
     if (!f.summary?.trim() || !f.detail?.trim()) { setMsg(""); setErr("Write the Summary and Detail sections before approving."); return; }
-    if (!confirm(`Approve ${c.ref} as version ${(c.versions[0]?.version_no || 0) + 1}? The text and the exact versions of the evidence, notes and reports it relies on will be recorded, and this version can be issued in the dispute pack.`)) return;
+    const v = (c.versions[0]?.version_no || 0) + 1;
+    if (!(await confirm({ title: `Approve ${c.ref} as version ${v}?`, body: "The text and the exact versions of the evidence, notes and reports it relies on are recorded, and this version can be issued in the dispute pack.", confirmLabel: `Approve version ${v}` }))) return;
     run(async () => {
       await api(`/claims/${c.id}`, { method: "PATCH", body: body() });
       const r = await api(`/claims/${c.id}/approve`, { body: { amount_status: f.amount_status } });
@@ -236,6 +239,7 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
 }
 
 function AiFlow({ c, onChange, goClaim }: { c: any; onChange: () => void; goClaim: () => void }) {
+  const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
   const [busy, setBusy] = useState("");
@@ -306,7 +310,7 @@ function AiFlow({ c, onChange, goClaim }: { c: any; onChange: () => void; goClai
       </section>
 
       <section className={`card ${c.confirm_run ? "" : "disabled"}`}>
-        <div className="row between"><div className="h3">Step 3 · Draft</div>{write && <button disabled={!c.confirm_run || !!busy} onClick={() => { if (!(c.summary || c.detail) || confirm("Drafting replaces the current amount, summary, detail and attached evidence on the Claim tab. Continue?")) go("draft"); }}>{busy === "draft" ? "Drafting…" : d ? "Redraft from confirmed inputs" : "Draft the four sections"}</button>}</div>
+        <div className="row between"><div className="h3">Step 3 · Draft</div>{write && <button disabled={!c.confirm_run || !!busy} onClick={async () => { if (!(c.summary || c.detail) || (await confirm({ title: "Replace the current claim text?", body: "Drafting replaces the amount, summary, detail and attached evidence on the Claim tab. Approved versions are not affected.", confirmLabel: "Draft again" }))) go("draft"); }}>{busy === "draft" ? "Drafting…" : d ? "Redraft from confirmed inputs" : "Draft the four sections"}</button>}</div>
         <div className="small muted">Writes Claim Amount, Summary, Detail and Attached Evidence within the confirmed strategy and evidence only. Factual statements are cited; disputed statements are attributed; unsupported points are flagged as gaps.</div>
         {d && <>
           <div className="small muted mt">Drafted {fmtDateTime(d.created_at)} using {label(d.engine)}. The four sections on the Claim tab were replaced with this draft.</div>

@@ -1,3 +1,4 @@
+import { useConfirm } from "../ui";
 import React from "react";
 import { Link } from "react-router-dom";
 import { api, fileUrl, money, label, fmtDateTime } from "../api";
@@ -7,6 +8,7 @@ import { Download, FileText, Check } from "../icons";
 const ORDER = ["Cover and executive summary", "Claim schedule", "Detailed claims (four sections each)", "Evidence index and exhibits", "Traceability appendix"];
 
 export function Packs() {
+  const confirm = useConfirm();
   const { kase, reload: reloadCase } = useCase();
   const [packs, reload] = useLoad<any[]>(() => api(`/cases/${kase.id}/packs`), [kase.id]);
   const [claims] = useLoad<any[]>(() => api(`/cases/${kase.id}/claims`), [kase.id]);
@@ -15,8 +17,8 @@ export function Packs() {
   const pending = claims?.filter((c) => c.status !== "approved") || [];
   const total = approved.filter((c) => c.relation_type === "independent").reduce((n, c) => n + (c.amount || 0), 0);
   const next = (packs?.[0]?.version_no || 0) + 1;
-  const issue = () => {
-    if (!confirm(`Issue dispute pack version ${next} with ${approved.length} approved ${approved.length === 1 ? "claim" : "claims"}? A Word file for review and a PDF for issue will be generated and kept as a dated version.`)) return;
+  const issue = async () => {
+    if (!(await confirm({ title: `Issue dispute pack version ${next}?`, body: `It will include ${approved.length} approved ${approved.length === 1 ? "claim" : "claims"}. A Word file for review and a PDF for issue are generated and kept as a dated version.`, confirmLabel: `Issue version ${next}` }))) return;
     run(async () => { await api(`/cases/${kase.id}/packs`, { method: "POST" }); reload(); reloadCase(); });
   };
   return (

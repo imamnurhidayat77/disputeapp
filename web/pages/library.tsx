@@ -1,3 +1,4 @@
+import { useConfirm, DateInput, DateRange, SearchInput } from "../ui";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
@@ -35,9 +36,8 @@ export function Library() {
       </PageHead>
       {importing && <ImportForm lib={lib} docs={docs || []} onClose={() => setImporting(false)} onDone={() => { reload(); reloadCase(); }} />}
       <div className="filters">
-        <input type="search" className="grow" placeholder="Search title and text" aria-label="Search documents" value={f.q || ""} onChange={set("q")} />
-        <label className="inl">From <input type="date" value={f.from || ""} onChange={set("from")} /></label>
-        <label className="inl">To <input type="date" value={f.to || ""} onChange={set("to")} /></label>
+        <SearchInput className="grow" placeholder="Search title and text" label="Search documents" value={f.q || ""} onChange={(q) => setF({ ...f, q })} />
+        <DateRange from={f.from || ""} to={f.to || ""} labels={["Date from", "Date to"]} onChange={(from, to) => setF({ ...f, from, to })} />
         <input placeholder="Party" aria-label="Party" value={f.party || ""} onChange={set("party")} />
         <select aria-label="Review status" value={f.status || ""} onChange={set("status")}>
           <option value="">Any review status</option><option value="unreviewed">Unreviewed</option><option value="in_review">In review</option><option value="reviewed">Reviewed</option>
@@ -105,7 +105,7 @@ function ImportForm({ lib, docs, onDone, onClose }: { lib: string; docs: any[]; 
       <label className="block">Files<input type="file" name="files" multiple required accept={ACCEPT[lib]} onChange={(e) => { setFiles([...(e.target.files || [])]); setMsg(""); }} /></label>
       <div className="grid2">
         {one && <label className="block">Title <span className="opt">optional</span><input name="title" placeholder={files[0].name.replace(/\.[^.]+$/, "")} /></label>}
-        <label className="block">Document date <span className="opt">optional</span><input name="doc_date" type="date" /></label>
+        <label className="block">Document date <span className="opt">optional</span><DateInput name="doc_date" /></label>
         <label className="block">Parties <span className="opt">optional, comma separated</span><input name="parties" /></label>
         {one && docs.length > 0 && <label className="block">This file is
           <select name="version_of" defaultValue="">
@@ -292,7 +292,8 @@ export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () =>
   const [adding, setAdding] = useState<LinkDraft[]>([]);
   const { busy, err, run } = useAction();
   const write = canWrite(kase.role);
-  const delLink = (l: any) => { if (confirm(`Remove the link from ${e.ref} to ${l.claim_ref}?`)) run(async () => { await api(`/links/${l.id}`, { method: "DELETE" }); onChange(); }); };
+  const confirm = useConfirm();
+  const delLink = async (l: any) => { if (await confirm({ title: `Remove the link from ${e.ref} to ${l.claim_ref}?`, body: "The evidence item stays in the register; only this link is removed.", confirmLabel: "Remove link", tone: "danger" })) run(async () => { await api(`/links/${l.id}`, { method: "DELETE" }); onChange(); }); };
   const setRel = (id: number, relation: string) => run(async () => { await api(`/links/${id}`, { method: "PATCH", body: { relation } }); onChange(); });
   const ready = adding.filter((x) => x.claim_id);
   return (

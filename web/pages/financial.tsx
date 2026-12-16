@@ -5,6 +5,7 @@ import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../sh
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { Citation } from "./library";
 import { Plus, X, ArrowLeft, Alert } from "../icons";
+import { DateInput } from "../ui";
 
 const blank = () => ({
   name: "", description: "",
@@ -177,8 +178,8 @@ function ScenarioForm({ s, categories, onDone }: { s: any; categories: string[];
       <div className="grid2">
         <label className="block">Name<input required autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Contractor's primary claim" /></label>
         <div className="grid2 tight">
-          <label className="block">Period from<input type="date" required value={c.period.from} onChange={(e) => setC({ period: { ...c.period, from: e.target.value } })} /></label>
-          <label className="block">to<input type="date" required value={c.period.to} onChange={(e) => setC({ period: { ...c.period, to: e.target.value } })} /></label>
+          <label className="block">Period from<DateInput required value={c.period.from} max={c.period.to || undefined} onChange={(v) => setC({ period: { ...c.period, from: v } })} /></label>
+          <label className="block">to<DateInput required value={c.period.to} min={c.period.from || undefined} onChange={(v) => setC({ period: { ...c.period, to: v } })} /></label>
         </div>
       </div>
       <label className="block">Description <span className="opt">optional</span><textarea rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>
@@ -192,8 +193,8 @@ function ScenarioForm({ s, categories, onDone }: { s: any; categories: string[];
       <div className="h4 mt">Interest <span className="opt">optional, simple interest</span></div>
       <div className="grid4">
         <label className="block">Rate (% p.a.)<input type="number" step="any" min="0" value={c.interest?.rate_pa ?? ""} onChange={(e) => setC({ interest: e.target.value ? { ...(c.interest || {}), rate_pa: Number(e.target.value) } : null })} /></label>
-        <label className="block">From<input type="date" disabled={!c.interest?.rate_pa} value={c.interest?.from ?? ""} onChange={(e) => setC({ interest: { ...(c.interest || {}), from: e.target.value } })} /></label>
-        <label className="block">To<input type="date" disabled={!c.interest?.rate_pa} value={c.interest?.to ?? ""} onChange={(e) => setC({ interest: { ...(c.interest || {}), to: e.target.value } })} /></label>
+        <label className="block">From<DateInput disabled={!c.interest?.rate_pa} value={c.interest?.from ?? ""} onChange={(v) => setC({ interest: { ...(c.interest || {}), from: v } })} /></label>
+        <label className="block">To<DateInput disabled={!c.interest?.rate_pa} value={c.interest?.to ?? ""} min={c.interest?.from || undefined} onChange={(v) => setC({ interest: { ...(c.interest || {}), to: v } })} /></label>
         <label className="block">Basis<input disabled={!c.interest?.rate_pa} placeholder="e.g. cl. 12.3" value={c.interest?.basis ?? ""} onChange={(e) => setC({ interest: { ...(c.interest || {}), basis: e.target.value } })} /></label>
       </div>
       <label className="block mt">Assumptions <span className="opt">one per line</span><textarea rows={3} value={(c.assumptions || []).join("\n")} onChange={(e) => setC({ assumptions: e.target.value.split("\n") })} /></label>

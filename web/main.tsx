@@ -1,5 +1,5 @@
 import React, { useCallback, useContext, useEffect, useState } from "react";
-import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye } from "./icons";
+import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Grid } from "./icons";
 import { SignIn, Setup, Account, Users as UsersPage } from "./pages/account";
 import { useLoad, MeCtx, CaseCtx, type Me } from "./shared";
 import { createRoot } from "react-dom/client";
@@ -13,6 +13,8 @@ import { Strategy } from "./pages/strategy";
 import { Financial, ReportView } from "./pages/financial";
 import { Claims, ClaimBuilder } from "./pages/claims";
 import { Packs } from "./pages/packs";
+import { Gallery } from "./pages/gallery";
+import { DialogProvider, ToastProvider } from "./ui";
 
 const PAGE: Record<string, string> = {
   library: "Library", documents: "Document", evidence: "Evidence register", strategy: "Strategy & Ideas", scenarios: "Financial scenarios",
@@ -62,6 +64,7 @@ function Frame({ nav, crumbs, title, note, children }: { nav?: React.ReactNode; 
         <div className="navhead">Platform</div>
         <NavLink to="/" end><Briefcase />Cases</NavLink>
         {me.user.is_admin ? <NavLink to="/admin/users"><Users />Users</NavLink> : null}
+        {me.user.is_admin ? <NavLink to="/ui"><Grid />UI components</NavLink> : null}
         {nav}
         <div className="sidefoot">
           <span className={`aistate ${me.ai.enabled ? "ok" : "warn"}`} title={me.ai.enabled ? "" : "Set ANTHROPIC_API_KEY to draft with Claude"}>
@@ -94,7 +97,7 @@ function Frame({ nav, crumbs, title, note, children }: { nav?: React.ReactNode; 
 
 function HomeLayout() {
   const { pathname } = useLocation();
-  const crumb = pathname.startsWith("/account") ? "Your account" : pathname.startsWith("/admin/users") ? "Users" : "Cases";
+  const crumb = pathname.startsWith("/account") ? "Your account" : pathname.startsWith("/admin/users") ? "Users" : pathname.startsWith("/ui") ? "UI components" : "Cases";
   return <Frame crumbs={[crumb]} title={crumb}><Outlet /></Frame>;
 }
 
@@ -140,12 +143,14 @@ function CaseLayout() {
 
 createRoot(document.getElementById("root")!).render(
   <BrowserRouter>
+    <ToastProvider><DialogProvider>
     <Routes>
       <Route element={<Shell />}>
         <Route element={<HomeLayout />}>
           <Route index element={<CaseList />} />
           <Route path="account" element={<Account />} />
           <Route path="admin/users" element={<UsersPage />} />
+          <Route path="ui" element={<Gallery />} />
         </Route>
         <Route path="cases/:cid" element={<CaseLayout />}>
           <Route index element={<CaseHome />} />
@@ -162,5 +167,6 @@ createRoot(document.getElementById("root")!).render(
         </Route>
       </Route>
     </Routes>
+    </DialogProvider></ToastProvider>
   </BrowserRouter>,
 );

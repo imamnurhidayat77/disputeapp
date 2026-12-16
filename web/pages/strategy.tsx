@@ -1,3 +1,4 @@
+import { useConfirm } from "../ui";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmtDateTime } from "../api";
@@ -9,6 +10,7 @@ const TYPES: Record<string, string> = { argument: "Argument", counterargument: "
 const blank = { title: "", body: "", note_type: "argument", status: "working", whole_dispute: false, claim_ids: [] as number[], evidence_ids: [] as number[] };
 
 export function Strategy() {
+  const confirm = useConfirm();
   const { kase, reload: reloadCase } = useCase();
   const [f, setF] = useState({ status: "", claim: "" });
   const qs = new URLSearchParams(Object.fromEntries(Object.entries(f).filter(([, v]) => v))).toString();
@@ -48,7 +50,7 @@ export function Strategy() {
                 {Object.entries(STATUS).filter(([k]) => k !== n.status).map(([k, v]) => (
                   <button key={k} className="link" onClick={() => setStatus(n, k)}>{k === "working" ? "Move back to working" : `Mark ${v.toLowerCase()}`}</button>
                 ))}
-                <button className="link danger push" onClick={() => { if (confirm(`Delete the note "${n.title}"? This cannot be undone.`)) run(async () => { await api(`/notes/${n.id}`, { method: "DELETE" }); reload(); reloadCase(); }); }}>Delete</button>
+                <button className="link danger push" onClick={async () => { if (await confirm({ title: "Delete this note?", body: `"${n.title}" and all its versions will be deleted. This cannot be undone.`, confirmLabel: "Delete note", tone: "danger" })) run(async () => { await api(`/notes/${n.id}`, { method: "DELETE" }); reload(); reloadCase(); }); }}>Delete</button>
               </div>
             )}
           </div>

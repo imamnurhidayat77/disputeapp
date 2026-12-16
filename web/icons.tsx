@@ -30,3 +30,11 @@ export const Upload = I(<><path d="M12 16V4M7 9l5-5 5 5" /><path d="M5 20h14" />
 export const ArrowLeft = I(<path d="M19 12H5M11 18l-6-6 6-6" />);
 export const Check = I(<path d="M5 12.5l4.5 4.5L19 7" />);
 export const Eye = I(<><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>);
+export const Calendar = I(<><rect x="3.5" y="5" width="17" height="15.5" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>);
+export const ChevronLeft = I(<path d="M15 6l-6 6 6 6" />);
+export const ChevronRight = I(<path d="M9 6l6 6-6 6" />);
+export const ChevronDown = I(<path d="M6 9l6 6 6-6" />);
+export const ChevronUp = I(<path d="M6 15l6-6 6 6" />);
+export const ChevronsUpDown = I(<path d="M8 9l4-4 4 4M8 15l4 4 4-4" />);
+export const Search = I(<><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></>);
+export const Grid = I(<><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>);

@@ -1,3 +1,4 @@
+import { usePrompt } from "../ui";
 import React, { useContext, useState } from "react";
 import { api } from "../api";
 import { useLoad, MeCtx } from "../shared";
@@ -94,6 +95,7 @@ export function Account() {
 }
 
 export function Users() {
+  const prompt = usePrompt();
   const me = useContext(MeCtx)!;
   const [users, reload] = useLoad<any[]>(() => api("/users"), []);
   const [f, setF] = useState({ name: "", email: "", password: "", is_admin: false });
@@ -103,8 +105,8 @@ export function Users() {
   const patch = async (u: any, body: any, note: string) => {
     try { await api(`/users/${u.id}`, { method: "PATCH", body }); setMsg(note); setErr(""); reload(); } catch (x: any) { setErr(x.message); }
   };
-  const reset = (u: any) => {
-    const pw = prompt(`New temporary password for ${u.name} (at least 10 characters). Share it with them privately; they should change it after signing in.`);
+  const reset = async (u: any) => {
+    const pw = await prompt({ title: `Reset password for ${u.name}`, body: "Share the new password with them privately; they should change it after signing in. Their other sessions are signed out.", input: { label: "New temporary password", type: "text", minLength: 10, hint: "At least 10 characters." }, confirmLabel: "Reset password" });
     if (pw) patch(u, { password: pw }, `Password reset for ${u.name}. Their other sessions were signed out.`);
   };
   return (

@@ -1,3 +1,4 @@
+import { useConfirm, SearchInput, DataTable } from "../ui";
 import React, { useContext, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
@@ -65,22 +66,17 @@ export function CaseList() {
       {!cases && !loadErr && <div className="muted">Loading cases…</div>}
       {cases && cases.length > 0 && (
         <>
-          <div className="toolbar"><input type="search" placeholder="Search by title, reference or party" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search cases" /></div>
-          <table className="tbl">
-            <thead><tr><th>Case</th><th>Parties</th><th className="num">Documents</th><th className="num">Claims</th><th>Your role</th><th>Last activity</th></tr></thead>
-            <tbody>
-              {shown!.map((c) => (
-                <tr key={c.id} className="clickrow" onClick={() => nav(`/cases/${c.id}`)}>
-                  <td><Link to={`/cases/${c.id}`} className="strong">{c.title}</Link><div className="muted small">{c.reference || "No reference"}</div></td>
-                  <td className="small">{c.parties.map((p: any) => p.name).join(" v ") || <span className="muted">Not set</span>}</td>
-                  <td className="num">{c.documents}</td><td className="num">{c.claims}</td>
-                  <td><span className="badge">{c.role}</span></td>
-                  <td className="muted small">{when(c.last_activity || c.created_at)}</td>
-                </tr>
-              ))}
-              {shown!.length === 0 && <tr><td colSpan={6} className="muted">No case matches "{q}".</td></tr>}
-            </tbody>
-          </table>
+          <div className="toolbar"><SearchInput placeholder="Search by title, reference or party" value={q} onChange={setQ} label="Search cases" /></div>
+          <DataTable rows={shown} rowKey={(c: any) => c.id} onRowClick={(c: any) => nav(`/cases/${c.id}`)} caption="Cases"
+            defaultSort={{ key: "activity", dir: "desc" }} empty={<>No case matches "{q}".</>}
+            columns={[
+              { key: "title", header: "Case", sort: (c: any) => c.title, render: (c: any) => <><Link to={`/cases/${c.id}`} className="strong">{c.title}</Link><div className="muted small">{c.reference || "No reference"}</div></> },
+              { key: "parties", header: "Parties", className: "small", render: (c: any) => c.parties.map((p: any) => p.name).join(" v ") || <span className="muted">Not set</span> },
+              { key: "docs", header: "Documents", align: "right", sort: (c: any) => c.documents, render: (c: any) => c.documents },
+              { key: "claims", header: "Claims", align: "right", sort: (c: any) => c.claims, render: (c: any) => c.claims },
+              { key: "role", header: "Your role", sort: (c: any) => c.role, render: (c: any) => <span className="badge nodot">{c.role[0].toUpperCase() + c.role.slice(1)}</span> },
+              { key: "activity", header: "Last activity", className: "muted small nowrap", sort: (c: any) => c.last_activity || c.created_at, render: (c: any) => when(c.last_activity || c.created_at) },
+            ]} />
         </>
       )}
       {cases && !cases.length && !creating && (
@@ -166,6 +162,7 @@ export function CaseHome() {
 }
 
 export function Members() {
+  const confirm = useConfirm();
   const { kase, reload } = useCase();
   const me = useContext(MeCtx)!;
   const [err, setErr] = useState("");
@@ -190,7 +187,7 @@ export function Members() {
                   <option value="owner">Owner</option><option value="editor">Editor</option><option value="viewer">Viewer</option>
                 </select>
               </td>
-              <td className="rowactions">{kase.role === "owner" && m.id !== me.user.id && <button className="link danger" onClick={() => { if (confirm(`Remove ${m.name} from this case? They will lose access immediately.`)) set(m.id, null); }}>Remove</button>}</td>
+              <td className="rowactions">{kase.role === "owner" && m.id !== me.user.id && <button className="link danger" onClick={async () => { if (await confirm({ title: `Remove ${m.name} from this case?`, body: "They lose access to this case immediately. You can add them again later.", confirmLabel: "Remove", tone: "danger" })) set(m.id, null); }}>Remove</button>}</td>
             </tr>
           ))}
         </tbody>
