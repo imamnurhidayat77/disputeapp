@@ -9,6 +9,7 @@ import { ingestFile, clauseAt, docPages, type Library } from "./ingest.ts";
 import { runScenario } from "./finance.ts";
 import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL } from "./ai.ts";
 import { issuePack } from "./pack.ts";
+import { sendBlob, displayName } from "./storage.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
   passwordProblem, DUMMY_HASH, needsRehash, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
 
@@ -362,17 +363,16 @@ app.get("/api/documents/:id", (req: Req, res) => {
     transactions: d.kind === "csv" ? all("SELECT * FROM transactions WHERE document_id=? ORDER BY row_no", d.id) : [],
   });
 });
-app.get("/api/documents/:id/file", (req: Req, res) => {
+app.get("/api/documents/:id/file", async (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
   if (!d) fail(404, "Not found");
   need(req, d.case_id);
   // Only types the browser renders safely are shown inline; anything else (HTML, SVG, ...) downloads.
   const safe = /^(application\/pdf|image\/(png|jpe?g|gif|webp)|text\/plain)$/.test(d.mime || "");
-  const name = path.basename(d.file_path).replace(/^\d+_[0-9a-f]+_/, "").replace(/[^\w.\- ]/g, "_");
+  if (!d.file_path) fail(404, "This document has no stored file.");
   res.setHeader("Content-Type", safe ? d.mime : "application/octet-stream");
-  res.setHeader("Content-Disposition", `${safe ? "inline" : "attachment"}; filename="${name}"`);
-  // A missing or unreadable file must answer 404, not crash the process.
-  fs.createReadStream(d.file_path).on("error", (e) => { console.error("file read failed", d.id, e.message); if (!res.headersSent) res.status(404).json({ error: "The stored file is missing." }); else res.destroy(); }).pipe(res);
+  res.setHeader("Content-Disposition", `${safe ? "inline" : "attachment"}; filename="${displayName(d.file_path)}"`);
+  await sendBlob(res, d.file_path);
 });
 app.patch("/api/documents/:id", (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
@@ -749,11 +749,14 @@ app.get("/api/packs/:id/manifest", (req: Req, res) => {
   need(req, caseOf.pack(req.params.id));
   res.json(J(get("SELECT manifest FROM packs WHERE id=?", req.params.id).manifest));
 });
-app.get("/api/packs/:id/:fmt", (req: Req, res) => {
+app.get("/api/packs/:id/:fmt", async (req: Req, res) => {
   need(req, caseOf.pack(req.params.id));
   const p = get("SELECT * FROM packs WHERE id=?", req.params.id);
-  const f = req.params.fmt === "pdf" ? p.pdf_path : p.docx_path;
-  res.download(f, path.basename(f));
+  const pdf = req.params.fmt === "pdf";
+  const f = pdf ? p.pdf_path : p.docx_path;
+  res.setHeader("Content-Type", pdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  res.setHeader("Content-Disposition", `attachment; filename="${displayName(f)}"`);
+  await sendBlob(res, f);
 });
 
 app.get("/api/cases/:cid/audit", (req: Req, res) => {
