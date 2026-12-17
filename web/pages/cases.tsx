@@ -10,7 +10,7 @@ export const ACTION: Record<string, string> = {
   "case.create": "created the case", "case.update": "edited case details", "member.set": "changed case access", "document.import": "imported a document",
   "document.update": "updated a document", "evidence.create": "extracted evidence", "report.run": "ran a financial scenario", "ai.summarise": "summarised a claim",
   "ai.draft": "drafted a claim", "claim.approve": "approved a claim", "pack.issue": "issued a dispute pack", "note.create": "added a strategy note", "note.delete": "deleted a strategy note",
-  "scenario.create": "created a financial scenario", "claim.create": "created a claim",
+  "scenario.create": "created a financial scenario", "claim.create": "created a claim", "claim.update": "edited a claim", "note.update": "edited a strategy note", "scenario.update": "edited a financial scenario",
 };
 export const when = (s: string | null) => (s ? new Date(s.replace(" ", "T") + "Z").toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 const ROLE_HINT: Record<string, string> = {

@@ -18,19 +18,27 @@ export const COOKIE = "dp_session";
 const SESSION_DAYS = 14;
 export const PUBLIC_USER = "id, name, email, is_admin, disabled, last_login_at";
 
+// scrypt cost per OWASP Password Storage guidance (N=2^17, r=8, p=1). The cost is stored with each hash,
+// so it can be raised later; older hashes ("scrypt$salt$hash", N=2^14) still verify and are upgraded at sign-in.
+const N = 2 ** 17, R = 8, P = 1, MAXMEM = 256 * 1024 * 1024;
 export function hashPassword(pw: string) {
   const salt = crypto.randomBytes(16);
-  const h = crypto.scryptSync(pw, salt, 64);
-  return `scrypt$${salt.toString("base64")}$${h.toString("base64")}`;
+  const h = crypto.scryptSync(pw, salt, 64, { N, r: R, p: P, maxmem: MAXMEM });
+  return `scrypt2$${N}$${salt.toString("base64")}$${h.toString("base64")}`;
 }
 export function verifyPassword(pw: string, stored: string | null | undefined) {
   if (!stored) return false;
-  const [algo, salt, hash] = stored.split("$");
-  if (algo !== "scrypt" || !salt || !hash) return false;
+  const parts = stored.split("$");
+  let n = 2 ** 14, salt: string, hash: string;
+  if (parts[0] === "scrypt2" && parts.length === 4) { n = Number(parts[1]); [, , salt, hash] = parts; }
+  else if (parts[0] === "scrypt" && parts.length === 3) [, salt, hash] = parts;
+  else return false;
+  if (!salt || !hash || !Number.isInteger(n) || n < 2 ** 14 || n > 2 ** 20) return false;
   const want = Buffer.from(hash, "base64");
-  const got = crypto.scryptSync(pw, Buffer.from(salt, "base64"), want.length);
+  const got = crypto.scryptSync(pw, Buffer.from(salt, "base64"), want.length, { N: n, r: R, p: P, maxmem: MAXMEM });
   return crypto.timingSafeEqual(want, got);
 }
+export const needsRehash = (stored: string | null | undefined) => !!stored && !stored.startsWith(`scrypt2$${N}$`);
 /** Compared against when the email is unknown, so sign-in time does not reveal which emails exist. */
 export const DUMMY_HASH = hashPassword(crypto.randomBytes(12).toString("hex"));
 /** Returns an error message, or null when the password is acceptable. */

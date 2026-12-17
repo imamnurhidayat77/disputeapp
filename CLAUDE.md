@@ -16,6 +16,7 @@ Short version:
 - Audit every change to case data.
 - No secrets or case data in code, logs or commits.
 - Reuse `ui.tsx` / `shared.tsx` before adding anything.
+- Every change keeps the app compliant with OWASP Top 10 (2025); the AGENTS.md table says how and how to check each category.
 - Typecheck, build, walkthrough and a browser check before saying it is done.
 
 ## Skills (in `.claude/skills/`)

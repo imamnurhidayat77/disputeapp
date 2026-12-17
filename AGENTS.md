@@ -46,6 +46,33 @@ Stack: Node 22+ with TypeScript (run by `tsx`), Express 5, SQLite (`node:sqlite`
 - Every change to case data writes an `audit(...)` entry: who, what and which record.
 - Approved claim versions and issued packs are immutable. Corrections create a new version.
 
+## 1b. OWASP Top 10 (2025) compliance
+
+The app must pass every category below. When you change code in an area, keep its controls and re-run the checks for that row. A change that weakens a control needs an explicit reason in the commit message and a replacement control.
+
+| # | Category | How this app meets it | Where | How to check |
+|---|---|---|---|---|
+| A01 | Broken Access Control | Membership check on every case route (`need`). Child records resolve their case server-side (`caseOf`). Cross-case references are rejected (`idsInCase`). Viewers are read-only and owners alone manage access. Admin routes use `needAdmin`. Non-admins see only the user names and emails they need. | `server/index.ts` | Another user's case or claim returns 403. Linking a claim or evidence from another case returns 400. A viewer's write returns 403. |
+| A02 | Security Misconfiguration | CSP, `nosniff`, `X-Frame-Options`, `Referrer-Policy`, HSTS in production, `x-powered-by` off. Internal errors are generic. The container runs as the non-root `node` user. No default accounts: the first admin is created at setup. | `server/index.ts`, `Dockerfile` | `curl -I` shows the headers. Errors never contain SQL or paths. |
+| A03 | Software Supply Chain Failures | Few dependencies, locked by `package-lock.json`, installed with `npm ci`. No CDN scripts: everything is bundled and served from our origin. | `package.json` | `npm audit` shows 0 vulnerabilities before each release. Every new package is justified in its commit. |
+| A04 | Cryptographic Failures | scrypt (N=2^17, r=8, p=1) with a per-user salt; the cost is stored in the hash and older hashes are upgraded at sign-in. Session tokens are 256-bit random, stored only as SHA-256. Cookies are `HttpOnly`, `SameSite=Lax` and `Secure` in production. HTTPS is required in production (HSTS). | `server/auth.ts` | A new hash starts with `scrypt2$131072$`. No secret appears in logs, the client or git. |
+| A05 | Injection | SQL only through `?` parameters; identifiers only from code constants. Every input is validated (`text`, `oneOf`, `num`, `idsInCase`, `bodyIsSane`). React escapes output and there is no `dangerouslySetInnerHTML`. Unsafe upload types are served as downloads. Document text sent to the AI is data, and a person reviews and approves every draft. | `server/validate.ts`, `server/index.ts` | SQL in search returns no extra rows. A bad enum, a non-number amount or a huge or nested body returns 400. |
+| A06 | Insecure Design | Least privilege (owner, editor, viewer). Approved claim versions and issued packs are immutable. Changed sources mark claims as stale and need re-approval. Files and data stay in `DATA_DIR`. Limits on upload size, body size and sign-in attempts. | whole app | Editing an approved claim moves it to In review, and the approved version stays in history. |
+| A07 | Authentication Failures | Passwords of at least 10 characters. Rate limit per IP and email. The same message and timing for unknown emails. A new session token at each sign-in. Sessions end on logout, password change, reset or disable, and expire after 14 days. | `server/auth.ts` | After 8 failed sign-ins the response is 429. An unknown email takes as long as a wrong password. |
+| A08 | Software or Data Integrity Failures | No deserialization of untrusted objects: JSON only, with checked shapes. Pack manifests record which claim versions, evidence and reports went in. Builds come from the lockfile. | `server/pack.ts` | The pack manifest matches the approved versions. |
+| A09 | Security Logging and Alerting Failures | The audit log records every case change, sign-in, failed sign-in (email and IP), user administration and access change. Server errors are logged with their cause. Documents, passwords and tokens are never logged. | `audit()` in `server/db.ts` | A failed sign-in adds an `account.login_failed` row. |
+| A10 | Mishandling of Exceptional Conditions | One error handler: `HttpError` gives a message for the user, everything else is logged and answered generically. Bad JSON returns 400, too-large uploads 413, constraint violations 400. A missing stored file returns 404 instead of crashing. Multi-step writes run in transactions (`tx`). Unhandled rejections are logged. | `server/errors.ts`, `server/index.ts` | Malformed JSON returns 400. A missing file returns 404. The server keeps running. |
+
+**Before every release**, run:
+- `npm audit`
+- `npm run typecheck && npm run build`
+- the walkthrough on a scratch `DATA_DIR`
+- the refusal checks in the table above: wrong case, wrong role, cross-case id, bad input, cross-site write, missing file
+
+Record anything not yet covered as a known risk.
+
+**Known risk:** the sign-in rate limit is kept in memory. It is enough for one server; move it to the database before running more than one instance.
+
 ## 2. Clean code and maintainability
 
 ### Structure

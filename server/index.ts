@@ -10,15 +10,20 @@ import { runScenario } from "./finance.ts";
 import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL } from "./ai.ts";
 import { issuePack } from "./pack.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
-  passwordProblem, DUMMY_HASH, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
+  passwordProblem, DUMMY_HASH, needsRehash, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.use(express.json({ limit: "5mb" }));
-app.use((req, _res, next) => { req.body ??= {}; next(); });
+app.use((req, _res, next) => {
+  req.body ??= {};
+  if (!bodyIsSane(req.body)) return next(new HttpError(400, "The request is too large or too deeply nested."));
+  next();
+});
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 
 import { fail } from "./errors.ts";
+import { text, oneOf, num, idsInCase, bodyIsSane } from "./validate.ts";
 
 /* ------------------------------------------------------------------ security headers, same-origin writes */
 app.disable("x-powered-by");
@@ -75,10 +80,12 @@ app.post("/api/auth/login", (req: Req, res) => {
   const ok = verifyPassword(String(req.body.password || ""), u?.password_hash ?? DUMMY_HASH);
   if (!u || u.disabled || !ok) {
     noteFailedAttempt(key);
+    audit(null, u?.id ?? null, "account.login_failed", { email: email.slice(0, 254), ip: clientIp(req) });
     fail(401, "Email or password is incorrect.");
   }
   clearAttempts(key);
-  audit(null, u.id, "account.login");
+  if (needsRehash(u.password_hash)) run("UPDATE users SET password_hash=? WHERE id=?", hashPassword(String(req.body.password)), u.id);
+  audit(null, u.id, "account.login", { ip: clientIp(req) });
   setSessionCookie(req, res, createSession(u.id));
   res.json({ ok: true });
 });
@@ -108,7 +115,9 @@ app.post("/api/auth/password", (req: Req, res) => {
 });
 
 app.get("/api/users", (req: Req, res) => {
-  res.json(all(`SELECT ${PUBLIC_USER}, password_hash IS NOT NULL AS can_sign_in FROM users ORDER BY name`));
+  // Non-admins only need names and emails to add people to a case.
+  res.json(req.user.is_admin ? all(`SELECT ${PUBLIC_USER}, password_hash IS NOT NULL AS can_sign_in FROM users ORDER BY name`)
+    : all("SELECT id, name, email FROM users WHERE disabled=0 ORDER BY name"));
 });
 app.post("/api/users", (req: Req, res) => {
   needAdmin(req);
@@ -165,6 +174,20 @@ const caseOf = {
 const cid = (req: Req) => Number(req.params.cid);
 
 /* ------------------------------------------------------------------ users and cases */
+function checkCaseFields(b: any) {
+  text(b.title, 500, "Case title"); text(b.reference, 100, "Reference");
+  text(b.description, 20_000, "Description"); text(b.outcome_sought, 20_000, "Outcome sought");
+  if (Array.isArray(b.parties) && (b.parties.length > 50 || b.parties.some((p: any) => typeof p?.name !== "string" || p.name.length > 300 || (p.role != null && typeof p.role !== "string")))) fail(400, "Each party needs a name (up to 300 characters).");
+}
+const CLAIM_ENUMS = { remedy_type: ["financial", "non_financial", "both"], amount_status: ["provisional", "confirmed"], relation_type: ["independent", "overlaps", "alternative"] } as const;
+function checkClaim(b: any, caseId: number, self?: number) {
+  text(b.title, 500, "Title"); text(b.ref, 30, "Reference");
+  for (const k of ["summary", "detail", "remedy_text", "relation_note", "amount_basis"]) text(b[k], 100_000, k.replace("_", " "));
+  oneOf(b.remedy_type, CLAIM_ENUMS.remedy_type, "Remedy"); oneOf(b.amount_status, CLAIM_ENUMS.amount_status, "Amount status"); oneOf(b.relation_type, CLAIM_ENUMS.relation_type, "Relationship");
+  if ("amount" in b) b.amount = num(b.amount, "Amount");
+  if (b.amount_report_id != null) idsInCase("reports", b.amount_report_id, caseId, "Amount report");
+  if (b.relation_claim_id != null) { idsInCase("claims", b.relation_claim_id, caseId, "Related claim"); if (Number(b.relation_claim_id) === self) fail(400, "A claim cannot relate to itself."); }
+}
 
 app.get("/api/me", (req: Req, res) => res.json({ user: req.user, ai: { enabled: aiEnabled(), model: MODEL } }));
 
@@ -228,6 +251,7 @@ app.post("/api/cases", (req: Req, res) => {
   const b = req.body;
   if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Enter a case title.");
   if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
+  checkCaseFields(b);
   b.title = b.title.trim();
   const id = tx(() => {
     const r = run("INSERT INTO cases (title, reference, description, parties, outcome_sought) VALUES (?,?,?,?,?)", b.title, b.reference ?? null, b.description ?? null, JSON.stringify(b.parties ?? []), b.outcome_sought ?? null);
@@ -266,6 +290,7 @@ app.patch("/api/cases/:cid", (req: Req, res) => {
   const b = req.body;
   if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim())) fail(400, "A case needs a title.");
   if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
+  checkCaseFields(b);
   const cur = get("SELECT * FROM cases WHERE id=?", cid(req));
   run("UPDATE cases SET title=?, reference=?, description=?, parties=?, outcome_sought=? WHERE id=?",
     b.title ?? cur.title, b.reference ?? cur.reference, b.description ?? cur.description, b.parties ? JSON.stringify(b.parties) : cur.parties, b.outcome_sought ?? cur.outcome_sought, cur.id);
@@ -346,7 +371,8 @@ app.get("/api/documents/:id/file", (req: Req, res) => {
   const name = path.basename(d.file_path).replace(/^\d+_[0-9a-f]+_/, "").replace(/[^\w.\- ]/g, "_");
   res.setHeader("Content-Type", safe ? d.mime : "application/octet-stream");
   res.setHeader("Content-Disposition", `${safe ? "inline" : "attachment"}; filename="${name}"`);
-  fs.createReadStream(d.file_path).pipe(res);
+  // A missing or unreadable file must answer 404, not crash the process.
+  fs.createReadStream(d.file_path).on("error", (e) => { console.error("file read failed", d.id, e.message); if (!res.headersSent) res.status(404).json({ error: "The stored file is missing." }); else res.destroy(); }).pipe(res);
 });
 app.patch("/api/documents/:id", (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
@@ -468,6 +494,12 @@ app.delete("/api/links/:id", (req: Req, res) => {
 
 /* ------------------------------------------------------------------ strategy & ideas */
 
+const NOTE_TYPES = ["argument", "counterargument", "question", "note"] as const, NOTE_STATUS = ["working", "approved", "set_aside"] as const;
+function checkNote(b: any, caseId: number) {
+  text(b.title, 500, "Title"); text(b.body, 100_000, "Note");
+  oneOf(b.note_type, NOTE_TYPES, "Note type"); oneOf(b.status, NOTE_STATUS, "Status");
+  idsInCase("claims", b.claim_ids, caseId, "Linked claims"); idsInCase("evidence", b.evidence_ids, caseId, "Linked evidence");
+}
 const setNoteTags = (id: number, b: any) => {
   if (b.claim_ids) { run("DELETE FROM note_claims WHERE note_id=?", id); for (const c of b.claim_ids) run("INSERT INTO note_claims VALUES (?,?)", id, c); }
   if (b.evidence_ids) { run("DELETE FROM note_evidence WHERE note_id=?", id); for (const e of b.evidence_ids) run("INSERT INTO note_evidence VALUES (?,?)", id, e); }
@@ -483,6 +515,8 @@ app.get("/api/cases/:cid/notes", (req: Req, res) => {
 app.post("/api/cases/:cid/notes", (req: Req, res) => {
   need(req, cid(req), true);
   const b = req.body;
+  if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Give the note a title.");
+  checkNote(b, cid(req));
   const id = tx(() => {
     const r = run("INSERT INTO notes (case_id, title, body, note_type, status, whole_dispute, created_by) VALUES (?,?,?,?,?,?,?)",
       cid(req), b.title, b.body ?? "", b.note_type ?? "argument", b.status ?? "working", b.whole_dispute ? 1 : 0, req.user.id);
@@ -495,11 +529,13 @@ app.post("/api/cases/:cid/notes", (req: Req, res) => {
 app.patch("/api/notes/:id", (req: Req, res) => {
   need(req, caseOf.note(req.params.id), true);
   const n = get("SELECT * FROM notes WHERE id=?", req.params.id), b = req.body;
+  checkNote(b, n.case_id);
   tx(() => {
     run("UPDATE notes SET title=?, body=?, note_type=?, status=?, whole_dispute=?, version_no=version_no+1, updated_at=datetime('now') WHERE id=?",
       b.title ?? n.title, b.body ?? n.body, b.note_type ?? n.note_type, b.status ?? n.status, b.whole_dispute != null ? (b.whole_dispute ? 1 : 0) : n.whole_dispute, n.id);
     setNoteTags(n.id, b);
   });
+  audit(n.case_id, req.user.id, "note.update", { note: n.id });
   res.json(noteView(n.id));
 });
 app.delete("/api/notes/:id", (req: Req, res) => {
@@ -535,6 +571,9 @@ app.post("/api/cases/:cid/scenarios", (req: Req, res) => {
 app.patch("/api/scenarios/:id", (req: Req, res) => {
   need(req, caseOf.scenario(req.params.id), true);
   const s = get("SELECT * FROM scenarios WHERE id=?", req.params.id);
+  text(req.body.name, 300, "Name"); text(req.body.description, 5000, "Description");
+  if (req.body.name !== undefined && !String(req.body.name).trim()) fail(400, "Give the scenario a name.");
+  audit(s.case_id, req.user.id, "scenario.update", { scenario: s.id });
   run("UPDATE scenarios SET name=?, description=?, config=? WHERE id=?", req.body.name ?? s.name, req.body.description ?? s.description, req.body.config ? JSON.stringify(req.body.config) : s.config, s.id);
   res.json({ ok: true });
 });
@@ -562,6 +601,7 @@ app.post("/api/cases/:cid/claims", (req: Req, res) => {
   need(req, cid(req), true);
   const b = req.body;
   if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Give the claim a title.");
+  checkClaim(b, cid(req));
   b.title = b.title.trim();
   const n = get("SELECT COUNT(*) n FROM claims WHERE case_id=?", cid(req)).n + 1;
   const r = run(`INSERT INTO claims (case_id, ref, title, remedy_type, amount, amount_status, remedy_text, relation_type, relation_claim_id, relation_note, sort_order) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
@@ -589,10 +629,12 @@ app.patch("/api/claims/:id", (req: Req, res) => {
   need(req, caseOf.claim(req.params.id), true);
   const c = get("SELECT * FROM claims WHERE id=?", req.params.id), b = req.body;
   const f = ["title", "remedy_type", "amount", "amount_basis", "amount_report_id", "amount_result_key", "amount_status", "remedy_text", "relation_type", "relation_claim_id", "relation_note", "summary", "detail", "attached_evidence"];
+  checkClaim(b, c.case_id, c.id);
   const vals = f.map((k) => (k in b ? (k === "attached_evidence" && typeof b[k] !== "string" ? JSON.stringify(b[k]) : b[k]) : c[k]));
   // editing an approved claim moves it back to review; the approved version stays in history
   const status = f.some((k) => k in b && k !== "title") && c.status === "approved" ? "in_review" : c.status;
   run(`UPDATE claims SET ${f.map((k) => `${k}=?`).join(", ")}, status=?, updated_at=datetime('now') WHERE id=?`, ...vals, status, c.id);
+  audit(c.case_id, req.user.id, "claim.update", { claim: c.id, fields: f.filter((k) => k in b) });
   res.json({ ok: true });
 });
 
@@ -623,7 +665,9 @@ app.post("/api/claims/:id/summarise", async (req: Req, res) => {
 app.post("/api/claims/:id/confirm", (req: Req, res) => {
   const c = caseOf.claim(req.params.id); need(req, c, true);
   const id = Number(req.params.id), b = req.body;
-  if (!b.summary?.trim()) fail(400, "The confirmed summary is empty.");
+  if (typeof b.summary !== "string" || !b.summary.trim()) fail(400, "The confirmed summary is empty.");
+  text(b.summary, 50_000, "Summary"); text(b.principal, 50_000, "Principal argument");
+  if (b.amount_report_id != null) idsInCase("reports", b.amount_report_id, c, "Amount report");
   const inp = gatherClaimInputs(id);
   const pick = <T extends { id: number }>(xs: T[], ids: number[]) => xs.filter((x) => ids.includes(x.id));
   const notes = pick(inp.notes as any[], b.note_ids || []), evidence = pick(inp.evidence as any[], b.evidence_ids || []), reports = pick(inp.reports as any[], b.report_ids || []);
@@ -722,9 +766,11 @@ app.use("/api", (_req, _res, next) => next(new HttpError(404, "Not found")));
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   const status = err instanceof HttpError ? err.status
     : err instanceof multer.MulterError ? (err.code === "LIMIT_FILE_SIZE" ? 413 : 400)
+    : /constraint failed/i.test(String(err.message)) && /sqlite/i.test(String(err.code)) ? 400
     : err.status >= 400 && err.status < 500 ? err.status : 500;
   if (status === 500) console.error(err);
   // Internal errors (SQL, file system...) are logged, never sent to the browser.
+  if (status === 400 && /constraint failed/i.test(String(err.message)) && !(err instanceof HttpError)) return res.status(400).json({ error: "One of the values is not allowed. Check the form and try again." });
   const known = err instanceof HttpError || err instanceof multer.MulterError || (status < 500 && err.expose);
   res.status(status).json({ error: known ? err.message : "Something went wrong on the server. Try again, and tell an administrator if it keeps happening." });
 });
@@ -737,6 +783,8 @@ if (fs.existsSync(dist)) {
 
 export { app };
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  // Log and keep serving on a stray promise rejection; crash (and let the supervisor restart) on anything worse.
+  process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
   const port = Number(process.env.PORT || 3001);
   app.listen(port, () => console.log(`Dispute platform API on http://localhost:${port} (AI: ${aiEnabled() ? MODEL : "offline template"})`));
 }
