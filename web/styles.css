@@ -849,3 +849,11 @@ a.tl-title:hover { text-decoration: underline; }
 .taskbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 1rem 2rem -.75rem; padding: .6rem .85rem; border-radius: 10px; background: #fffbea; border: 1px solid #fde68a; color: #713f12; font-size: .875rem; }
 .taskbar b { color: #451a03; }
 @media (max-width: 800px) { .taskbar { margin: .75rem 1rem -.25rem; } }
+
+/* document: passage finder */
+.finder { margin-bottom: 1rem; display: grid; gap: .55rem; }
+.finder select { flex: 1 1 160px; min-width: 0; }
+.finds { list-style: none; margin: .25rem 0 0; padding: 0; display: grid; gap: .6rem; }
+.finds li { border: 1px solid var(--line); border-radius: 10px; padding: .65rem .75rem; background: var(--surface); }
+.finds blockquote { margin: 0 0 .35rem; font-size: .8125rem; line-height: 1.45; border-left: 3px solid #e5a800; padding-left: .6rem; color: var(--heading); }
+.mt-s { margin-top: .4rem; }

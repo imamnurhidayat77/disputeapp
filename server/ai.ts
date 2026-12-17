@@ -140,7 +140,7 @@ const DRAFT_SCHEMA = {
   },
 };
 
-async function callClaude(instruction: string, materials: string, schema: any) {
+async function callClaude(instruction: string, materials: string, schema: any, system = SYSTEM) {
   const client = new Anthropic();
   const resp = await client.beta.messages.create({
     model: MODEL,
@@ -149,7 +149,7 @@ async function callClaude(instruction: string, materials: string, schema: any) {
     fallbacks: "default",
     thinking: { type: "adaptive" },
     output_config: { effort: "high", format: { type: "json_schema", schema } },
-    system: SYSTEM,
+    system,
     messages: [{ role: "user", content: `${materials}\n\n${instruction}` }],
   } as any);
   if (resp.stop_reason === "refusal") throw new HttpError(502, "The model declined this request.");
@@ -278,4 +278,57 @@ function offlineDraft(inp: ReturnType<typeof gatherClaimInputs>, confirm: any) {
     attached_evidence: att,
     gaps: ["Drafted with the offline template because no ANTHROPIC_API_KEY is configured. Review wording before approval."],
   };
+}
+
+/* ------------------------------------------------------------------ passage finder */
+
+const FIND_SYSTEM = `You help a dispute team find evidence. You are given one claim and the text of one document, split into pages.
+Return the passages in the document that prove, disprove or explain the claim. Copy each passage EXACTLY as it appears in the page text (same words, spelling and punctuation), one clause or a few sentences long, never paraphrased.
+For each, say in one plain sentence what it shows for the claim, and whether it supports or contradicts the claim or is context. Return at most 8, most useful first. If nothing in the document is relevant, return an empty list.`;
+const FIND_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["passages"],
+  properties: { passages: { type: "array", items: { type: "object", additionalProperties: false, required: ["page", "quote", "why", "relation"],
+    properties: { page: { type: "integer" }, quote: { type: "string" }, why: { type: "string" }, relation: { type: "string", enum: ["supports", "contradicts", "context"] } } } } },
+};
+export type Suggestion = { page: number; start: number; end: number; extract: string; why: string; relation: string };
+type Page = { n: number; text: string };
+
+/** Finds where a quoted passage sits in the stored page text; quotes that do not match exactly are dropped. */
+function locate(pages: Page[], page: number, quote: string): Omit<Suggestion, "why" | "relation"> | null {
+  const q = quote.trim();
+  if (q.length < 12) return null;
+  for (const p of [...pages.filter((x) => x.n === page), ...pages.filter((x) => x.n !== page)]) {
+    const i = p.text.indexOf(q);
+    if (i >= 0) return { page: p.n, start: i, end: i + q.length, extract: q };
+  }
+  return null;
+}
+
+/** Without an API key: score sentences by the words they share with the claim. */
+function offlineFind(claim: any, pages: Page[]): Suggestion[] {
+  const stop = new Set("the and for with from that this under claim claims payment amounts amount due contract works work party parties of to in a an by on or be is are".split(" "));
+  const words = [...new Set(`${claim.title} ${claim.remedy_text ?? ""}`.toLowerCase().match(/[a-z0-9.-]{3,}/g) || [])].filter((w) => !stop.has(w));
+  const out: (Suggestion & { score: number })[] = [];
+  for (const p of pages) {
+    for (const m of p.text.matchAll(/[^\n.]{20,400}[.\n]?/g)) {
+      const text = m[0].trim(), low = text.toLowerCase();
+      const score = words.filter((w) => low.includes(w)).length;
+      if (score) out.push({ page: p.n, start: m.index! + m[0].indexOf(text), end: m.index! + m[0].indexOf(text) + text.length, extract: text, why: `Mentions ${words.filter((w) => low.includes(w)).join(", ")}.`, relation: "supports", score });
+    }
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, 6).map(({ score, ...x }) => x);
+}
+
+export async function findPassages(claim: any, doc: { title: string; pages: Page[] }) {
+  const pages = doc.pages.filter((p) => p.text?.trim());
+  if (!aiEnabled()) return { engine: "offline-template", passages: offlineFind(claim, pages) };
+  const text = pages.map((p) => `<page n="${p.n}">\n${p.text}\n</page>`).join("\n").slice(0, 200_000);
+  const materials = `<claim ref="${claim.ref}" title="${claim.title}">${claim.summary ?? ""}</claim>\n<document title="${doc.title}">\n${text}\n</document>`;
+  const out = await callClaude("Find the passages for this claim.", materials, FIND_SCHEMA, FIND_SYSTEM);
+  const passages: Suggestion[] = [];
+  for (const x of out.passages ?? []) {
+    const at = locate(pages, x.page, x.quote);
+    if (at && !passages.some((p) => p.page === at.page && p.start === at.start)) passages.push({ ...at, why: x.why, relation: x.relation });
+  }
+  return { engine: MODEL, passages };
 }

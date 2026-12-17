@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, clauseAt, docPages, type Library } from "./ingest.ts";
 import { runScenario } from "./finance.ts";
-import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL } from "./ai.ts";
+import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages } from "./ai.ts";
 import { issuePack } from "./pack.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
   passwordProblem, DUMMY_HASH, needsRehash, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
@@ -349,6 +349,17 @@ app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, re
   res.json({ ids });
 });
 
+// Suggests passages in a document that bear on a claim. Nothing is saved: the user reviews each one and saves it as evidence.
+app.post("/api/documents/:id/suggest", async (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  if (caseOf.claim(req.body?.claim_id) !== c) fail(400, "Choose a claim in this case.");
+  const d = get("SELECT title, pages, kind FROM documents WHERE id=?", req.params.id);
+  if (d.kind === "image" || d.kind === "csv") fail(400, "Passages can only be found in text documents.");
+  const claim = get("SELECT id, ref, title, summary, remedy_text FROM claims WHERE id=?", req.body.claim_id);
+  const r = await findPassages(claim, { title: d.title, pages: J(d.pages, []) });
+  audit(c, req.user.id, "ai.find_passages", { document: Number(req.params.id), claim: claim.id, engine: r.engine, found: r.passages.length });
+  res.json(r);
+});
 app.get("/api/documents/:id", (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
   if (!d) fail(404, "Not found");
