@@ -21,12 +21,12 @@ export function Packs() {
   const next = (packs?.[0]?.version_no || 0) + 1;
   const ai = useAiOn();
   const issue = async () => {
-    if (!(await confirm({ title: `Issue final document version ${next}?`, body: `It will include ${approved.length} approved ${approved.length === 1 ? "claim" : "claims"}. A Word file for review and a PDF for issue are generated and kept as a dated version.`, confirmLabel: `Issue version ${next}` }))) return;
+    if (!(await confirm({ title: `Issue dispute pack version ${next}?`, body: `It will include ${approved.length} approved ${approved.length === 1 ? "claim" : "claims"}. A Word file for review and a PDF for issue are generated and kept as a dated version.`, confirmLabel: `Issue version ${next}` }))) return;
     run(async () => { await api(`/cases/${kase.id}/packs`, { method: "POST" }); reload(); reloadCase(); });
   };
   return (
     <div className="pad">
-      <PageHead icon={areaTile("packs")} title="Final document" lead="The finished document you send (the dispute pack): your approved claims and the evidence behind them, as a Word file to check and a PDF to send. Your private notes are never included. Every pack you issue is kept." />
+      <PageHead icon={areaTile("packs")} title="Dispute pack" lead="The finished document you send: your approved claims and the evidence behind them, as a Word file to check and a PDF to send. Your private notes are never included. Every pack you issue is kept." />
       <div className="grid2 top">
         <div className="card">
           <div className="h3">Next pack: version {next}</div>

@@ -870,8 +870,6 @@ a.tl-title:hover { text-decoration: underline; }
 .howto-steps li { align-items: flex-start; line-height: 1.45; }
 .calc-preview { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding: .75rem .9rem; margin: .75rem 0 .5rem; border-radius: 10px; background: var(--panel); font-size: .9375rem; }
 .calc-preview b { color: var(--heading); }
-.autodraft { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; border: 1px solid #f5e3a3; background: #fffaeb; }
-.autodraft > div { flex: 1 1 360px; }
 @media (max-width: 600px) { .help-tip { max-width: 200px; } }
 /* optional AI helpers */
 .aitools { margin: 0 0 .75rem; }
@@ -1113,3 +1111,4 @@ button:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.templ
 .tour-dots li { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); transition: background-color 150ms ease, transform 150ms var(--ease-out); }
 .tour-dots li.on { background: var(--brand); transform: scale(1.3); }
 @media (max-width: 560px) { .droplist li { flex-wrap: wrap; } .droplist select { width: 100%; } .casebar .link { margin-left: 0; } }
+#step-confirm { scroll-margin-top: 72px; }

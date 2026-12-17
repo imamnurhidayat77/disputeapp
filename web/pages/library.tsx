@@ -14,7 +14,7 @@ const LEAD: Record<string, string> = {
   contracts: "Agreements, schedules and amendments. Import an amendment as a new version of the original.",
   legal: "Legislation, regulations, decisions, rules and guidance.",
   reports: "Expert and site reports, meeting records and photos.",
-  financial: "Invoices, statements and spreadsheets of amounts (CSV). The rows of a CSV file are what Calculations add up.",
+  financial: "Invoices, statements and spreadsheets of amounts (CSV). The rows of a CSV file are what Financial scenarios add up.",
 };
 const ACCEPT: Record<string, string> = {
   correspondence: ".eml,.pdf,.txt", contracts: ".pdf,.txt", legal: ".pdf,.txt", reports: ".pdf,.txt,.png,.jpg,.jpeg", financial: ".csv,.pdf,.txt",
@@ -102,7 +102,7 @@ export function Library() {
         <div className="nexthint">
           <span className="nextlabel">Next</span>
           {lib === "financial" && docs.some((d) => d.kind === "csv")
-            ? <span>Add up these rows in <Link to={`/cases/${kase.id}/scenarios`}>Calculations</Link>, or open a claim and use "Calculate the amount".</span>
+            ? <span>Add up these rows in <Link to={`/cases/${kase.id}/scenarios`}>Financial scenarios</Link>, or open a claim and use "Calculate the amount".</span>
             : noEvidence
             ? <span>Open <Link to={`/cases/${kase.id}/documents/${noEvidence.id}`}>{noEvidence.title}</Link> and select the passages that prove a point: each becomes an evidence item you can cite in a claim.</span>
             : kase.claims.length ? <span>The evidence is marked. <Link to={`/cases/${kase.id}/claims`}>Go to the claims</Link> to draft and approve them.</span>

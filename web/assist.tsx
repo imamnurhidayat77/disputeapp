@@ -127,7 +127,7 @@ export function CategoriesAi({ doc, onClose, onDone }: { doc: any; onClose: () =
     addLabel={(n) => `Change ${n} ${n === 1 ? "row" : "rows"}`}
     save={async (keep) => {
       await api(`/documents/${doc.id}/categories`, { method: "PATCH", body: { changes: keep.map((r) => ({ id: r.id, category: r.suggested })) } });
-      return `${keep.length} ${keep.length === 1 ? "row" : "rows"} updated. Re-run any calculation to use the new types.`;
+      return `${keep.length} ${keep.length === 1 ? "row" : "rows"} updated. Re-run any financial scenario to use the new types.`;
     }}
     onClose={onClose} onDone={onDone} />;
 }

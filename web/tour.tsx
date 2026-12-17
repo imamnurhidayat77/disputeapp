@@ -8,7 +8,7 @@ const STEPS = [
   { area: "correspondence", title: "1. Collect", body: "Add every document you have: emails, the contract, reports and the ledger. Drop them all at once with Add documents; the app sorts them and the AI fills in titles and dates." },
   { area: "evidence", title: "2. Build", body: "Mark the sentences that prove a point. Each one becomes an evidence item that keeps a note of exactly where it came from, so anyone can check it." },
   { area: "claims", title: "3. Claim", body: "One claim for each thing you ask for: money, more time, or both. The AI can find the evidence, work out the amount from the ledger and write the draft. You read and approve it." },
-  { area: "packs", title: "4. Issue", body: "Approved claims become the final document, in Word and PDF, with every piece of evidence cited. Each issued version is kept as it was." },
+  { area: "packs", title: "4. Issue", body: "Approved claims become the dispute pack, in Word and PDF, with every piece of evidence cited. Each issued version is kept as it was." },
 ];
 export const tourSeen = () => localStorage.getItem(SEEN) === "1";
 

@@ -731,6 +731,7 @@ app.get("/api/reports/:id", (req: Req, res) => {
 app.get("/api/cases/:cid/claims", (req: Req, res) => {
   need(req, cid(req));
   res.json(all(`SELECT c.*, (SELECT COUNT(*) FROM evidence_links l WHERE l.claim_id=c.id) links,
+     EXISTS (SELECT 1 FROM ai_runs r WHERE r.claim_id=c.id AND r.stage='summarise') summarised,
      (SELECT MAX(version_no) FROM claim_versions v WHERE v.claim_id=c.id) approved_version FROM claims c WHERE case_id=? ORDER BY sort_order, id`, cid(req)));
 });
 // AI proposes claims from the case documents. Nothing is created: the user picks which ones to add.

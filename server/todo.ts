@@ -29,7 +29,11 @@ export function caseTodo(caseId: number): Todo[] {
     }
     if (!k.links) { out.push({ kind: "noevidence", ...base }); continue; }
     if (k.remedy_type !== "non_financial" && k.amount == null) out.push({ kind: "noamount", ...base });
-    out.push({ kind: k.summary || k.detail ? "approve" : "draft", ...base, status: k.status });
+    if (k.summary || k.detail) { out.push({ kind: "approve", ...base, status: k.status }); continue; }
+    // A fresh AI summary waits for a person to confirm the material before any draft is written.
+    const last = (stage: string) => get("SELECT MAX(id) id FROM ai_runs WHERE claim_id=? AND stage=?", k.id, stage).id ?? 0;
+    const sum = last("summarise");
+    out.push({ kind: sum && sum > last("confirm") ? "confirm" : "draft", ...base });
   }
   const lastApproval = get("SELECT MAX(v.approved_at) at FROM claim_versions v JOIN claims c ON c.id=v.claim_id WHERE c.case_id=?", caseId).at;
   const lastPack = get("SELECT MAX(issued_at) at FROM packs WHERE case_id=?", caseId).at;

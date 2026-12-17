@@ -3,7 +3,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { label } from "./api";
 import { Badge } from "./ui";
-import { FileText, PenLine, Alert, Package, Highlighter, Coins, Check } from "./icons";
+import { FileText, PenLine, Alert, Package, Highlighter, Coins, Check, Clipboard } from "./icons";
 
 type Item = { icon: React.ComponentType<any>; text: (t: any) => React.ReactNode; to: (t: any) => string; action: string };
 const claim = (t: any) => `/cases/${t.case_id}/claims/${t.claim_id}`;
@@ -13,10 +13,11 @@ export const TODO: Record<string, Item> = {
   noclaims: { icon: PenLine, text: () => <>No claims yet: list each thing you are asking for</>, to: (t) => `/cases/${t.case_id}/claims`, action: "Add claims" },
   noevidence: { icon: Highlighter, text: (t) => <><b>{t.ref}</b> {t.title} has no evidence yet</>, to: (t) => `${claim(t)}?tab=ai&find=1`, action: "Find evidence" },
   noamount: { icon: Coins, text: (t) => <><b>{t.ref}</b> has no amount yet</>, to: (t) => `${claim(t)}?tab=ai&calc=1`, action: "Calculate" },
+  confirm: { icon: Clipboard, text: (t) => <><b>{t.ref}</b> {t.title} has an AI summary: confirm what the draft may use</>, to: (t) => `${claim(t)}?tab=ai&step=confirm`, action: "Confirm" },
   draft: { icon: PenLine, text: (t) => <><b>{t.ref}</b> {t.title} is ready to be written</>, to: (t) => `${claim(t)}?tab=ai`, action: "Write" },
   approve: { icon: Check, text: (t) => <><b>{t.ref}</b> {t.title} is written: read and approve it <Badge tone={t.status === "in_review" ? "info" : "neutral"}>{label(t.status)}</Badge></>, to: claim, action: "Read" },
   stale: { icon: Alert, text: (t) => <><b>{t.ref}</b> was approved, but {t.n === 1 ? "a source it relies on has" : `${t.n} sources it relies on have`} changed since</>, to: claim, action: "Check" },
-  pack: { icon: Package, text: (t) => (t.first ? <>Approved claims are ready: create the final document</> : <>Claims were approved after the last final document: issue a new version</>), to: (t) => `/cases/${t.case_id}/packs`, action: "Go" },
+  pack: { icon: Package, text: (t) => (t.first ? <>Approved claims are ready: issue the first dispute pack</> : <>Claims were approved after the last dispute pack: issue a new version</>), to: (t) => `/cases/${t.case_id}/packs`, action: "Go" },
   review: { icon: FileText, text: (t) => <>{t.n} {t.n === 1 ? "document has" : "documents have"} not been marked as reviewed</>, to: (t) => `/cases/${t.case_id}/library/${t.library}`, action: "Review" },
 };
 

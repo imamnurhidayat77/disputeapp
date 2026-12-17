@@ -20,8 +20,8 @@ import { DialogProvider, ToastProvider, Avatar } from "./ui";
 import { areaIcon } from "./areas";
 
 const PAGE: Record<string, string> = {
-  library: "Library", documents: "Document", evidence: "Evidence register", strategy: "Strategy & Ideas", scenarios: "Calculations",
-  reports: "Calculations", claims: "Claims", packs: "Final document", members: "Access & permissions",
+  library: "Library", documents: "Document", evidence: "Evidence register", strategy: "Strategy & Ideas", scenarios: "Financial scenarios",
+  reports: "Financial scenarios", claims: "Claims", packs: "Dispute pack", members: "Access & permissions",
 };
 const LIB_ICON: Record<string, React.ComponentType<any>> = { correspondence: Mail, contracts: FileText, legal: Scale, reports: Clipboard, financial: Coins };
 
@@ -79,11 +79,11 @@ function CaseNav({ kase }: { kase: any }) {
       <div className="navhead"><span className="stepno">2</span>Build</div>
       <NavLink to={`/cases/${cid}/evidence`}>{areaIcon("evidence")}Evidence{c(kase.stats.evidence)}</NavLink>
       <NavLink to={`/cases/${cid}/strategy`}>{areaIcon("strategy")}Strategy &amp; ideas{c(Number(kase.counts.strategy) || 0)}</NavLink>
-      <NavLink to={`/cases/${cid}/scenarios`}>{areaIcon("scenarios")}Calculations{c(kase.stats.reports)}</NavLink>
+      <NavLink to={`/cases/${cid}/scenarios`}>{areaIcon("scenarios")}Financial scenarios{c(kase.stats.reports)}</NavLink>
       <div className="navhead"><span className="stepno">3</span>Claim</div>
       <NavLink to={`/cases/${cid}/claims`}>{areaIcon("claims")}Claims{c(kase.stats.claims)}</NavLink>
       <div className="navhead"><span className="stepno">4</span>Issue</div>
-      <NavLink to={`/cases/${cid}/packs`}>{areaIcon("packs")}Final document{c(kase.stats.packs)}</NavLink>
+      <NavLink to={`/cases/${cid}/packs`}>{areaIcon("packs")}Dispute pack{c(kase.stats.packs)}</NavLink>
       <div className="navsep" />
       <NavLink to={`/cases/${cid}/members`}>{areaIcon("members")}Access</NavLink>
     </nav>
