@@ -1148,3 +1148,7 @@ button.secondary.del { color: var(--bad); } button.secondary.del:hover:not(:disa
 /* A fieldset is min-content wide by default, so a long suggestion pushed it past the dialog edge. */
 fieldset { min-width: 0; max-width: 100%; }
 .chk > :not(input) { min-width: 0; overflow-wrap: anywhere; }
+/* .chk b stays on one line for short refs; in the AI suggestion list the bold text is a whole sentence and must wrap. */
+.pick-list { grid-template-columns: minmax(0, 1fr); }
+.pick-list .chk { min-width: 0; }
+.pick-list .chk b { white-space: normal; }
