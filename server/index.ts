@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, clauseAt, docPages, type Library } from "./ingest.ts";
 import { runScenario } from "./finance.ts";
-import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages } from "./ai.ts";
+import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims } from "./ai.ts";
 import { issuePack } from "./pack.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
   passwordProblem, DUMMY_HASH, needsRehash, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
@@ -624,6 +624,18 @@ app.get("/api/cases/:cid/claims", (req: Req, res) => {
   need(req, cid(req));
   res.json(all(`SELECT c.*, (SELECT COUNT(*) FROM evidence_links l WHERE l.claim_id=c.id) links,
      (SELECT MAX(version_no) FROM claim_versions v WHERE v.claim_id=c.id) approved_version FROM claims c WHERE case_id=? ORDER BY sort_order, id`, cid(req)));
+});
+// AI proposes claims from the case documents. Nothing is created: the user picks which ones to add.
+app.post("/api/cases/:cid/suggest-claims", async (req: Req, res) => {
+  need(req, cid(req), true);
+  const kase = get("SELECT title, description FROM cases WHERE id=?", cid(req));
+  const docs = all(`SELECT title, pages FROM documents d WHERE case_id=? AND kind NOT IN ('image','csv')
+    AND version_no=(SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group) ORDER BY id LIMIT 20`, cid(req)).map((d) => ({ title: d.title, pages: J(d.pages, []) }));
+  if (!docs.length) fail(400, "Import the contract or correspondence first, so the AI has something to read.");
+  const existing = all("SELECT ref, title FROM claims WHERE case_id=?", cid(req)).map((c) => `${c.ref} ${c.title}`);
+  const r = await suggestClaims(kase, existing, docs);
+  audit(cid(req), req.user.id, "ai.suggest_claims", { engine: r.engine, documents: docs.length, suggested: r.claims.length });
+  res.json({ ...r, documents: docs.length });
 });
 app.post("/api/cases/:cid/claims", (req: Req, res) => {
   need(req, cid(req), true);

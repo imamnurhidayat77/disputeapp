@@ -871,3 +871,5 @@ a.tl-title:hover { text-decoration: underline; }
 .howto-steps li { align-items: flex-start; line-height: 1.45; }
 .calc-preview { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding: .75rem .9rem; margin: .75rem 0 .5rem; border-radius: 10px; background: var(--panel); font-size: .9375rem; }
 .calc-preview b { color: var(--heading); }
+.autodraft { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; border: 1px solid #f5e3a3; background: #fffaeb; }
+.autodraft > div { flex: 1 1 360px; }

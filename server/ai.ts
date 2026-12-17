@@ -332,3 +332,29 @@ export async function findPassages(claim: any, doc: { title: string; pages: Page
   }
   return { engine: MODEL, passages };
 }
+
+/* ------------------------------------------------------------------ claim suggestions */
+
+const CLAIMS_SYSTEM = `You help someone with no legal training work out what to claim in a dispute. You are given the case description, the claims they already have, and the text of their documents.
+Suggest the separate claims they could make: each is one thing they ask for (an amount of money, more time, or another outcome). Base every suggestion only on the documents; do not invent facts or amounts.
+Write each title in plain words (under 12 words). In "why", say in one or two plain sentences what in the documents supports it, naming the document. Do not repeat a claim they already have. Return at most 6, strongest first, or an empty list if the documents do not support any.`;
+const CLAIMS_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["claims"],
+  properties: { claims: { type: "array", items: { type: "object", additionalProperties: false, required: ["title", "remedy_type", "why"],
+    properties: { title: { type: "string" }, remedy_type: { type: "string", enum: ["financial", "non_financial", "both"] }, why: { type: "string" } } } } },
+};
+
+export async function suggestClaims(kase: { title: string; description?: string | null }, existing: string[], docs: { title: string; pages: Page[] }[]) {
+  if (!aiEnabled()) return { engine: "offline-template", claims: [] as any[] };
+  let budget = 180_000;
+  const parts: string[] = [];
+  for (const d of docs) {
+    const text = d.pages.map((p) => p.text).join("\n").slice(0, Math.max(0, budget));
+    if (!text) break;
+    budget -= text.length;
+    parts.push(`<document title="${d.title}">\n${text}\n</document>`);
+  }
+  const materials = `<case title="${kase.title}">${kase.description ?? ""}</case>\n<existing_claims>${existing.join("; ") || "none"}</existing_claims>\n${parts.join("\n")}`;
+  const out = await callClaude("Suggest the claims.", materials, CLAIMS_SCHEMA, CLAIMS_SYSTEM);
+  return { engine: MODEL, claims: (out.claims ?? []).slice(0, 6) };
+}
