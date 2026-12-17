@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, clauseAt, docPages, type Library } from "./ingest.ts";
 import { runScenario } from "./finance.ts";
+import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase } from "./assist.ts";
 import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims } from "./ai.ts";
 import { issuePack } from "./pack.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
@@ -170,6 +171,7 @@ const caseOf = {
   report: (id: any) => get("SELECT case_id FROM reports WHERE id=?", id)?.case_id,
   link: (id: any) => get("SELECT e.case_id FROM evidence_links l JOIN evidence e ON e.id=l.evidence_id WHERE l.id=?", id)?.case_id,
   pack: (id: any) => get("SELECT case_id FROM packs WHERE id=?", id)?.case_id,
+  event: (id: any) => get("SELECT case_id FROM events WHERE id=?", id)?.case_id,
 };
 const cid = (req: Req) => Number(req.params.cid);
 
@@ -209,7 +211,8 @@ app.get("/api/cases/:cid/timeline", (req: Req, res) => {
   const reports = all("SELECT id, ref, result, date(created_at) date FROM reports WHERE case_id=?", id).map((r) => ({ type: "report", ...r }));
   const approvals = all(`SELECT k.id claim_id, k.ref, v.version_no, date(v.approved_at) date FROM claim_versions v JOIN claims k ON k.id=v.claim_id WHERE k.case_id=? AND v.approved_at IS NOT NULL`, id).map((a) => ({ type: "approval", ...a }));
   const packs = all("SELECT id, version_no, date(issued_at) date FROM packs WHERE case_id=?", id).map((p) => ({ type: "pack", ...p }));
-  res.json([...docs, ...reports, ...approvals, ...packs].sort((a, b) => String(a.date).localeCompare(String(b.date))));
+  const events = all("SELECT id, event_date date, title, document_id, page, quote FROM events WHERE case_id=?", id).map((e) => ({ type: "event", ...e }));
+  res.json([...docs, ...events, ...reports, ...approvals, ...packs].sort((a, b) => String(a.date).localeCompare(String(b.date))));
 });
 
 // Home: what needs attention across every case the user is on, plus recent activity.
@@ -409,10 +412,87 @@ app.patch("/api/documents/:id", (req: Req, res) => {
   const b = req.body;
   if (b.review_status != null && !["unreviewed", "in_review", "reviewed"].includes(b.review_status)) fail(400, "Unknown review status.");
   if (b.title != null && (typeof b.title !== "string" || !b.title.trim() || b.title.length > 500)) fail(400, "Enter a title of up to 500 characters.");
-  run("UPDATE documents SET important=?, review_status=?, title=?, doc_date=?, parties=? WHERE id=?",
-    b.important != null ? (b.important ? 1 : 0) : d.important, b.review_status ?? d.review_status, b.title ?? d.title, b.doc_date ?? d.doc_date, b.parties ? JSON.stringify(b.parties) : d.parties, d.id);
+  oneOf(b.library, ["correspondence", "contracts", "legal", "reports", "financial"] as const, "Library");
+  if (b.doc_date != null && b.doc_date !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(b.doc_date)) fail(400, "Enter the date as YYYY-MM-DD.");
+  if (b.parties != null && (!Array.isArray(b.parties) || b.parties.length > 50 || b.parties.some((p: any) => typeof p !== "string" || p.length > 300))) fail(400, "Parties must be a list of names.");
+  run("UPDATE documents SET important=?, review_status=?, title=?, doc_date=?, parties=?, library=? WHERE id=?",
+    b.important != null ? (b.important ? 1 : 0) : d.important, b.review_status ?? d.review_status, b.title?.trim() ?? d.title, b.doc_date === "" ? null : b.doc_date ?? d.doc_date, b.parties ? JSON.stringify(b.parties) : d.parties, b.library ?? d.library, d.id);
   audit(d.case_id, req.user.id, "document.update", { id: d.id, ...b });
   res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ optional AI helpers (they only propose; people save) */
+
+app.post("/api/documents/:id/ai-details", async (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  const d = get("SELECT title, library, kind, pages FROM documents WHERE id=?", req.params.id);
+  const r = await documentDetails({ ...d, pages: J(d.pages, []) });
+  audit(c, req.user.id, "ai.document_details", { document: Number(req.params.id) });
+  res.json(r);
+});
+app.post("/api/cases/:cid/ai-notes", async (req: Req, res) => {
+  need(req, cid(req), true);
+  const r = await suggestNotes(cid(req), get("SELECT title, description FROM cases WHERE id=?", cid(req)));
+  audit(cid(req), req.user.id, "ai.suggest_notes", { suggested: r.notes.length });
+  res.json(r);
+});
+app.post("/api/documents/:id/ai-categories", async (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  const r = await suggestCategories(c, Number(req.params.id));
+  audit(c, req.user.id, "ai.suggest_categories", { document: Number(req.params.id), suggested: r.rows.length });
+  res.json(r);
+});
+// Saves the categories the person accepted. Reports already run keep their numbers; re-running a scenario picks up the change.
+app.patch("/api/documents/:id/categories", (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  const ch = req.body?.changes;
+  if (!Array.isArray(ch) || !ch.length || ch.length > 500) fail(400, "Choose at least one row.");
+  for (const x of ch) if (!Number.isInteger(x?.id) || typeof x.category !== "string" || !/^[a-z0-9_]{1,40}$/.test(x.category)) fail(400, "Each row needs a category of letters, numbers and underscores.");
+  tx(() => { for (const x of ch) if (!run("UPDATE transactions SET category=? WHERE id=? AND document_id=?", x.category, x.id, Number(req.params.id)).changes) fail(400, "A row is not in this file."); });
+  audit(c, req.user.id, "transactions.categorise", { document: Number(req.params.id), rows: ch.length });
+  res.json({ ok: true });
+});
+app.post("/api/cases/:cid/ai-events", async (req: Req, res) => {
+  need(req, cid(req), true);
+  const r = await suggestEvents(cid(req));
+  audit(cid(req), req.user.id, "ai.suggest_events", { suggested: r.events.length });
+  res.json(r);
+});
+app.post("/api/cases/:cid/events", (req: Req, res) => {
+  need(req, cid(req), true);
+  const ev = req.body?.events;
+  if (!Array.isArray(ev) || !ev.length || ev.length > 50) fail(400, "Choose at least one event.");
+  for (const e of ev) {
+    if (typeof e?.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)) fail(400, "Each event needs a date (YYYY-MM-DD).");
+    if (typeof e.title !== "string" || !e.title.trim()) fail(400, "Each event needs a title.");
+    text(e.title, 300, "Event"); text(e.quote, 5000, "Quote");
+    if (e.document_id != null && caseOf.document(e.document_id) !== cid(req)) fail(400, "Each event must come from a document in this case.");
+  }
+  tx(() => { for (const e of ev) run("INSERT INTO events (case_id, event_date, title, document_id, page, quote, created_by) VALUES (?,?,?,?,?,?,?)", cid(req), e.date, e.title.trim(), e.document_id ?? null, Number.isInteger(e.page) ? e.page : null, e.quote ?? null, req.user.id); });
+  audit(cid(req), req.user.id, "event.create", { count: ev.length });
+  res.json({ ok: true });
+});
+app.delete("/api/events/:id", (req: Req, res) => {
+  const c = caseOf.event(req.params.id); need(req, c, true);
+  const e = get("SELECT title FROM events WHERE id=?", req.params.id);
+  run("DELETE FROM events WHERE id=?", req.params.id);
+  audit(c, req.user.id, "event.delete", { title: e?.title });
+  res.json({ ok: true });
+});
+app.post("/api/cases/:cid/ai-pack-check", async (req: Req, res) => {
+  need(req, cid(req));
+  const r = await checkPack(cid(req));
+  audit(cid(req), req.user.id, "ai.pack_check", { findings: r.findings.length });
+  res.json(r);
+});
+app.post("/api/cases/:cid/ask", async (req: Req, res) => {
+  need(req, cid(req));
+  const q = req.body?.question;
+  if (typeof q !== "string" || !q.trim()) fail(400, "Type a question.");
+  text(q, 1000, "Question");
+  const r = await askCase(cid(req), get("SELECT title, description FROM cases WHERE id=?", cid(req)), q.trim());
+  audit(cid(req), req.user.id, "ai.ask", { sources: r.sources.length });
+  res.json(r);
 });
 
 /* ------------------------------------------------------------------ evidence register */

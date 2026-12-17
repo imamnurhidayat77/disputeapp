@@ -1,0 +1,126 @@
+// Optional AI helpers. Each one only proposes: nothing here writes case data. The routes return the proposals and a person decides what to keep.
+import { aiEnabled, callClaude, locate, MODEL, type Page } from "./ai.ts";
+import { all, J } from "./db.ts";
+import { fail } from "./errors.ts";
+
+const PLAIN = "Write in plain English for someone with no legal training. Use only the material given; never invent facts, names, dates or amounts.";
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const attr = (s: unknown) => String(s ?? "").replace(/["<>]/g, "");
+const arr = (items: any) => ({ type: "array", items });
+const obj = (properties: Record<string, any>) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
+const str = { type: "string" };
+
+function needAi() {
+  if (!aiEnabled()) fail(409, "AI is not set up on this server. You can still do this step yourself.");
+}
+async function ask(system: string, instruction: string, materials: string, schema: any) {
+  needAi();
+  return callClaude(instruction, materials, schema, `${system}\n${PLAIN}`);
+}
+
+type Doc = { id: number; title: string; library: string; doc_date: string | null; pages: Page[] };
+/** Latest version of every readable document in the case, oldest first. */
+export function caseDocs(caseId: number): Doc[] {
+  return all(`SELECT id, title, library, doc_date, pages FROM documents d WHERE case_id=? AND kind NOT IN ('image','csv')
+    AND version_no=(SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group) ORDER BY COALESCE(doc_date, created_at), id LIMIT 30`, caseId)
+    .map((d) => ({ ...d, pages: J(d.pages, []).filter((p: Page) => p.text?.trim()) }));
+}
+function docsBlock(docs: Doc[], budget = 170_000) {
+  const out: string[] = [];
+  for (const d of docs) {
+    if (budget <= 0) break;
+    const text = d.pages.map((p) => `<page n="${p.n}">\n${p.text}\n</page>`).join("\n").slice(0, budget);
+    budget -= text.length;
+    out.push(`<document id="${d.id}" title="${attr(d.title)}" library="${d.library}" date="${d.doc_date ?? ""}">\n${text}\n</document>`);
+  }
+  return out.join("\n");
+}
+function claimsBlock(caseId: number) {
+  return all("SELECT ref, title, remedy_type, amount, summary FROM claims WHERE case_id=? ORDER BY sort_order, id", caseId)
+    .map((c) => `<claim ref="${c.ref}" title="${attr(c.title)}" amount="${c.amount ?? ""}">${c.summary ?? ""}</claim>`).join("\n") || "<claims>none</claims>";
+}
+/** Ties an AI quote back to exact text in one of the documents; quotes that are not found are dropped. */
+function source(docs: Doc[], docId: number, page: number, quote: string) {
+  const d = docs.find((x) => x.id === docId);
+  const at = d && locate(d.pages, page, quote);
+  return at ? { document_id: d!.id, document: d!.title, ...at } : null;
+}
+
+/* a. document details */
+const LIBS = ["correspondence", "contracts", "legal", "reports", "financial"];
+export async function documentDetails(doc: { title: string; library: string; kind: string; pages: Page[] }) {
+  const text = doc.pages.map((p) => p.text).join("\n").slice(0, 30_000);
+  if (!text.trim()) fail(400, "This document has no readable text for the AI to work from.");
+  const out = await ask("You file documents for a dispute team.",
+    "Suggest a short descriptive title (under 12 words), the date the document was written or sent (YYYY-MM-DD, or empty if the text does not show it), the organisations or people who are parties to it, and the library it belongs in: correspondence (letters, emails, notices), contracts (contracts, variations, agreements), legal (pleadings, submissions, legal advice), reports (expert or technical reports, programmes), financial (invoices, payment claims, ledgers). Say in one sentence why.",
+    `<document current_title="${attr(doc.title)}" current_library="${doc.library}" kind="${doc.kind}">\n${text}\n</document>`,
+    obj({ title: str, doc_date: str, parties: arr(str), library: { type: "string", enum: LIBS }, why: str }));
+  return { engine: MODEL, title: String(out.title).slice(0, 300), doc_date: ISO.test(out.doc_date) ? out.doc_date : "", parties: (out.parties ?? []).slice(0, 10).map((p: string) => p.slice(0, 200)), library: LIBS.includes(out.library) ? out.library : doc.library, why: out.why };
+}
+
+/* b. strategy ideas */
+export async function suggestNotes(caseId: number, kase: any) {
+  const docs = caseDocs(caseId);
+  const notes = all("SELECT title FROM notes WHERE case_id=?", caseId).map((n) => n.title).join("; ");
+  const out = await ask("You help a dispute team think through its case.",
+    "Suggest up to 8 strategy notes: our strongest arguments (argument), the replies the other side is likely to make and where our case is weak (counterargument), and facts we still need to check (question). Each has a short title, a body of 2-4 plain sentences that names the document it comes from, and the refs of the claims it concerns (empty for the whole dispute). Do not repeat a note the team already has.",
+    `<case title="${attr(kase.title)}">${kase.description ?? ""}</case>\n${claimsBlock(caseId)}\n<existing_notes>${notes || "none"}</existing_notes>\n${docsBlock(docs)}`,
+    obj({ notes: arr(obj({ title: str, body: str, note_type: { type: "string", enum: ["argument", "counterargument", "question"] }, claim_refs: arr(str) })) }));
+  const claims = all("SELECT id, ref FROM claims WHERE case_id=?", caseId);
+  return { engine: MODEL, notes: (out.notes ?? []).slice(0, 8).map((n: any) => ({ ...n, claim_ids: claims.filter((c) => n.claim_refs?.includes(c.ref)).map((c) => c.id) })) };
+}
+
+/* c. ledger categories */
+export async function suggestCategories(caseId: number, documentId: number) {
+  const rows = all("SELECT id, tx_date, reference, description, category, amount FROM transactions WHERE document_id=? ORDER BY row_no LIMIT 500", documentId);
+  if (!rows.length) fail(400, "This file has no ledger rows to sort.");
+  const cats = all("SELECT DISTINCT category FROM transactions WHERE case_id=?", caseId).map((r) => r.category).filter((c) => c !== "uncategorised");
+  const out = await ask("You sort the rows of a construction dispute ledger.",
+    `Give each row the type of amount it is, as a short lower-case label with underscores, such as progress_claim, payment, variation, retention, delay_cost, interest, credit. Reuse these existing labels where they fit: ${cats.join(", ") || "none yet"}. Return only rows whose current category is missing, "uncategorised" or clearly wrong.`,
+    `<rows>\n${rows.map((r) => `${r.id} | ${r.tx_date} | ${r.reference} | ${r.description} | ${r.amount} | current: ${r.category}`).join("\n")}\n</rows>`,
+    obj({ rows: arr(obj({ id: { type: "integer" }, category: str, why: str })) }));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const changes = (out.rows ?? []).map((x: any) => ({ ...x, category: String(x.category).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) }))
+    .filter((x: any) => byId.has(x.id) && x.category && x.category !== byId.get(x.id).category)
+    .map((x: any) => ({ ...byId.get(x.id), suggested: x.category, why: x.why }));
+  return { engine: MODEL, rows: changes };
+}
+
+/* d. chronology */
+export async function suggestEvents(caseId: number) {
+  const docs = caseDocs(caseId);
+  if (!docs.length) fail(400, "Import some documents first, so the AI has something to read.");
+  const have = all("SELECT event_date, title FROM events WHERE case_id=?", caseId).map((e) => `${e.event_date} ${e.title}`).join("; ");
+  const out = await ask("You build the chronology of a dispute.",
+    "List the key events the documents record (notices, instructions, deadlines, payments, delays, meetings), up to 30, in date order. Each has the date it happened (YYYY-MM-DD), a short title (under 12 words), the id of the document and page it comes from, and a quote copied EXACTLY from that page that shows it. Skip events already in the chronology.",
+    `<chronology_already>${have || "none"}</chronology_already>\n${docsBlock(docs)}`,
+    obj({ events: arr(obj({ date: str, title: str, document_id: { type: "integer" }, page: { type: "integer" }, quote: str })) }));
+  const events = (out.events ?? []).filter((e: any) => ISO.test(e.date))
+    .map((e: any) => { const s = source(docs, e.document_id, e.page, e.quote); return s && { date: e.date, title: String(e.title).slice(0, 300), ...s }; })
+    .filter(Boolean).slice(0, 30);
+  return { engine: MODEL, events };
+}
+
+/* e. check before issuing the pack */
+export async function checkPack(caseId: number) {
+  const claims = all("SELECT id, ref, title, status, amount, amount_status, remedy_text, summary, detail, relation_type, relation_claim_id FROM claims WHERE case_id=? AND status='approved'", caseId);
+  if (!claims.length) fail(400, "Approve at least one claim first.");
+  const ev = all(`SELECT e.ref, k.ref claim, l.point FROM evidence_links l JOIN evidence e ON e.id=l.evidence_id JOIN claims k ON k.id=l.claim_id WHERE e.case_id=? AND k.status='approved'`, caseId);
+  const out = await ask("You check a dispute pack before it is sent.",
+    "Read the approved claims and flag anything a careful reviewer would fix before sending: amounts that do not match the text, the same loss claimed twice without being marked as an overlap or fallback, facts stated without evidence, evidence cited that is not attached, contradictions between claims, missing remedies. Each finding has a level (problem = should fix, check = worth a look), the claim refs it concerns, and one or two plain sentences. Return an empty list if nothing needs attention.",
+    `${claims.map((c) => `<claim ref="${c.ref}" title="${attr(c.title)}" amount="${c.amount ?? ""}" amount_is="${c.amount_status}" relation="${c.relation_type}">\nRemedy: ${c.remedy_text ?? ""}\nSummary: ${c.summary ?? ""}\nDetail: ${c.detail ?? ""}\n</claim>`).join("\n")}\n<evidence_links>\n${ev.map((e) => `${e.ref} -> ${e.claim}: ${e.point}`).join("\n")}\n</evidence_links>`,
+    obj({ findings: arr(obj({ level: { type: "string", enum: ["problem", "check"] }, claim_refs: arr(str), message: str })) }));
+  return { engine: MODEL, findings: (out.findings ?? []).slice(0, 20), claims: claims.length };
+}
+
+/* f. questions about the case */
+export async function askCase(caseId: number, kase: any, question: string) {
+  const docs = caseDocs(caseId);
+  if (!docs.length) fail(400, "Import some documents first, so the AI has something to read.");
+  const out = await ask("You answer questions about one dispute from its documents.",
+    `Question: ${question}\nAnswer in 1-5 plain sentences. Back each fact with a source: the document id, page, and a quote copied EXACTLY from that page. If the documents do not answer it, say so plainly and return no sources.`,
+    `<case title="${attr(kase.title)}">${kase.description ?? ""}</case>\n${claimsBlock(caseId)}\n${docsBlock(docs)}`,
+    obj({ answer: str, sources: arr(obj({ document_id: { type: "integer" }, page: { type: "integer" }, quote: str })) }));
+  const sources = (out.sources ?? []).map((s: any) => source(docs, s.document_id, s.page, s.quote)).filter(Boolean).slice(0, 6);
+  return { engine: MODEL, answer: String(out.answer ?? ""), sources };
+}

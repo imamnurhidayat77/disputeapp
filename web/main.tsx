@@ -2,6 +2,7 @@ import React, { useCallback, useContext, useEffect, useState } from "react";
 import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Inbox, Plus, ChevronsUpDown, ChevronDown } from "./icons";
 import { SignIn, Setup, Account, Users as UsersPage } from "./pages/account";
 import { useLoad, MeCtx, CaseCtx, claimTask, endClaimTask, type Me } from "./shared";
+import { AskAi } from "./assist";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Routes, Route, NavLink, Link, Outlet, Navigate, useNavigate, useParams, useLocation } from "react-router-dom";
 import { api, LIBS } from "./api";
@@ -147,6 +148,7 @@ function Frame({ kase, crumbs, title, note, children }: { kase?: any; crumbs: Re
   const last = !kase ? lastCase() : 0;
   const [lastKase] = useLoad<any>(() => (last ? api(`/cases/${last}`).catch(() => null) : Promise.resolve(null)), [last]);
   const shown = kase || lastKase;
+  const [asking, setAsking] = useState(false);
   return (
     <div className={`app ${open ? "" : "collapsed"} ${mobileNav ? "navopen" : ""}`}>
       {mobileNav && <div className="scrim" onClick={() => setMobileNav(false)} aria-hidden="true" />}
@@ -184,7 +186,9 @@ function Frame({ kase, crumbs, title, note, children }: { kase?: any; crumbs: Re
             {crumbs.map((c, i) => <li key={i} aria-current={i === crumbs.length - 1 ? "page" : undefined}>{c}</li>)}
           </ol>
           {note && <span className="topnote">{note}</span>}
+          {kase && me.ai.enabled && <button className="secondary sm askbtn" onClick={() => setAsking(true)}>Ask AI</button>}
         </header>
+        {asking && kase && <AskAi caseId={kase.id} onClose={() => setAsking(false)} />}
         <main className="main">{children}</main>
       </div>
     </div>

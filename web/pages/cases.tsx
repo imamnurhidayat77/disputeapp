@@ -4,11 +4,12 @@ import { api, money, fmtDate, LIBS } from "../api";
 import React, { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useLoad, useCase, MeCtx, canWrite, PageHead } from "../shared";
+import { useAiOn, EventsAi } from "../assist";
 import { Plus, Pencil, Check } from "../icons";
 
 export const ACTION: Record<string, string> = {
   "case.create": "created the case", "case.update": "edited case details", "member.set": "changed case access", "document.import": "imported a document",
-  "document.update": "updated a document", "evidence.create": "extracted evidence", "report.run": "ran a financial scenario", "ai.summarise": "summarised a claim", "ai.find_passages": "searched a document for evidence", "ai.suggest_claims": "asked the AI to suggest claims",
+  "document.update": "updated a document", "evidence.create": "extracted evidence", "report.run": "ran a financial scenario", "ai.summarise": "summarised a claim", "ai.find_passages": "searched a document for evidence", "ai.suggest_claims": "asked the AI to suggest claims", "ai.document_details": "asked the AI for document details", "ai.suggest_notes": "asked the AI for strategy ideas", "ai.suggest_categories": "asked the AI to sort ledger rows", "transactions.categorise": "changed ledger row types", "ai.suggest_events": "asked the AI for chronology events", "event.create": "added chronology events", "event.delete": "removed a chronology event", "ai.pack_check": "asked the AI to check the pack", "ai.ask": "asked the AI a question",
   "ai.draft": "drafted a claim", "claim.approve": "approved a claim", "pack.issue": "issued a dispute pack", "note.create": "added a strategy note", "note.delete": "deleted a strategy note",
   "scenario.create": "created a financial scenario", "claim.create": "created a claim", "claim.update": "edited a claim", "note.update": "edited a strategy note", "scenario.update": "edited a financial scenario",
 };
@@ -353,18 +354,22 @@ const TL: Record<string, { tone: string; text: (e: any) => React.ReactNode; to?:
   report: { tone: "scenarios", text: (e) => <>Financial report {e.ref}</>, sub: (e) => (e.result != null ? `Result ${money(e.result)}` : "Scenario run") },
   approval: { tone: "claims", text: (e) => <>{e.ref} approved (version {e.version_no})</>, to: (e, cid) => `/cases/${cid}/claims/${e.claim_id}`, sub: () => "Claim" },
   pack: { tone: "packs", text: (e) => <>Dispute pack v{e.version_no} issued</>, to: (_e, cid) => `/cases/${cid}/packs`, sub: () => "Pack" },
+  event: { tone: "evidence", text: (e) => e.title, to: (e, cid) => (e.document_id ? `/cases/${cid}/documents/${e.document_id}` : ""), sub: () => "Event" },
 };
 
 /** Chronology: dated documents, then the team's milestones. */
 function Timeline({ kase }: { kase: any }) {
-  const [items] = useLoad<any[]>(() => api(`/cases/${kase.id}/timeline`), [kase.id]);
+  const [items, reload] = useLoad<any[]>(() => api(`/cases/${kase.id}/timeline`), [kase.id]);
   const [all, setAll] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const ai = useAiOn() && canWrite(kase.role) && ["contracts", "correspondence", "reports", "legal"].some((l) => kase.counts[l]);
   const list = items || [];
   const shown = all ? list : list.slice(-8);
   let year = "";
   return (
     <div className="card">
-      <div className="sectionhead"><div className="h3 nomb">Chronology</div>{list.length > 8 && <button className="link" onClick={() => setAll(!all)}>{all ? "Show recent" : `Show all ${list.length}`}</button>}</div>
+      <div className="sectionhead"><div className="h3 nomb">Chronology</div><span className="row gap">{ai && <button className="link" onClick={() => setFinding(true)}>Find events with AI</button>}{list.length > 8 && <button className="link" onClick={() => setAll(!all)}>{all ? "Show recent" : `Show all ${list.length}`}</button>}</span></div>
+      {finding && <EventsAi caseId={kase.id} onClose={() => setFinding(false)} onDone={() => { setFinding(false); reload(); }} />}
       {!items ? <div className="muted small">Loading…</div> : !list.length ? <div className="muted small">Dated documents and milestones appear here as you import and work on the case.</div> : (
         <ol className="timeline">
           {shown.flatMap((e, i) => {
@@ -375,7 +380,7 @@ function Timeline({ kase }: { kase: any }) {
               <li key={`${e.type}${e.id ?? e.claim_id}-${e.version_no ?? ""}-${i}`}>
                 {areaTile(e.type === "document" ? e.library : t.tone, "sm")}
                 <span style={{ minWidth: 0 }}>{to ? <Link className="tl-title" to={to}>{t.text(e)}</Link> : <span className="tl-title">{t.text(e)}</span>}<div className="tl-sub">{t.sub(e)}</div></span>
-                <span className="tl-date">{fmtDate(e.date)}</span>
+                <span className="tl-date">{fmtDate(e.date)}{e.type === "event" && canWrite(kase.role) && <button className="link small" aria-label={`Remove “${e.title}” from the chronology`} onClick={async () => { await api(`/events/${e.id}`, { method: "DELETE" }); reload(); }}>Remove</button>}</span>
               </li>,
             );
             return out;

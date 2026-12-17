@@ -139,6 +139,14 @@ CREATE TABLE IF NOT EXISTS packs (
   docx_path TEXT NOT NULL, pdf_path TEXT NOT NULL, manifest TEXT NOT NULL,
   issued_by INTEGER, issued_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- Chronology events a person accepted from the AI's suggestions, each tied to a quote in a document.
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY,
+  case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  event_date TEXT NOT NULL, title TEXT NOT NULL,
+  document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL, page INTEGER, quote TEXT,
+  created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY, case_id INTEGER, user_id INTEGER, action TEXT NOT NULL, detail TEXT,
   at TEXT NOT NULL DEFAULT (datetime('now'))

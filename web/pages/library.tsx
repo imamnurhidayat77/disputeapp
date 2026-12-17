@@ -5,6 +5,8 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask } from "../shared";
 import { LinkEditor, type LinkDraft } from "./evidence";
+import { useAiOn, DocDetailsAi, CategoriesAi } from "../assist";
+import { cat } from "./financial";
 import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Highlighter } from "../icons";
 
 const LEAD: Record<string, string> = {
@@ -149,6 +151,8 @@ export function DocumentView() {
   const [links, setLinks] = useState<LinkDraft[]>([]);
   const [err, setErr] = useState("");
   const write = canWrite(kase.role);
+  const ai = useAiOn() && write;
+  const [aiOpen, setAiOpen] = useState<"" | "details" | "rows">("");
   const viewer = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -208,6 +212,12 @@ export function DocumentView() {
           {doc.attachments.length > 0 && <><dt>Attachments</dt><dd className="stack">{doc.attachments.map((a: any) => <Link key={a.id} to={`/cases/${kase.id}/documents/${a.id}`}>{a.title}</Link>)}</dd></>}
         </dl>
 
+        {ai && doc.kind !== "image" && <div className="row gap wrap aitools">
+          {doc.kind !== "csv" && <button className="secondary sm" onClick={() => setAiOpen("details")}>Fill in details with AI</button>}
+          {doc.kind === "csv" && doc.transactions.length > 0 && <button className="secondary sm" onClick={() => setAiOpen("rows")}>Sort the rows with AI</button>}
+        </div>}
+        {aiOpen === "details" && <DocDetailsAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
+        {aiOpen === "rows" && <CategoriesAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
         {/* Marking important and review status are separate controls */}
         <div className="actions">
           <button disabled={!write} className={doc.important ? "" : "secondary"} aria-pressed={!!doc.important} onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important" : "Mark as important"}</button>
@@ -237,7 +247,7 @@ export function DocumentView() {
               const ev = doc.evidence.find((e: any) => e.location.row === t.row_no);
               return (
                 <tr key={t.id} id={ev ? `ev-${ev.id}` : undefined} className={ev ? "hl-row" : ""}>
-                  <td>{t.row_no}</td><td>{t.tx_date}</td><td>{t.reference}</td><td>{t.description}</td><td>{t.category}</td><td className="num">{money(t.amount)}</td>
+                  <td>{t.row_no}</td><td>{t.tx_date}</td><td>{t.reference}</td><td>{t.description}</td><td>{cat(t.category)}</td><td className="num">{money(t.amount)}</td>
                   <td>{ev ? <span className="evtag">{ev.ref}</span> : write && <button className="link" onClick={() => setSel({ page: 1, start: 0, end: 0, extract: `${t.tx_date} | ${t.reference} | ${t.description} | ${t.category} | ${t.amount.toFixed(2)}`, page_label: `Row ${t.row_no}`, row: t.row_no } as any)}>Extract row</button>}</td>
                 </tr>);
             })}</tbody>

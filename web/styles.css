@@ -874,3 +874,12 @@ a.tl-title:hover { text-decoration: underline; }
 .autodraft { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; border: 1px solid #f5e3a3; background: #fffaeb; }
 .autodraft > div { flex: 1 1 360px; }
 @media (max-width: 600px) { .help-tip { max-width: 200px; } }
+/* optional AI helpers */
+.aitools { margin: 0 0 .75rem; }
+.askbtn { margin-left: auto; }
+.aicheck { margin-top: .9rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+.findings { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; gap: .5rem; font-size: .875rem; }
+.findings li { display: flex; gap: .5rem; align-items: baseline; }
+.answer p { margin: .25rem 0 .75rem; line-height: 1.55; color: var(--heading); }
+.timeline .tl-date { display: grid; justify-items: end; gap: .1rem; }
+.docpane { min-width: 0; } /* a wide ledger table scrolls inside its own box */

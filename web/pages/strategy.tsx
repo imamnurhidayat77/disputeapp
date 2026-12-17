@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, fmtDateTime } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
+import { useAiOn, NotesAi } from "../assist";
 import { Plus, ArrowLeft } from "../icons";
 
 const STATUS: Record<string, string> = { working: "Working idea", approved: "Approved for drafting", set_aside: "Set aside" };
@@ -18,13 +19,16 @@ export function Strategy() {
   const [notes, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/notes?${qs}`), [kase.id, qs]);
   const { err, run } = useAction();
   const write = canWrite(kase.role);
+  const ai = useAiOn() && ["contracts", "correspondence", "reports", "legal"].some((l) => kase.counts[l]);
+  const [suggesting, setSuggesting] = useState(false);
   const filtered = !!(f.status || f.claim);
   const setStatus = (n: any, k: string) => run(async () => { await api(`/notes/${n.id}`, { method: "PATCH", body: { status: k } }); reload(); });
   return (
     <div className="pad">
       <PageHead icon={areaTile("strategy")} title="Strategy & Ideas" lead="Your thinking: arguments, what the other side may say, open questions. Only your team sees these; they never go into the dispute pack. Mark a note approved for drafting so the AI uses it.">
-        {write && <Link className="btn" to={`/cases/${kase.id}/strategy/new`}><Plus size={15} />New note</Link>}
+        {write && <span className="row gap">{ai && <button className="secondary" onClick={() => setSuggesting(true)}>Suggest ideas with AI</button>}<Link className="btn" to={`/cases/${kase.id}/strategy/new`}><Plus size={15} />New note</Link></span>}
       </PageHead>
+      {suggesting && <NotesAi caseId={kase.id} onClose={() => setSuggesting(false)} onDone={() => { setSuggesting(false); reload(); reloadCase(); }} />}
       <div className="filters">
         <select aria-label="Status" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">Any status</option>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         {kase.claims.length > 0 && <select aria-label="Claim" value={f.claim} onChange={(e) => setF({ ...f, claim: e.target.value })}><option value="">Any claim</option>{kase.claims.map((c: any) => <option key={c.id} value={c.id}>{c.ref} {c.title}</option>)}</select>}

@@ -140,7 +140,7 @@ const DRAFT_SCHEMA = {
   },
 };
 
-async function callClaude(instruction: string, materials: string, schema: any, system = SYSTEM) {
+export async function callClaude(instruction: string, materials: string, schema: any, system = SYSTEM) {
   const client = new Anthropic();
   const resp = await client.beta.messages.create({
     model: MODEL,
@@ -291,10 +291,10 @@ const FIND_SCHEMA = {
     properties: { page: { type: "integer" }, quote: { type: "string" }, why: { type: "string" }, relation: { type: "string", enum: ["supports", "contradicts", "context"] } } } } },
 };
 export type Suggestion = { page: number; start: number; end: number; extract: string; why: string; relation: string };
-type Page = { n: number; text: string };
+export type Page = { n: number; text: string };
 
 /** Finds where a quoted passage sits in the stored page text; quotes that do not match exactly are dropped. */
-function locate(pages: Page[], page: number, quote: string): Omit<Suggestion, "why" | "relation"> | null {
+export function locate(pages: Page[], page: number, quote: string): Omit<Suggestion, "why" | "relation"> | null {
   const q = quote.trim();
   if (q.length < 12) return null;
   for (const p of [...pages.filter((x) => x.n === page), ...pages.filter((x) => x.n !== page)]) {
