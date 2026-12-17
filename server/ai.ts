@@ -1,3 +1,4 @@
+import "./env.ts";
 import { HttpError } from "./errors.ts";
 import crypto from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
