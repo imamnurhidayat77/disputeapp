@@ -4,7 +4,7 @@ import { useConfirm, Modal, Button, Field, Input, Select, Textarea, useToast } f
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, money, label, fmtDateTime } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, startClaimTask } from "../shared";
 import { EvidenceCard, Citation } from "./library";
 import { Alert, Plus, ArrowLeft, Check, ChevronRight } from "../icons";
 
@@ -90,8 +90,10 @@ export function ClaimBuilder() {
   const { id } = useParams();
   const { kase, reload: reloadCase } = useCase();
   const [c, reload, loadErr] = useLoad<any>(() => api(`/claims/${id}`), [id]);
-  const [tab, setTab] = useState("claim");
-  useEffect(() => setTab("claim"), [id]);
+  // ?tab=ai: coming back from gathering material lands on the AI drafting tab.
+  const startTab = () => (new URLSearchParams(location.search).get("tab") === "ai" ? "ai" : "claim");
+  const [tab, setTab] = useState(startTab);
+  useEffect(() => setTab(startTab()), [id]);
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
   if (!c) return <div className="pad muted">Loading…</div>;
   const refresh = () => { reload(); reloadCase(); };
@@ -294,14 +296,15 @@ function Materials({ c, caseId, firstLib, caseEvidence, write, onChange }: { c: 
   const [open, setOpen] = useState<"" | "evidence" | "note">("");
   const financial = c.remedy_type !== "non_financial";
   const canLink = caseEvidence > c.evidence.length;
+  const task = () => startClaimTask({ caseId, claimId: c.id, ref: c.ref, title: c.title });
   const items: { n: number; label: string; need: boolean; act: React.ReactNode; hint?: string }[] = [
     { n: c.evidence.length, label: "evidence", need: true,
       act: canLink ? <button className="secondary sm" onClick={() => setOpen("evidence")}><Plus size={14} />Link evidence</button>
-        : <Link className="btn secondary sm" to={`/cases/${caseId}/library/${firstLib}`}>Mark evidence in a document<ChevronRight size={14} /></Link>,
+        : <Link className="btn secondary sm" onClick={task} to={`/cases/${caseId}/library/${firstLib}`}>Mark evidence in a document<ChevronRight size={14} /></Link>,
       hint: canLink ? undefined : "Opens the documents: select a passage there and link it to " + c.ref + "." },
     { n: c.notes.length, label: "strategy notes", need: false, act: <button className="secondary sm" onClick={() => setOpen("note")}><Plus size={14} />Write a note</button> },
     ...(financial ? [{ n: c.reports.length, label: "financial reports", need: false,
-      act: <Link className="btn secondary sm" to={`/cases/${caseId}/scenarios`}>Calculate the amount<ChevronRight size={14} /></Link>,
+      act: <Link className="btn secondary sm" onClick={task} to={`/cases/${caseId}/scenarios`}>Calculate the amount<ChevronRight size={14} /></Link>,
       hint: "Opens Financial scenarios: run one, then link its result as evidence." }] : []),
   ];
   const done = () => { setOpen(""); onChange(); };
