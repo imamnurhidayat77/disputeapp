@@ -24,6 +24,9 @@ const TEMPLATES: { key: string; title: string; body: string; make: (cats: string
   { key: "blank", title: "Start from scratch", body: "An empty scenario with one line.", make: () => blank() },
 ];
 
+/** Ledger categories come from the user's CSV ("progress_claim"); show them as words ("Progress claim"). */
+const cat = (c?: string) => (c ? c.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase()) : "");
+
 const blank = () => ({
   name: "", description: "",
   config: { period: { from: "", to: "" }, lines: [{ label: "", category: "", multiplier: 1, basis: "" }], less: [], adjustments: [], interest: null, assumptions: [] },
@@ -49,24 +52,33 @@ export function Financial() {
       <ErrorBox msg={err} />
 
       <section className="section">
-        <div className="sectionhead"><div className="h3 nomb">Financial records</div>{total > 0 && <span className="muted small">{total} transactions from the Financial library</span>}</div>
+        <div className="sectionhead"><div className="h3 nomb">Financial records</div>{total > 0 && <span className="muted small">{total} entries from your imported spreadsheet, grouped by type</span>}</div>
         {data.categories.length ? (
           <table className="tbl compact">
-            <thead><tr><th>Category</th><th className="num">Rows</th><th className="num">Total</th></tr></thead>
-            <tbody>{data.categories.map((c: any) => <tr key={c.category}><td>{c.category}</td><td className="num">{c.n}</td><td className="num">{money(c.total)}</td></tr>)}</tbody>
+            <thead><tr><th>Type of amount</th><th className="num">Entries</th><th className="num">Total</th></tr></thead>
+            <tbody>{data.categories.map((c: any) => <tr key={c.category}><td>{cat(c.category)}</td><td className="num">{c.n}</td><td className="num">{money(c.total)}</td></tr>)}</tbody>
           </table>
         ) : <div className="empty"><b>No transactions yet.</b><div>Import a CSV ledger with the columns date, reference, description, category and amount into the <Link to={`/cases/${kase.id}/library/financial`}>Financial library</Link>. Scenarios can be created once records exist.</div></div>}
       </section>
 
       {data.categories.length > 0 && <section className="section">
         <div className="sectionhead"><div className="h3 nomb">Scenarios</div>{data.scenarios.some((s: any) => s.reports.length) && <span className="muted small">Tick two report versions to compare them side by side.</span>}</div>
-        {!data.scenarios.length && <div className="empty">No scenarios yet. {write ? <>Use <b>New scenario</b> to define which categories count, deductions, adjustments and interest.</> : ""}</div>}
+        {!data.scenarios.length && (write ? <>
+          <p className="muted nomt">A scenario is one way of working out the amount owed. Pick what you want to calculate:</p>
+          <div className="quickstart">
+            {TEMPLATES.map((t) => (
+              <Link key={t.key} className="qs-card" to={`/cases/${kase.id}/scenarios/new?template=${t.key}`}>
+                <span className="qs-title">{t.title}</span><span className="muted small">{t.body}</span>
+              </Link>
+            ))}
+          </div>
+        </> : <div className="empty">No calculations yet.</div>)}
         <div className="evgrid">
           {data.scenarios.map((s: any) => (
             <div key={s.id} className="card">
               <div className="row between gap"><span className="h3 nomb">{s.name}</span>{write && <span className="row gap"><Link className="btn secondary sm" to={`/cases/${kase.id}/scenarios/${s.id}/edit`}>Edit</Link><button className="sm" disabled={busy === s.id} onClick={() => runIt(s.id)}>{busy === s.id ? "Running…" : s.reports.length ? "Run again" : "Run"}</button></span>}</div>
               {s.description && <div className="small muted">{s.description}</div>}
-              <div className="small mt">{fmtDate(s.config.period.from)} to {fmtDate(s.config.period.to)} · {s.config.lines.map((l: any) => l.category).filter(Boolean).join(", ")}{s.config.less?.length ? ` less ${s.config.less.map((l: any) => l.category).join(", ")}` : ""}{s.config.interest?.rate_pa ? ` · interest ${s.config.interest.rate_pa}% p.a.` : ""}</div>
+              <div className="small mt">{fmtDate(s.config.period.from)} to {fmtDate(s.config.period.to)} · {s.config.lines.map((l: any) => cat(l.category)).filter(Boolean).join(", ")}{s.config.less?.length ? ` minus ${s.config.less.map((l: any) => cat(l.category).toLowerCase()).join(", ")}` : ""}{s.config.interest?.rate_pa ? ` · interest ${s.config.interest.rate_pa}% p.a.` : ""}</div>
               <table className="tbl compact mt">
                 <thead><tr><th className="iconcol"><span className="sr">Compare</span></th><th>Report</th><th>Run</th><th className="num">Result</th></tr></thead>
                 <tbody>
@@ -93,7 +105,7 @@ export function Financial() {
         <table className="tbl compact mt">
           <thead><tr><th>Date</th><th>Ref</th><th>Description</th><th>Category</th><th className="num">Amount</th><th>Source</th></tr></thead>
           <tbody>{data.transactions.map((t: any) => (
-            <tr key={t.id}><td className="nowrap">{fmtDate(t.tx_date)}</td><td>{t.reference}</td><td>{t.description}</td><td>{t.category}</td><td className="num">{money(t.amount)}</td>
+            <tr key={t.id}><td className="nowrap">{fmtDate(t.tx_date)}</td><td>{t.reference}</td><td>{t.description}</td><td>{cat(t.category)}</td><td className="num">{money(t.amount)}</td>
               <td className="small"><Link to={`/cases/${kase.id}/documents/${t.document_id}`}>{t.doc_title}</Link>, row {t.row_no}</td></tr>
           ))}</tbody>
         </table>
@@ -148,7 +160,8 @@ export function ScenarioPage() {
   const back = `/cases/${kase.id}/scenarios`;
   const found = scenarioId ? data?.scenarios.find((x: any) => String(x.id) === scenarioId) : null;
   const cats: string[] = data ? data.categories.map((c: any) => c.category) : [];
-  const [tpl, setTpl] = useState("payment");
+  const [qs] = useSearchParams();
+  const [tpl, setTpl] = useState(TEMPLATES.some((t) => t.key === qs.get("template")) ? qs.get("template")! : "payment");
   return (
     <div className="pad">
       <Link to={back} className="backlink"><ArrowLeft size={14} />Financial scenarios</Link>
@@ -188,7 +201,7 @@ function ScenarioForm({ s, categories, onDone }: { s: any; categories: string[];
             {cols.map((x) => {
               const upd = (v: any) => setC({ [k]: list.map((y: any, j: number) => (j === i ? { ...y, [x.name]: v } : y)) });
               return x.type === "category"
-                ? <select key={x.name} aria-label={x.label} required value={l.category ?? ""} onChange={(e) => upd(e.target.value)}><option value="">Choose…</option>{categories.map((cat) => <option key={cat}>{cat}</option>)}</select>
+                ? <select key={x.name} aria-label={x.label} required value={l.category ?? ""} onChange={(e) => upd(e.target.value)}><option value="">Choose…</option>{categories.map((c) => <option key={c} value={c}>{cat(c)}</option>)}</select>
                 : <input key={x.name} aria-label={x.label} type={x.type || "text"} step="any" placeholder={x.ph} required={x.name === "label" || x.name === "amount"} value={l[x.name] ?? ""} onChange={(e) => upd(x.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value)} />;
             })}
             <button type="button" className="iconbtn sm" aria-label="Remove row" onClick={() => setC({ [k]: list.filter((_: any, j: number) => j !== i) })}><X size={14} /></button>
@@ -318,7 +331,7 @@ export function ReportView() {
       <summary>Transactions used ({s.transactions.length})</summary>
       <table className="tbl compact mt">
         <thead><tr><th>Row</th><th>Date</th><th>Ref</th><th>Description</th><th>Category</th><th className="num">Amount</th></tr></thead>
-        <tbody>{s.transactions.map((t: any) => <tr key={t.id}><td>{t.row_no}</td><td className="nowrap">{fmtDate(t.tx_date)}</td><td>{t.reference}</td><td>{t.description}</td><td>{t.category}</td><td className="num">{money(t.amount)}</td></tr>)}</tbody>
+        <tbody>{s.transactions.map((t: any) => <tr key={t.id}><td>{t.row_no}</td><td className="nowrap">{fmtDate(t.tx_date)}</td><td>{t.reference}</td><td>{t.description}</td><td>{cat(t.category)}</td><td className="num">{money(t.amount)}</td></tr>)}</tbody>
       </table>
       </details>
       {r.evidence.length > 0 && <section className="section"><div className="h3">Evidence extracted from this report</div><ul className="plain">{r.evidence.map((e: any) => <li key={e.id}><Citation e={e} /> <span className="small muted">{e.links.map((l: any) => `${l.claim_ref} ${label(l.relation).toLowerCase()}`).join(", ")}</span></li>)}</ul></section>}
