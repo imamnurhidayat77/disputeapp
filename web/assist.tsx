@@ -5,7 +5,7 @@ import { api, fmtDate, money } from "./api";
 import { MeCtx, ErrorBox } from "./shared";
 import { Modal, Button, Field, Textarea, useToast } from "./ui";
 import { cat } from "./pages/financial";
-import { ArrowUp, Sparkle } from "./icons";
+import { ArrowUp, Sparkle, Copy, Check, Plus } from "./icons";
 
 export const useAiOn = () => !!useContext(MeCtx)?.ai.enabled;
 
@@ -184,6 +184,11 @@ export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [turns]);
   useEffect(() => { box.current?.focus(); }, [busy]);
+  const [copied, setCopied] = useState(-1);
+  const copy = async (i: number, t: Turn) => {
+    const src = (t.sources || []).map((s: any, k: number) => `[${k + 1}] ${s.document}, page ${s.page}: "${s.extract}"`).join("\n");
+    try { await navigator.clipboard.writeText(src ? `${t.a}\n\nSources:\n${src}` : t.a!); setCopied(i); setTimeout(() => setCopied(-1), 1500); } catch { /* clipboard refused: nothing to undo */ }
+  };
   const send = async (question: string) => {
     const text = question.trim();
     if (!text || busy) return;
@@ -196,18 +201,21 @@ export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void
     } catch (x: any) { setTurns((ts) => ts.map((t, i) => (i === ts.length - 1 ? { ...t, err: x.message } : t))); }
   };
   return (
-    <Modal title="Ask about this case" description="Answers come from your documents, with the passage behind each fact. Check the sources before you rely on an answer." size="lg" busy={busy} onClose={onClose}
+    <Modal size="lg" busy={busy} onClose={onClose}
+      title={<span className="chat-title"><span className="chat-avatar" aria-hidden="true"><Sparkle size={14} /></span>Ask about this case
+        {turns.length > 0 && <button type="button" className="ghost sm chat-new" disabled={busy} onClick={() => setTurns([])}><Plus size={14} />New chat</button>}</span>}
+      description="Answers come only from the documents in this case, with the passage behind each fact."
       onSubmit={() => send(q)}
-      footer={<div className="chat-compose">
+      footer={<><div className="chat-compose">
         <textarea ref={box} rows={1} maxLength={1000} aria-label="Your question" placeholder={turns.length ? "Ask a follow-up question" : "Ask anything about the documents in this case"} value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(q); } }} />
         <button type="submit" className="chat-send" disabled={busy || !q.trim()} aria-label="Send question"><ArrowUp size={16} /></button>
-      </div>}>
+      </div><p className="chat-note">AI can be wrong. Check the sources before you rely on an answer.</p></>}>
       <div className="chat" aria-live="polite">
         {!turns.length && <div className="chat-empty">
-          <span className="chat-avatar lg" aria-hidden="true"><Sparkle size={18} /></span>
-          <p>Ask a question and the AI answers from the documents in this case, quoting where each fact comes from.</p>
+          <div className="h3 nomb">What would you like to know?</div>
+          <p>The AI reads the documents in this case and quotes where each fact comes from.</p>
           <div className="chat-starters">{STARTERS.map((s) => <button key={s} type="button" className="secondary sm" onClick={() => send(s)}>{s}</button>)}</div>
         </div>}
         {turns.map((t, i) => (
@@ -215,17 +223,19 @@ export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void
             <div className="msg me"><div className="bubble">{t.q}</div></div>
             <div className="msg ai">
               <span className="chat-avatar" aria-hidden="true"><Sparkle size={14} /></span>
-              <div className="bubble">
-                {t.err ? <span className="error-text">{t.err}</span>
-                  : !t.a ? <span className="typing" role="status" aria-label="The AI is reading the documents"><i /><i /><i /></span>
+              <div className="answer-body">
+                {t.err ? <div className="chat-error" role="alert">{t.err} <button type="button" className="link" onClick={() => { setTurns((ts) => ts.filter((_, k) => k !== i)); send(t.q); }}>Try again</button></div>
+                  : !t.a ? <span className="typing" role="status" aria-label="The AI is reading the documents"><i /><i /><i /><span>Reading the documents</span></span>
                   : <>
                     <p>{t.a}</p>
-                    {!!t.sources?.length && <details className="chat-sources">
-                      <summary>{t.sources.length} {t.sources.length === 1 ? "source" : "sources"}</summary>
+                    {!!t.sources?.length && <div className="chat-sources">
+                      <div className="chat-sources-head">Sources</div>
                       <ol>{t.sources.map((s: any, k: number) => (
-                        <li key={k}><q>{s.extract}</q><Link to={`/cases/${caseId}/documents/${s.document_id}`} onClick={onClose}>{s.document} · page {s.page}</Link></li>
+                        <li key={k}><span className="src-n">{k + 1}</span><div className="src-text"><q>{s.extract}</q>
+                          <Link to={`/cases/${caseId}/documents/${s.document_id}`} onClick={onClose}>{s.document} · page {s.page}</Link></div></li>
                       ))}</ol>
-                    </details>}
+                    </div>}
+                    <div className="answer-actions"><button type="button" className="ghost sm" onClick={() => copy(i, t)}>{copied === i ? <><Check size={14} />Copied</> : <><Copy size={14} />Copy</>}</button></div>
                   </>}
               </div>
             </div>
