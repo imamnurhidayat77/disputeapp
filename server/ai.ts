@@ -275,7 +275,7 @@ function offlineDraft(inp: ReturnType<typeof gatherClaimInputs>, confirm: any) {
   const alt = (confirm.alternatives || []).map((a: string) => `In the alternative, ${a.charAt(0).toLowerCase()}${a.slice(1)}`);
   return {
     amount: line ? line.value : null,
-    amount_basis: line ? `${line.label} under ${rep!.snapshot.scenario.name}, calculated as ${line.formula} [${rep!.ref}: ${key}].` : "Non-financial remedy.",
+    amount_basis: line ? `${line.label} under ${rep!.snapshot.scenario.name}, calculated as ${line.formula} [${rep!.ref}: ${key}].` : c.remedy_type === "non_financial" ? "Non-financial remedy." : "",
     remedy_text: c.remedy_text || (line ? `Payment of ${money(line.value)}.` : ""),
     summary: confirm.summary,
     detail: [confirm.principal ? `Principal argument. ${confirm.principal}` : "", "Facts and chronology.", ...facts, ...alt].filter(Boolean).join("\n\n"),

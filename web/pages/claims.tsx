@@ -104,7 +104,8 @@ export function ClaimBuilder() {
   const wants = (k: string) => new URLSearchParams(location.search).get(k) === "1";
   const [finding, setFinding] = useState(() => wants("find"));
   // Bumped by the next-step button: AI drafting starts step 1 (Summarise) itself instead of only scrolling to it.
-  const [kick, setKick] = useState(0);
+  const [kick, setKick] = useState<{ stage: "summarise" | "draft"; n: number } | null>(null);
+  const start = (stage: "summarise" | "draft") => setKick((k) => ({ stage, n: (k?.n ?? 0) + 1 }));
   const [calcing, setCalcing] = useState(() => wants("calc"));
   useEffect(() => { setTab(startTab()); setCalcing(wants("calc")); setFinding(wants("find")); }, [id]);
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
@@ -128,14 +129,14 @@ export function ClaimBuilder() {
   const caseEvidence = kase.stats.evidence as number;
   const hasDocs = ["contracts", "correspondence", "reports", "legal"].some((l) => kase.counts[l]);
   const firstLib = ["contracts", "correspondence", "reports", "legal", "financial"].find((l) => kase.counts[l]) || "contracts";
-  const next = c.status === "approved" && !stale ? null
+  const next = c.status === "approved" && !stale ? { text: `${c.ref} is approved. Issue the dispute pack to send it; corrections later make a new version.`, cta: "Go to the dispute pack", go: () => nav(`/cases/${kase.id}/packs`) }
     : stale ? { text: "Sources changed since approval. Review the changes, redraft if needed, then approve again.", cta: "Review in AI drafting", go: () => goTo("ai", "Step 1") }
     : !c.evidence.length ? (hasDocs
       ? { text: `No evidence for ${c.ref} yet. Let the AI read your documents and point out the parts that prove it; you tick the ones to keep.`, cta: "Find evidence with AI", go: () => { goTo("ai", "Material"); setFinding(true); } }
       : { text: `No documents yet. Import the contract or correspondence first, then the AI can find the evidence for ${c.ref}.`, cta: "Import documents", go: () => nav(`/cases/${kase.id}/library/${firstLib}?import=1`) })
-    : !summarised && !c.summary ? { text: `${c.ref} has evidence. Let the AI write the draft for you to check, or write the sections yourself on the Claim tab.`, cta: "Write the draft with AI", go: () => { goTo("ai", "Step 1"); setKick((k) => k + 1); } }
+    : !summarised && !c.summary ? { text: `${c.ref} has evidence. Let the AI write the draft for you to check, or write the sections yourself on the Claim tab.`, cta: "Write the draft with AI", go: () => { goTo("ai", "Step 1"); start("summarise"); } }
     : summarised && !c.confirm_run ? { text: "Check what the AI summarised and confirm which evidence, notes and report the draft may use.", cta: "Confirm the inputs", go: () => goTo("ai", "Step 2") }
-    : c.confirm_run && !c.draft_run ? { text: "Inputs are confirmed. Let AI draft the four sections.", cta: "Draft the claim", go: () => goTo("ai", "Step 3") }
+    : c.confirm_run && !c.draft_run ? { text: "Inputs are confirmed. Let AI draft the four sections.", cta: "Draft the claim", go: () => { goTo("ai", "Step 3"); start("draft"); } }
     : { text: "Read the amount, summary, detail and evidence on the Claim tab, adjust anything, then approve.", cta: "Review and approve", go: () => { goTo("claim"); setTimeout(() => document.querySelector(".sticky-actions")?.scrollIntoView({ behavior: "smooth", block: "end" }), 60); } };
   const steps = [
     ["AI summary", summarised], ["You checked it", !!c.confirm_run], ["AI draft", !!c.draft_run], ["Approved", c.versions.length > 0],
@@ -334,7 +335,7 @@ function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding
       <div className="muted small">The AI reads only this. {c.evidence.length ? "Add more before summarising if something is missing." : "Link at least one evidence item before you summarise."}</div>
       {write && <div className="ai-find">
         <div><b>Let AI find the evidence for you.</b> <span className="muted">It reads every document in this case and points out the parts about {c.ref}. You tick the ones to keep.</span></div>
-        <button className="sm" onClick={() => setOpen("find")}>Find evidence with AI</button>
+        <button className={c.evidence.length ? "secondary sm" : "sm"} onClick={() => setOpen("find")}>Find evidence with AI</button>
       </div>}
       <ul className="mat-list">
         {items.map((m) => (
@@ -572,7 +573,7 @@ function NoteModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
   );
 }
 
-function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding, calcing, setCalcing, kick }: { kick: number; calcing: boolean; setCalcing: (v: boolean) => void; c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
+function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding, calcing, setCalcing, kick }: { kick: { stage: "summarise" | "draft"; n: number } | null; calcing: boolean; setCalcing: (v: boolean) => void; c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
   const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
@@ -600,7 +601,13 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
     setBusy("");
   };
   const ai = useAiOn();
-  useEffect(() => { if (kick && write && c.evidence.length && !busy) { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); } }, [kick]);
+  const draft = async () => { if (!(c.summary || c.detail) || (await confirm({ title: "Replace the current claim text?", body: "Drafting replaces the amount, summary, detail and attached evidence on the Claim tab. Approved versions are not affected.", confirmLabel: "Draft again" }))) go("draft"); };
+  // The next-step button runs the step it names, not only scrolls to it.
+  useEffect(() => {
+    if (!kick || !write || busy) return;
+    if (kick.stage === "summarise" && c.evidence.length) { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }
+    if (kick.stage === "draft" && c.confirm_run) draft();
+  }, [kick]);
   const [argsBusy, setArgsBusy] = useState(false);
   const suggestArgs = async () => {
     setArgsBusy(true); setErr("");
@@ -624,7 +631,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
       <p className="muted">Gather the material, then go through Summarise, Confirm and Draft. The AI uses only the material you confirm, cites every fact and flags what it cannot prove. You read and approve the result on the Claim tab.</p>
       <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} />
       <section className={`card ${c.evidence.length ? "" : "disabled"}`}>
-        <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Summarise with AI"}</button>}</div>
+        <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button className={summarised ? "secondary" : undefined} disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Summarise with AI"}</button>}</div>
         <div className="small muted">Reads the strategy notes tagged to {c.ref} (and whole-dispute notes) and the evidence linked to it.</div>
         {s && !summarised && <div className="notice small mt"><Alert /> This summary was made without evidence, so it has nothing to cite. {c.evidence.length ? "Summarise again to use the evidence now linked." : "Link evidence above, then summarise again."}</div>}
         {summarised && <>
@@ -660,12 +667,12 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
               {rep && <select disabled={!write} value={conf.amount_result_key} onChange={(e) => setConf({ ...conf, amount_result_key: e.target.value })}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.key}: {money(l.value)}</option>)}</select>}</label>}
           </fieldset>
         </div>
-        {write && <button className="mt" disabled={!summarised || !conf.evidence_ids.length || !!busy} title={!summarised ? "Summarise first" : !conf.evidence_ids.length ? "Tick at least one evidence item the draft may use" : undefined} onClick={() => go("confirm", { ...conf, alternatives: conf.alternatives.split("\n").map((x: string) => x.trim()).filter(Boolean), amount_report_id: conf.amount_report_id ? Number(conf.amount_report_id) : null })}>Confirm inputs</button>}
+        {write && <button className={c.confirm_run ? "secondary mt" : "mt"} disabled={!summarised || !conf.evidence_ids.length || !!busy} title={!summarised ? "Summarise first" : !conf.evidence_ids.length ? "Tick at least one evidence item the draft may use" : undefined} onClick={() => go("confirm", { ...conf, alternatives: conf.alternatives.split("\n").map((x: string) => x.trim()).filter(Boolean), amount_report_id: conf.amount_report_id ? Number(conf.amount_report_id) : null })}>Confirm inputs</button>}
         {c.confirm_run && <span className="small muted"> Last confirmed {fmtDateTime(c.confirm_run.created_at)}: {c.confirm_run.output.evidence.length} evidence items, {c.confirm_run.output.notes.length} notes, {c.confirm_run.output.reports.length} reports.</span>}
       </section>
 
       <section className={`card ${c.confirm_run ? "" : "disabled"}`}>
-        <div className="row between"><div className="h3">Step 3 · Draft</div>{write && <button disabled={!c.confirm_run || !!busy} onClick={async () => { if (!(c.summary || c.detail) || (await confirm({ title: "Replace the current claim text?", body: "Drafting replaces the amount, summary, detail and attached evidence on the Claim tab. Approved versions are not affected.", confirmLabel: "Draft again" }))) go("draft"); }}>{busy === "draft" ? "Drafting…" : d ? "Redraft from confirmed inputs" : "Draft the four sections"}</button>}</div>
+        <div className="row between"><div className="h3">Step 3 · Draft</div>{write && <button className={c.draft_run ? "secondary" : undefined} disabled={!c.confirm_run || !!busy} onClick={draft}>{busy === "draft" ? "Drafting…" : d ? "Redraft from confirmed inputs" : "Draft the four sections"}</button>}</div>
         <div className="small muted">Writes Claim Amount, Summary, Detail and Attached Evidence within the confirmed strategy and evidence only. Factual statements are cited; disputed statements are attributed; unsupported points are flagged as gaps.</div>
         {d && <>
           <div className="small muted mt">Drafted {fmtDateTime(d.created_at)} using {label(d.engine)}. The four sections on the Claim tab were replaced with this draft.</div>

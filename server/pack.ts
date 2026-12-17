@@ -321,7 +321,7 @@ export async function renderPdf(m: Model, versionNo: number, file: string) {
   h1("2. Claim Schedule");
   tbl(["Claim", "Description", "Amount / remedy", "Status", "Relationship", "Contribution", "Calculation source"],
     [...m.schedule.map((s) => [{ t: s.ref }, { t: s.title }, { t: s.amount != null ? money(s.amount) : s.remedy || "" }, { t: s.status }, { t: s.relation }, { t: money(s.contribution) }, { t: s.source, ref: s.source ? s.source.split(":")[0] : undefined }]),
-     [{ t: "" }, { t: "Total" }, { t: "" }, { t: "" }, { t: "" }, { t: money(m.total) }, { t: "" }]], [8, 22, 14, 10, 18, 12, 16]);
+     [{ t: "" }, { t: "Total" }, { t: "" }, { t: "" }, { t: "" }, { t: money(m.total) }, { t: "" }]], [8, 19, 14, 13, 16, 14, 16]);
   doc.font("R").fontSize(8).fillColor("#555").text("Alternative and overlapping claims are listed for completeness and are not added to the total.").fillColor("black");
 
   doc.addPage(); doc.x = 60;

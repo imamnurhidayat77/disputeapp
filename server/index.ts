@@ -917,6 +917,8 @@ app.post("/api/claims/:id/approve", (req: Req, res) => {
   const claim = get("SELECT * FROM claims WHERE id=?", id);
   const conf = get("SELECT * FROM ai_runs WHERE claim_id=? AND stage='confirm' ORDER BY id DESC LIMIT 1", id);
   if (!claim.summary || !claim.detail) fail(400, "The claim needs a summary and detail before approval.");
+  // A money claim without an amount would go into the pack as $0.00.
+  if (claim.remedy_type !== "non_financial" && claim.amount == null) fail(400, "Enter the amount claimed before approving. If this claim is not about money, change “What are you asking for?”.");
   const confirm = conf ? J(conf.output) : null;
   const inputs = confirm ? sourceInputsNow(id, confirm) : snapshotInputs(gatherClaimInputs(id));
   const rep = claim.amount_report_id ? reportView(claim.amount_report_id) : null;
