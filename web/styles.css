@@ -1049,3 +1049,25 @@ button.sm, .btn.sm { font-size: .8125rem; }
 .inline-star { width: 14px; height: 14px; margin-right: .35rem; vertical-align: -1px; }
 .nexthint { display: flex; gap: .75rem; align-items: baseline; margin-top: 1rem; padding: .85rem 1rem; border-radius: var(--r-lg); background: color-mix(in srgb, var(--brand, #facc15) 12%, var(--surface)); border: 1px solid color-mix(in srgb, #ca8a04 25%, transparent); font-size: .875rem; max-width: 100%; }
 .nexthint a { font-weight: 600; }
+
+/* ================================================================== lighter workspace, quieter sidebar, yellow main action */
+:root { --bg: #f6f8fb; }
+.main { background: radial-gradient(1100px 280px at 75% -120px, rgba(255, 196, 0, .07), transparent 70%), linear-gradient(180deg, #eef2f8 0, var(--bg) 220px); }
+.card, .stat, .tbl, .hero { border-color: #e3e8ef; }
+/* the case menu sits straight on the sidebar: no box around it */
+.side .casenav { background: none; border: 0; padding: 0; }
+/* the active item is marked by its fill and white text, not a dot */
+.side a.active::after { display: none; }
+.side a.active { background: rgba(255, 255, 255, .13); font-weight: 600; }
+.side a.active .count { margin-right: 0; }
+/* the main action of a screen: brand yellow with dark ink text (12:1) */
+button:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.template):not(.danger):not(.switcher-btn):not(.navgroup), .btn:not(.secondary):not(.ghost) {
+  background-color: var(--brand); border-color: #e9b000; color: #1f1700;
+  background-image: linear-gradient(180deg, rgba(255,255,255,.22), rgba(255,255,255,0) 60%);
+  box-shadow: 0 1px 2px rgba(120, 80, 0, .22), inset 0 1px 0 rgba(255,255,255,.35);
+}
+@media (hover: hover) and (pointer: fine) {
+  button:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.template):not(.danger):not(.switcher-btn):not(.navgroup):hover:not(:disabled), .btn:not(.secondary):not(.ghost):hover {
+    background-color: #ffb300; border-color: #d9a000; color: #1f1700; box-shadow: 0 4px 10px -3px rgba(150, 100, 0, .4), inset 0 1px 0 rgba(255,255,255,.35);
+  }
+}

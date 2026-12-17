@@ -1,5 +1,5 @@
 import { areaTile, AREAS } from "../areas";
-import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select, AvatarStack, Avatar } from "../ui";
+import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select, Avatar } from "../ui";
 import { api, money, fmtDate, LIBS } from "../api";
 import React, { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -206,7 +206,7 @@ export function CaseHome() {
           {empty ? <QuickStart kase={kase} /> : (
             <>
               <div className="stats">
-                {stats.map(([label, n, sub, to, area, ratio]) => (
+                {stats.filter(([, n]) => n > 0).map(([label, n, sub, to, area, ratio]) => (
                   <Link key={label} to={`/cases/${kase.id}/${to}`} className={`stat t-${AREAS[area].tone === "ink" ? "blue" : AREAS[area].tone}`}>
                     <span className="lbl">{label}</span><span className="val">{n}</span>{areaTile(area, "sm")}
                     {ratio != null && <span className="meter" aria-hidden="true"><span style={{ width: `${Math.round(ratio * 100)}%` }} /></span>}
@@ -328,7 +328,6 @@ function CaseHero({ kase, onEdit }: { kase: any; onEdit?: () => void }) {
           <div className="hero-meta">
             <span className="chip ref">{kase.reference || "No reference"}</span>
             <span className="chip">You are {kase.role === "owner" ? "an owner" : `an ${kase.role}`}</span>
-            <AvatarStack names={kase.members.map((m: any) => m.name)} />
           </div>
         </div>
       </div>
@@ -383,7 +382,7 @@ function Timeline({ kase }: { kase: any }) {
   let year = "";
   return (
     <div className="card">
-      <div className="sectionhead"><div className="h3 nomb">Chronology</div><span className="row gap">{ai && <button className="link" onClick={() => setFinding(true)}>Find events with AI</button>}{list.length > 8 && <button className="link" onClick={() => setAll(!all)}>{all ? "Show recent" : `Show all ${list.length}`}</button>}</span></div>
+      <div className="sectionhead"><div className="h3 nomb">Chronology</div><span className="row gap">{ai && <button className="secondary sm" onClick={() => setFinding(true)}>Find events with AI</button>}{list.length > 8 && <button className="link" onClick={() => setAll(!all)}>{all ? "Show recent" : `Show all ${list.length}`}</button>}</span></div>
       {finding && <EventsAi caseId={kase.id} onClose={() => setFinding(false)} onDone={() => { setFinding(false); reload(); }} />}
       {!items ? <div className="muted small">Loading…</div> : !list.length ? <div className="muted small">Dated documents and milestones appear here as you import and work on the case.</div> : (
         <ol className="timeline">
