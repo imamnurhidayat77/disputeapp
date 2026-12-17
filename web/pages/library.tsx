@@ -338,7 +338,10 @@ export function DocumentView() {
         {write && doc.kind !== "image" && doc.kind !== "csv" && !sel && !claimTask(kase.id) && !doc.evidence.length && (
           <div className="howto" role="note">
             <Highlighter size={18} />
-            <div><b>To save evidence, select the passage with your mouse</b>, or use <b>Find passages automatically</b> in the panel to let the AI point them out for a claim.</div>
+            {/* The AI finder needs a claim to look for, so only point to it when the panel shows it. */}
+            <div><b>To save evidence, select the passage with your mouse</b>{kase.claims.length > 0
+              ? <>, or use <b>Find passages automatically</b> in the panel to let the AI point them out for a claim.</>
+              : <>. Once the case has a claim, the AI can also point out the passages for you. <Link to={`/cases/${kase.id}/claims`}>Add a claim</Link></>}</div>
           </div>
         )}
 
