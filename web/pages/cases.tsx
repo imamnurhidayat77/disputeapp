@@ -102,7 +102,7 @@ function CaseSteps({ kase }: { kase: any }) {
     { done: docs > 0, title: "Import documents", body: "Add emails, contracts, legal material, reports and the financial ledger to the libraries.", to: `library/${firstLib}`, cta: "Import documents" },
     { done: st.claims > 0, title: "List the claims", body: "Create one claim for each thing you are asking for, e.g. unpaid amounts or an extension of time.", to: "claims", cta: "Create a claim" },
     { done: st.evidence > 0, title: "Mark the evidence", body: "Open a document and select the passage that proves a point, then link it to a claim.", to: `library/${firstLib}`, cta: "Open the documents" },
-    { done: st.fin_claims === 0 || st.reports > 0, optional: st.fin_claims === 0, title: "Calculate the amounts", body: st.transactions ? "Set up a financial scenario on the ledger and run it to get a citable figure." : "Import the ledger (CSV) into the Financial library, then run a financial scenario.", to: st.transactions ? "scenarios" : "library/financial", cta: st.transactions ? "Set up a scenario" : "Import the ledger" },
+    { done: (st.claims > 0 && st.fin_claims === 0) || st.reports > 0, optional: st.claims > 0 && st.fin_claims === 0, title: "Calculate the amounts", body: st.transactions ? "Set up a financial scenario on the ledger and run it to get a citable figure." : "Import the ledger (CSV) into the Financial library, then run a financial scenario.", to: st.transactions ? "scenarios" : "library/financial", cta: st.transactions ? "Set up a scenario" : "Import the ledger" },
     { done: st.claims > 0 && st.approved === st.claims && !st.stale, title: st.stale ? "Recheck approved claims" : "Draft and approve each claim",
       body: st.stale ? `${st.stale} approved ${st.stale === 1 ? "claim relies" : "claims rely"} on evidence, notes or reports that changed since approval. Review and approve again.` : "Write each claim yourself or with AI, check it, then approve it.",
       to: "claims", cta: "Go to claims", sub: st.stale ? "" : st.claims ? `${st.approved} of ${st.claims} approved` : "" },
@@ -290,12 +290,12 @@ function CaseHero({ kase, onEdit }: { kase: any; onEdit?: () => void }) {
         {areaTile("overview", "lg")}
         <div style={{ minWidth: 0 }}>
           <h1>{kase.title}</h1>
-          {claimant && others.length > 0 ? (
+          {claimant && others.length > 0 && !kase.title.includes(claimant.name) ? (
             <div className="hero-parties">
               <span className="party">{claimant.name}<span className="prole">{claimant.role}</span></span><span className="vs">v</span>
               {others.map((p: any) => <span key={p.name} className="party">{p.name}<span className="prole">{p.role}</span></span>)}
             </div>
-          ) : <p className="muted">{kase.description?.slice(0, 140)}</p>}
+          ) : kase.description ? <p className="muted hero-desc">{kase.description}</p> : null}
           <div className="hero-meta">
             <span className="chip ref">{kase.reference || "No reference"}</span>
             <span className="chip">You are {kase.role === "owner" ? "an owner" : `an ${kase.role}`}</span>

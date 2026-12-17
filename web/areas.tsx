@@ -7,7 +7,7 @@ export const AREAS: Record<string, { icon: React.ComponentType<any>; tone: Tone 
   correspondence: { icon: Mail, tone: "blue" }, contracts: { icon: FileText, tone: "violet" }, legal: { icon: Scale, tone: "slate" },
   reports: { icon: Clipboard, tone: "orange" }, financial: { icon: Coins, tone: "teal" },
   evidence: { icon: Highlighter, tone: "brand" }, strategy: { icon: Lightbulb, tone: "rose" }, scenarios: { icon: Chart, tone: "teal" },
-  claims: { icon: PenLine, tone: "ink" }, packs: { icon: Package, tone: "green" }, members: { icon: Users, tone: "slate" },
+  claims: { icon: PenLine, tone: "blue" }, packs: { icon: Package, tone: "green" }, members: { icon: Users, tone: "slate" },
   overview: { icon: Home, tone: "ink" }, home: { icon: Inbox, tone: "ink" }, cases: { icon: Briefcase, tone: "slate" },
 };
 export const areaTile = (k: string, size: "sm" | "md" | "lg" = "md") => {

@@ -730,3 +730,5 @@ a.tl-title:hover { text-decoration: underline; }
 .switcher-menu { min-width: 0; }
 .switcher-menu .sw-title { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .switcher-menu button { grid-template-columns: minmax(0, 1fr); }
+.stats { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.hero-desc { margin: 0; max-width: 90ch; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
