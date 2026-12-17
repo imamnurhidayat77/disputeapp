@@ -18,7 +18,7 @@ Production settings: `NODE_ENV=production` (session cookie marked Secure; serve 
 
 Optional demo data: `npm run seed` adds three demo people (no passwords; an administrator can set one) and an empty demo case. If you run it before creating the administrator, the administrator becomes an owner of that case.
 
-Optional: set `ANTHROPIC_API_KEY` to draft with Claude (`claude-opus-5-5`). Without it the app uses a clearly labelled offline template so the whole flow still runs.
+Optional: set `ANTHROPIC_API_KEY` to draft with Claude (`claude-sonnet-5-5`). Without it the app uses a clearly labelled offline template so the whole flow still runs.
 
 To replay the full demo automatically: `npm run demo:walkthrough` (after `npm run seed`, on a fresh `data/`). It imports `demo/email.eml`, `demo/contract.pdf` and `demo/ledger.csv`, highlights passages, links one evidence item to two claims, adds strategy notes, runs two scenarios, extracts report results as evidence, runs summarise → confirm → draft → approve for both claims, re-runs a scenario to show versioning, issues the pack to `demo/output_pack_v1.docx/.pdf`, and checks that a viewer cannot edit.
 

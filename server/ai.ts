@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { all, get, J } from "./db.ts";
 
-export const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
+export const MODEL = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
 const hash = (o: any) => crypto.createHash("sha256").update(JSON.stringify(o)).digest("hex").slice(0, 16);
 
 export function aiEnabled() {

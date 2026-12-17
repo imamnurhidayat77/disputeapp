@@ -1,6 +1,6 @@
 # Dispute Evidence and Claim Platform
 
-Prototype: Node 22 + TypeScript (tsx), Express 5, SQLite (`node:sqlite`), React + Vite, `docx` + `pdfkit` for the pack, Claude API (`@anthropic-ai/sdk`, model `claude-opus-5-5`) for drafting with an offline template fallback.
+Prototype: Node 22 + TypeScript (tsx), Express 5, SQLite (`node:sqlite`), React + Vite, `docx` + `pdfkit` for the pack, Claude API (`@anthropic-ai/sdk`, model `claude-sonnet-5-5`) for drafting with an offline template fallback.
 
 ## Engineering standards
 
