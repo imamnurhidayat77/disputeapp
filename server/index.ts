@@ -656,6 +656,7 @@ app.post("/api/claims/:id/use-latest-report", (req: Req, res) => {
 
 app.post("/api/claims/:id/summarise", async (req: Req, res) => {
   const c = caseOf.claim(req.params.id); need(req, c, true);
+  if (!gatherClaimInputs(Number(req.params.id)).evidence.length) fail(409, "Link at least one evidence item to this claim before summarising.");
   const r = await summarise(Number(req.params.id));
   const row = run("INSERT INTO ai_runs (claim_id, stage, inputs, output, engine, created_by) VALUES (?,?,?,?,?,?)", req.params.id, "summarise", JSON.stringify(r.inputs), JSON.stringify(r.output), r.engine, req.user.id);
   audit(c, req.user.id, "ai.summarise", { claim: req.params.id, engine: r.engine });

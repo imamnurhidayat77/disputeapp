@@ -825,3 +825,15 @@ a.tl-title:hover { text-decoration: underline; }
 .stat::before { display: none; }
 .overview .stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .overview .stat .val { font-size: 1.5rem; }
+
+/* claim: material the AI will read */
+.materials { padding: 1rem 1.15rem; }
+.materials.missing { box-shadow: inset 3px 0 0 #e5a800, var(--shadow); }
+.mat-list { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: .5rem; }
+.mat-list li { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: .65rem; row-gap: .45rem; align-items: center; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.mat-list li .btn { grid-column: 1 / -1; justify-self: start; }
+.mat-n { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0 .4rem; border-radius: 8px; background: var(--panel); font-weight: 650; color: var(--muted); font-size: .9375rem; }
+.mat-list li.has .mat-n { background: var(--ok-tint); color: var(--ok); }
+.mat-list li.need .mat-n { background: #fff4cc; color: #8a6200; }
+.mat-l { font-size: .875rem; color: var(--heading); font-weight: 500; }
+.mat-req { color: #8a6200; font-weight: 600; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; }
