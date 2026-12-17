@@ -1229,3 +1229,8 @@ fieldset { min-width: 0; max-width: 100%; }
 
 .chat-note { flex-basis: 100%; order: 3; margin: .35rem 0 0; text-align: center; font-size: .6875rem; color: var(--muted); }
 .chat-title .chat-new { white-space: nowrap; }
+.chat .turn { display: grid; gap: 1.25rem; }
+.chat-compose button.chat-send.stop, .chat-compose button.chat-send.stop:hover { background: var(--heading) !important; border-color: var(--heading) !important; color: #fff !important; }
+.stop-sq { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+.chat-stopped { color: var(--muted); font-size: .875rem; }
+.warn-text { color: var(--warn, #b45309); font-weight: 600; }
