@@ -1156,3 +1156,15 @@ fieldset { min-width: 0; max-width: 100%; }
 .docpane .pagetitle > div:first-child { flex: 1 1 26rem; }
 .docpane .pagetitle .doc-actions { justify-content: flex-start; }
 .docpane .howto { max-width: 760px; }
+/* Document page: one compact meta line under the title, and Delete apart at the far end of the actions. */
+.docmeta { display: flex; flex-wrap: wrap; gap: .15rem 0; margin: .3rem 0 0; }
+.docmeta > span + span::before { content: "·"; margin: 0 .45rem; color: var(--line-strong); }
+.docmeta i { font-style: normal; color: var(--warn, #b45309); }
+.docmeta-parties { min-width: 0; overflow-wrap: anywhere; }
+.doc-actions { width: 100%; }
+.docpane .pagetitle > .doc-actions { flex: 1 1 100%; }
+.del-apart { margin-left: auto; }
+.howto-steps li.howto-note { counter-increment: none; color: var(--muted); padding-left: 1.85rem; }
+.howto-steps li.howto-note::before { display: none; }
+@media (max-width: 800px) { .docpane .pagetitle > div:first-child, .docpane .pagetitle > .doc-actions { flex: none; } }
+@media (max-width: 600px) { .docmeta-parties { flex-basis: 100%; } .docmeta > .docmeta-parties::before { display: none; } }
