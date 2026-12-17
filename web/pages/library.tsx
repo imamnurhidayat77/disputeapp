@@ -22,12 +22,15 @@ export function Library() {
   const { lib = "correspondence" } = useParams();
   const { kase, reload: reloadCase } = useCase();
   const [f, setF] = useState<Record<string, string>>({});
-  const [importing, setImporting] = useState(false);
+  const [url, setUrl] = useSearchParams();
+  const [importing, setImporting] = useState(url.get("import") === "1");
+  // ?import=1 (from the case overview) opens the import dialog straight away.
+  useEffect(() => { if (url.get("import") === "1") { setImporting(true); setUrl({}, { replace: true }); } }, [url]);
   const qs = new URLSearchParams({ library: lib, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }).toString();
   const [docs, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/documents?${qs}`), [kase.id, qs]);
   const nav = useNavigate();
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === "checkbox" ? (e.target.checked ? "1" : "") : e.target.value });
-  useEffect(() => { setF({}); setImporting(false); }, [lib]);
+  useEffect(() => { setF({}); if (url.get("import") !== "1") setImporting(false); }, [lib]);
   const filtered = Object.values(f).some(Boolean);
   const write = canWrite(kase.role);
   return (

@@ -110,32 +110,35 @@ function CaseSteps({ kase }: { kase: any }) {
   ];
   const next = steps.findIndex((s) => !s.done);
   const doneN = steps.filter((s) => s.done).length;
-  const [open, setOpen] = useState(next !== -1);
+  const cur = next === -1 ? null : steps[next];
   return (
-    <section className="card steps">
-      <div className="steps-head">
-        <div>
-          <div className="h3 nomb">{next === -1 ? "All steps complete" : `Next step: ${steps[next].title}`}</div>
-          <div className="muted small">{doneN} of {steps.length} steps done{next !== -1 ? ` · ${steps[next].body}` : ". The latest dispute pack includes every approved claim."}</div>
-        </div>
-        <div className="row gap">
-          {next !== -1 && canWrite(kase.role) && <Link className="btn" to={`/cases/${cid}/${steps[next].to}`}>{steps[next].cta}</Link>}
-          <button type="button" className="secondary sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide steps" : "Show steps"}</button>
-        </div>
+    <section className="card stepper-card" aria-label="Case progress">
+      <div className="stepper-head">
+        <div className="h3 nomb">Progress</div>
+        <span className="muted small">{doneN} of {steps.length} steps done</span>
       </div>
-      <div className="progress" aria-hidden="true"><span style={{ width: `${(doneN / steps.length) * 100}%` }} /></div>
-      {open && (
-        <ol className="steplist">
-          {steps.map((s, i) => (
-            <li key={i} className={s.done ? "done" : i === next ? "current" : ""}>
-              <span className="stepdot">{s.done ? <Check size={13} /> : i + 1}</span>
-              <div className="steptext">
-                <Link to={`/cases/${cid}/${s.to}`} className="steptitle">{s.title}</Link>{s.optional && <span className="opt">not needed: no financial claims</span>}
-                <div className="muted small">{s.sub || s.body}</div>
-              </div>
-            </li>
-          ))}
-        </ol>
+      <ol className="hstepper">
+        {steps.map((s, i) => (
+          <li key={i} className={s.done ? "done" : i === next ? "current" : ""} aria-current={i === next ? "step" : undefined}>
+            <Link to={`/cases/${cid}/${s.to}`} className="stepper-link">
+              <span className="stepper-dot">{s.done ? <Check size={14} /> : i + 1}</span>
+              <span className="stepper-title">{s.title}</span>
+              {s.optional && <span className="stepper-opt">Not needed</span>}
+            </Link>
+          </li>
+        ))}
+      </ol>
+      {cur ? (
+        <div className="stepper-now">
+          <div>
+            <div className="stepper-now-label">Next step {next + 1}</div>
+            <div className="stepper-now-title">{cur.title}</div>
+            <div className="muted small">{cur.sub ? `${cur.sub}. ` : ""}{cur.body}</div>
+          </div>
+          {canWrite(kase.role) && <Link className="btn" to={`/cases/${cid}/${cur.to}`}>{cur.cta}</Link>}
+        </div>
+      ) : (
+        <div className="stepper-now done"><Check size={16} /><span>All steps complete. The latest dispute pack includes every approved claim.</span></div>
       )}
     </section>
   );
@@ -162,6 +165,7 @@ export function CaseHome() {
     const ref = d?.claim && kase.claims.find((c: any) => c.id === Number(d.claim))?.ref;
     return ref ? <> {ref}</> : d?.ref ? <> {d.ref}</> : null;
   };
+  const empty = docs === 0 && st.claims === 0;
   const party = (role: string) => kase.parties.find((p: any) => p.role.toLowerCase().startsWith(role))?.name || "";
   const startEdit = () => {
     setF({ title: kase.title, reference: kase.reference || "", claimant: party("claimant"), respondent: party("respondent"), description: kase.description || "", outcome_sought: kase.outcome_sought || "" });
@@ -170,22 +174,6 @@ export function CaseHome() {
   return (
     <div className="pad">
       <CaseHero kase={kase} onEdit={canWrite(kase.role) ? startEdit : undefined} />
-      <CaseSteps kase={kase} />
-      <div className="stats">
-        {stats.map(([label, n, sub, to, area, ratio]) => (
-          <Link key={label} to={`/cases/${kase.id}/${to}`} className={`stat t-${AREAS[area].tone === "ink" ? "blue" : AREAS[area].tone}`}>
-            <span className="lbl">{label}</span><span className="val">{n}</span>{areaTile(area)}
-            {ratio != null && <span className="meter" aria-hidden="true"><span style={{ width: `${Math.round(ratio * 100)}%` }} /></span>}
-            <span className="sub">{sub}</span>
-          </Link>
-        ))}
-      </div>
-      {(docs > 0 || st.claims > 0) && (
-        <div className="grid2 top">
-          <ClaimValues kase={kase} />
-          <Timeline kase={kase} />
-        </div>
-      )}
       {editing && (
         <Modal title="Edit case details" onClose={() => setEditing(false)}
           onSubmit={async () => {
@@ -196,28 +184,54 @@ export function CaseHome() {
           <CaseFields f={f} set={setF} />
         </Modal>
       )}
-      {(
-        <div className="grid2">
+      <div className="overview">
+        <div className="overview-main">
+          <CaseSteps kase={kase} />
+          {empty ? <QuickStart kase={kase} /> : (
+            <>
+              <div className="stats">
+                {stats.map(([label, n, sub, to, area, ratio]) => (
+                  <Link key={label} to={`/cases/${kase.id}/${to}`} className={`stat t-${AREAS[area].tone === "ink" ? "blue" : AREAS[area].tone}`}>
+                    <span className="lbl">{label}</span><span className="val">{n}</span>{areaTile(area, "sm")}
+                    {ratio != null && <span className="meter" aria-hidden="true"><span style={{ width: `${Math.round(ratio * 100)}%` }} /></span>}
+                    <span className="sub">{sub}</span>
+                  </Link>
+                ))}
+              </div>
+              <div className="grid2 top">
+                <ClaimValues kase={kase} />
+                <Timeline kase={kase} />
+              </div>
+            </>
+          )}
+        </div>
+        <aside className="overview-side">
           <div className="card">
             <div className="h3">Case details</div>
-            <dl className="dl">
+            <dl className="dl stack">
               {kase.parties.map((p: any) => <React.Fragment key={p.name + p.role}><dt>{p.role}</dt><dd>{p.name}</dd></React.Fragment>)}
               <dt>Outcome sought</dt><dd className="prewrap">{kase.outcome_sought || <span className="muted">Not set</span>}</dd>
+              <dt>Team</dt>
+              <dd className="team-list">
+                {kase.members.map((m: any) => <span key={m.id} className="teammate"><Avatar name={m.name} size={24} /><span>{m.name}<span className="muted small"> · {m.role}</span></span></span>)}
+              </dd>
             </dl>
-            <div className="small mt"><Link to={`/cases/${kase.id}/members`}>Manage who has access</Link></div>
+            <Link className="small" to={`/cases/${kase.id}/members`}>Manage who has access</Link>
           </div>
-          <div className="card">
-            <div className="h3">Recent activity</div>
-            {!activity ? <div className="muted small">Loading…</div> : activity.length === 0 ? <div className="muted small">Nothing yet. Imports, new evidence, approvals and issued packs will be listed here.</div> : (
-              <ul className="activity">
-                {activity.slice(0, 8).map((a) => (
-                  <li key={a.id}><span><b>{a.name || "Someone"}</b> {ACTION[a.action] || a.action.replace(".", " ")}{subject(a)}</span><span className="muted small">{when(a.at)}</span></li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      )}
+          {!empty && (
+            <div className="card">
+              <div className="h3">Recent activity</div>
+              {!activity ? <div className="muted small">Loading…</div> : (
+                <ul className="activity">
+                  {activity.slice(0, 6).map((a) => (
+                    <li key={a.id} className="act2"><span><b>{a.name || "Someone"}</b> {ACTION[a.action] || a.action.replace(".", " ")}{subject(a)}</span><span className="muted small">{when(a.at)}</span></li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }
@@ -286,7 +300,7 @@ function CaseHero({ kase, onEdit }: { kase: any; onEdit?: () => void }) {
   return (
     <section className="hero">
       <div className="hero-main">
-        {areaTile("overview", "lg")}
+        <span className="monogram" aria-hidden="true">{monogram(kase.title)}</span>
         <div style={{ minWidth: 0 }}>
           <h1>{kase.title}</h1>
           {claimant && others.length > 0 && !kase.title.includes(claimant.name) ? (
@@ -369,5 +383,33 @@ function Timeline({ kase }: { kase: any }) {
         </ol>
       )}
     </div>
+  );
+}
+
+/** "Totara Civil Ltd v Rimu Bay" -> "TR": the first letter of each side, or of the first two words. */
+const monogram = (t: string) => {
+  const sides = t.split(/\s+v\.?\s+/i);
+  const pick = sides.length > 1 ? sides.map((x) => x.trim()[0]) : t.split(/\s+/).map((w) => w[0]);
+  return pick.filter(Boolean).slice(0, 2).join("").toUpperCase();
+};
+
+/** Empty case: three obvious ways to start. */
+function QuickStart({ kase }: { kase: any }) {
+  const write = canWrite(kase.role);
+  const items = [
+    { area: "correspondence", title: "Import correspondence", body: "Emails (.eml), letters and messages between the parties.", to: "library/correspondence?import=1" },
+    { area: "contracts", title: "Import the contract", body: "The signed contract, schedules and amendments (PDF or text).", to: "library/contracts?import=1" },
+    { area: "claims", title: "Add a claim", body: "One claim for each thing you are asking for. You can add evidence later.", to: "claims?new=1" },
+  ];
+  return (
+    <section className="quickstart" aria-label="Get started">
+      {items.map((q) => (
+        <Link key={q.title} to={write ? `/cases/${kase.id}/${q.to}` : `/cases/${kase.id}/${q.to.split("?")[0]}`} className="qs-card">
+          {areaTile(q.area)}
+          <span className="qs-title">{q.title}</span>
+          <span className="muted small">{q.body}</span>
+        </Link>
+      ))}
+    </section>
   );
 }
