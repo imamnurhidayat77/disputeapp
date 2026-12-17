@@ -7,7 +7,7 @@ import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask, u
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
-import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Highlighter } from "../icons";
+import { Star, X, External, Upload, ArrowLeft, Plus, Alert } from "../icons";
 
 const LEAD: Record<string, string> = {
   correspondence: "Emails, letters and messages between the parties. Email attachments are imported with their message.",
@@ -308,7 +308,12 @@ export function DocumentView() {
         <div className="pagetitle">
           <div>
             <h1>{doc.title}{missingDetails(doc) && <span className="missing-tag">Details missing</span>}</h1>
-            <p className="muted">{label(doc.kind)}{doc.parent_id ? " attachment" : ""} · {doc.version_label}{doc.versions.length > 1 ? ` of ${doc.versions.length} versions` : ""}</p>
+            {/* One compact line: what it is, which version, when and between whom. */}
+            <p className="muted docmeta">
+              <span>{label(doc.kind)}{doc.parent_id ? " attachment" : ""} · {doc.version_label}{doc.versions.length > 1 ? ` of ${doc.versions.length} versions` : ""}</span>
+              <span>{doc.doc_date ? fmtDate(doc.doc_date) : <i>No date</i>}</span>
+              {doc.parties.length > 0 && <span className="docmeta-parties">{doc.parties.join(", ")}</span>}
+            </p>
           </div>
           <div className="row gap wrap doc-actions">
             {ai && write && doc.kind !== "image" && doc.kind !== "csv" && <button className="secondary" onClick={() => setAiOpen("details")}>Fill in details with AI</button>}
@@ -320,30 +325,20 @@ export function DocumentView() {
               </select>
             </label>
             <a className="btn secondary" href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer"><External size={14} />Open original</a>
-            {write && <button className="secondary del" onClick={del}>Delete</button>}
+            {/* Delete sits apart at the far end so it is not pressed by mistake among the everyday actions. */}
+            {write && <button className="secondary del del-apart" onClick={del}>Delete</button>}
           </div>
         </div>
         {latest.id !== doc.id && <div className="notice small"><Alert size={14} /> You are viewing an older version. <Link to={`/cases/${kase.id}/documents/${latest.id}`}>Open the latest version ({latest.version_label})</Link></div>}
-        <dl className="dl meta">
+        {(doc.kind === "email" || doc.versions.length > 1 || doc.thread.length > 1 || doc.attachments.length > 0) && <dl className="dl meta">
           {doc.kind === "email" && <><dt>From</dt><dd>{doc.sender}</dd><dt>To</dt><dd>{doc.recipients}</dd></>}
-          <dt>Date</dt><dd>{fmtDate(doc.doc_date) || <span className="muted">Not set</span>}</dd>
-          {doc.parties.length > 0 && <><dt>Parties</dt><dd>{doc.parties.join(", ")}</dd></>}
           {doc.versions.length > 1 && <><dt>Versions</dt><dd className="chips">{doc.versions.map((v: any) => <Link key={v.id} to={`/cases/${kase.id}/documents/${v.id}`} className={`chip ${v.id === doc.id ? "on" : ""}`}>{v.version_label}</Link>)}</dd></>}
           {doc.thread.length > 1 && <><dt>Email thread</dt><dd className="stack">{doc.thread.map((t: any) => t.id === doc.id ? <span key={t.id} className="cur">{t.title} (this message)</span> : <Link key={t.id} to={`/cases/${kase.id}/documents/${t.id}`}>{t.title}</Link>)}</dd></>}
           {doc.attachments.length > 0 && <><dt>Attachments</dt><dd className="stack">{doc.attachments.map((a: any) => <Link key={a.id} to={`/cases/${kase.id}/documents/${a.id}`}>{a.title}</Link>)}</dd></>}
-        </dl>
+        </dl>}
 
         {aiOpen === "details" && <DocDetailsAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
         {aiOpen === "rows" && <CategoriesAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
-        {write && doc.kind !== "image" && doc.kind !== "csv" && !sel && !claimTask(kase.id) && !doc.evidence.length && (
-          <div className="howto" role="note">
-            <Highlighter size={18} />
-            {/* The AI finder needs a claim to look for, so only point to it when the panel shows it. */}
-            <div><b>To save evidence, select the passage with your mouse</b>{kase.claims.length > 0
-              ? <>, or use <b>Find passages automatically</b> in the panel to let the AI point them out for a claim.</>
-              : <>. Once the case has a claim, the AI can also point out the passages for you. <Link to={`/cases/${kase.id}/claims`}>Add a claim</Link></>}</div>
-          </div>
-        )}
 
         {doc.kind === "image" && (
           <div>
@@ -407,6 +402,7 @@ export function DocumentView() {
             <li><span><b>Select</b> the words in the document that prove a point.</span></li>
             <li><span><b>Explain</b> what the passage shows, in one sentence.</span></li>
             <li><span><b>Link</b> it to the claim it supports or contradicts, then save.</span></li>
+            {kase.claims.length === 0 && <li className="howto-note"><span>No claim yet. <Link to={`/cases/${kase.id}/claims`}>Add a claim</Link> and the AI can point out the passages for you.</span></li>}
           </ol>
         ) : <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : "Use Extract this image as evidence below the image.") : "Nothing has been extracted from this document yet."}</div>)}
       </aside>

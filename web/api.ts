@@ -1,9 +1,10 @@
-export async function api<T = any>(url: string, opts: { method?: string; body?: any } = {}): Promise<T> {
+export async function api<T = any>(url: string, opts: { method?: string; body?: any; signal?: AbortSignal } = {}): Promise<T> {
   const isForm = opts.body instanceof FormData;
   const r = await fetch("/api" + url, {
     method: opts.method || (opts.body ? "POST" : "GET"),
     headers: opts.body && !isForm ? { "content-type": "application/json" } : {},
     body: isForm ? opts.body : opts.body ? JSON.stringify(opts.body) : undefined,
+    signal: opts.signal,
   });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && !url.startsWith("/auth/")) window.dispatchEvent(new Event("signed-out"));

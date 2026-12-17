@@ -103,6 +103,9 @@ export function ClaimBuilder() {
   // ?calc=1 and ?find=1 (from the case overview) open "Calculate the amount" or "Find evidence" straight away.
   const wants = (k: string) => new URLSearchParams(location.search).get(k) === "1";
   const [finding, setFinding] = useState(() => wants("find"));
+  // Bumped by the next-step button: AI drafting starts step 1 (Summarise) itself instead of only scrolling to it.
+  const [kick, setKick] = useState<{ stage: "summarise" | "draft"; n: number } | null>(null);
+  const start = (stage: "summarise" | "draft") => setKick((k) => ({ stage, n: (k?.n ?? 0) + 1 }));
   const [calcing, setCalcing] = useState(() => wants("calc"));
   useEffect(() => { setTab(startTab()); setCalcing(wants("calc")); setFinding(wants("find")); }, [id]);
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
@@ -126,14 +129,14 @@ export function ClaimBuilder() {
   const caseEvidence = kase.stats.evidence as number;
   const hasDocs = ["contracts", "correspondence", "reports", "legal"].some((l) => kase.counts[l]);
   const firstLib = ["contracts", "correspondence", "reports", "legal", "financial"].find((l) => kase.counts[l]) || "contracts";
-  const next = c.status === "approved" && !stale ? null
+  const next = c.status === "approved" && !stale ? { text: `${c.ref} is approved. Issue the dispute pack to send it; corrections later make a new version.`, cta: "Go to the dispute pack", go: () => nav(`/cases/${kase.id}/packs`) }
     : stale ? { text: "Sources changed since approval. Review the changes, redraft if needed, then approve again.", cta: "Review in AI drafting", go: () => goTo("ai", "Step 1") }
     : !c.evidence.length ? (hasDocs
       ? { text: `No evidence for ${c.ref} yet. Let the AI read your documents and point out the parts that prove it; you tick the ones to keep.`, cta: "Find evidence with AI", go: () => { goTo("ai", "Material"); setFinding(true); } }
       : { text: `No documents yet. Import the contract or correspondence first, then the AI can find the evidence for ${c.ref}.`, cta: "Import documents", go: () => nav(`/cases/${kase.id}/library/${firstLib}?import=1`) })
-    : !summarised && !c.summary ? { text: `${c.ref} has evidence. Let the AI write the draft for you to check, or write the sections yourself on the Claim tab.`, cta: "Write the draft with AI", go: () => goTo("ai", "Let AI write") }
+    : !summarised && !c.summary ? { text: `${c.ref} has evidence. Let the AI write the draft for you to check, or write the sections yourself on the Claim tab.`, cta: "Write the draft with AI", go: () => { goTo("ai", "Step 1"); start("summarise"); } }
     : summarised && !c.confirm_run ? { text: "Check what the AI summarised and confirm which evidence, notes and report the draft may use.", cta: "Confirm the inputs", go: () => goTo("ai", "Step 2") }
-    : c.confirm_run && !c.draft_run ? { text: "Inputs are confirmed. Let AI draft the four sections.", cta: "Draft the claim", go: () => goTo("ai", "Step 3") }
+    : c.confirm_run && !c.draft_run ? { text: "Inputs are confirmed. Let AI draft the four sections.", cta: "Draft the claim", go: () => { goTo("ai", "Step 3"); start("draft"); } }
     : { text: "Read the amount, summary, detail and evidence on the Claim tab, adjust anything, then approve.", cta: "Review and approve", go: () => { goTo("claim"); setTimeout(() => document.querySelector(".sticky-actions")?.scrollIntoView({ behavior: "smooth", block: "end" }), 60); } };
   const steps = [
     ["AI summary", summarised], ["You checked it", !!c.confirm_run], ["AI draft", !!c.draft_run], ["Approved", c.versions.length > 0],
@@ -182,7 +185,7 @@ export function ClaimBuilder() {
         ))}
       </div>
       {tab === "claim" && <ClaimForm c={c} onSaved={refresh} goAi={() => setTab("ai")} approveMain={!next || next.cta === "Review and approve"} />}
-      {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} />}
+      {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} kick={kick} />}
       {tab === "inputs" && (
         <div className="grid2 top">
           <div><div className="h3">Linked evidence</div>{c.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={refresh} />)}{!c.evidence.length && <div className="empty small">No evidence linked yet. Extract passages from documents (or results from financial reports) and link them to {c.ref}.</div>}</div>
@@ -229,9 +232,19 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
     amount_report_id: f.amount_report_id ? Number(f.amount_report_id) : null, amount_result_key: f.amount_report_id ? f.amount_result_key || "result" : null,
   });
   const save = () => run(async () => { await api(`/claims/${c.id}`, { method: "PATCH", body: body() }); setDirty(false); setMsg("Changes saved."); onSaved(); });
+  const fin = f.remedy_type !== "non_financial";
   const approve = async () => {
     if (!f.summary?.trim() || !f.detail?.trim()) { setMsg(""); setErr("Write the Summary and Detail sections before approving."); return; }
     const v = (c.versions[0]?.version_no || 0) + 1;
+    // A money claim needs its amount: without one the pack would show it as $0.00. The server refuses it too.
+    const amt = f.amount === "" || f.amount == null ? null : Number(f.amount);
+    if (fin && (amt == null || !(amt > 0))) {
+      const go = await confirm({ title: amt == null ? `${c.ref} has no amount yet` : `${c.ref} needs an amount above zero`,
+        body: <>This is a money claim, so it cannot be approved without the amount claimed: the dispute pack would show it as $0.00. Enter the amount, or calculate it from the ledger on the AI drafting tab. If the claim is not about money, change <b>What are you asking for?</b></>,
+        confirmLabel: "Enter the amount", cancelLabel: "Not now" });
+      if (go) setTimeout(() => { const el = document.getElementById("claim-amount") as HTMLInputElement | null; el?.scrollIntoView({ block: "center" }); el?.focus(); }, 50);
+      return;
+    }
     if (!(await confirm({ title: `Approve ${c.ref} as version ${v}?`, body: "The text and the exact versions of the evidence, notes and reports it relies on are recorded, and this version can be issued in the dispute pack.", confirmLabel: `Approve version ${v}` }))) return;
     run(async () => {
       await api(`/claims/${c.id}`, { method: "PATCH", body: body() });
@@ -240,7 +253,6 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
     });
   };
   const rep = c.reports.find((r: any) => r.id === Number(f.amount_report_id));
-  const fin = f.remedy_type !== "non_financial";
   const empty = !f.summary && !f.detail;
   return (
     <div className="claimform">
@@ -249,7 +261,7 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
         <div className="h3">1. Claim amount and remedy</div>
         <div className="grid3">
           <label className="block">What are you asking for?<select disabled={!write} value={f.remedy_type} onChange={set("remedy_type")}><option value="financial">Money</option><option value="non_financial">Something other than money (e.g. more time)</option><option value="both">Money and something else</option></select></label>
-          {fin && <label className="block">Amount claimed (NZD)<input disabled={!write} type="number" step="0.01" min="0" inputMode="decimal" value={f.amount ?? ""} onChange={set("amount")} /></label>}
+          {fin && <label className="block">Amount claimed (NZD)<input id="claim-amount" disabled={!write} type="number" step="0.01" min="0.01" inputMode="decimal" value={f.amount ?? ""} onChange={set("amount")} /></label>}
           {fin && <label className="block">Is the amount final?<Help>Choose Estimate while the figure can still change, for example while interest is still adding up. Choose Final when it is the exact amount you claim.</Help><select disabled={!write} value={f.amount_status} onChange={set("amount_status")}><option value="provisional">Estimate, may still change</option><option value="confirmed">Final</option></select></label>}
           {fin && <label className="block">Where the amount comes from<Help>The calculation (financial report) that produced this figure. Linking it lets the pack show how the figure was worked out, and warns you if the calculation is run again.</Help><select disabled={!write} value={f.amount_report_id ?? ""} onChange={(e) => { const r = c.reports.find((x: any) => x.id === Number(e.target.value)); setF({ ...f, amount_report_id: e.target.value, amount_result_key: "result", amount: r ? r.result : f.amount }); setDirty(true); }}><option value="">Typed in by hand</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref} ({r.scenario})</option>)}</select></label>}
           {fin && rep && <label className="block">Report line<select disabled={!write} value={f.amount_result_key ?? "result"} onChange={(e) => { const l = rep.snapshot.calculation.find((x: any) => x.key === e.target.value); setF({ ...f, amount_result_key: e.target.value, amount: l ? l.value : f.amount }); setDirty(true); }}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.label}: {money(l.value)}</option>)}</select></label>}
@@ -332,7 +344,7 @@ function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding
       <div className="muted small">The AI reads only this. {c.evidence.length ? "Add more before summarising if something is missing." : "Link at least one evidence item before you summarise."}</div>
       {write && <div className="ai-find">
         <div><b>Let AI find the evidence for you.</b> <span className="muted">It reads every document in this case and points out the parts about {c.ref}. You tick the ones to keep.</span></div>
-        <button className="sm" onClick={() => setOpen("find")}>Find evidence with AI</button>
+        <button className={c.evidence.length ? "secondary sm" : "sm"} onClick={() => setOpen("find")}>Find evidence with AI</button>
       </div>}
       <ul className="mat-list">
         {items.map((m) => (
@@ -461,16 +473,19 @@ function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
       const config = { period: { from: dates[0], to: dates[dates.length - 1] }, lines, less, adjustments: [], interest, assumptions: [] };
       const sc = await api(`/cases/${caseId}/scenarios`, { body: { name: `${c.ref}: ${f.kind === "delay" ? "delay costs" : "unpaid amount"}`, description: `Calculated from the claim page for ${c.ref}.`, config } });
       const rep = await api(`/scenarios/${sc.id}/run`, { method: "POST" });
+      if (!(rep.result > 0)) throw new Error(`The calculation came to ${money(rep.result)}, so it was not set as the amount for ${c.ref}. It is kept in Financial scenarios (${rep.ref}) if you want to check it.`);
       await api(`/cases/${caseId}/evidence`, { body: { report_id: rep.id, scope: "result", key: "result", explanation: `The amount claimed in ${c.ref}.`, links: [{ claim_id: c.id, point: "The amount claimed", relation: "supports" }] } });
       await api(`/claims/${c.id}`, { method: "PATCH", body: { amount: rep.result, amount_report_id: rep.id, amount_result_key: "result" } });
       toast(`${money(rep.result)} calculated (${rep.ref}) and set as the amount for ${c.ref}.`); onDone();
     } catch (x: any) { setErr(x.message); setBusy(false); }
   };
   const opts = cats.map((k) => ({ value: k, label: `${cat(k)} (${money(sum(k))})` }));
-  const ready = f && (f.kind === "delay" ? f.delay && Number(f.days) > 0 : f.add) && dates.length;
+  // A claim is for money owed: nothing or less than nothing is not a claim amount.
+  const notPositive = !!f && (f.kind === "delay" ? !!f.delay && Number(f.days) > 0 : !!f.add) && !(preview > 0);
+  const ready = f && (f.kind === "delay" ? f.delay && Number(f.days) > 0 : f.add) && dates.length && !notPositive;
   return (
     <Modal title={`Calculate the amount for ${c.ref}`} description="Uses the entries in your imported spreadsheet. The calculation is saved, so the dispute pack can show how the figure was worked out." busy={busy} onClose={onClose} onSubmit={save}
-      footer={data?.categories.length ? <><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy} disabled={!ready}>Use {money(preview)}{f?.interest && f.kind === "unpaid" ? " + interest" : ""} for {c.ref}</Button></> : undefined}>
+      footer={data?.categories.length ? <><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy} disabled={!ready}>{notPositive ? "Nothing to claim" : <>Use {money(preview)}{f?.interest && f.kind === "unpaid" ? " + interest" : ""} for {c.ref}</>}</Button></> : undefined}>
       <ErrorBox msg={err || loadErr || ""} />
       {!data && !loadErr && <SkeletonLines lines={5} />}
       {data && !data.categories.length && <div className="empty small">No amounts to work from yet. Import a spreadsheet (CSV) of invoices and payments into <Link to={`/cases/${caseId}/library/financial?import=1`}>Financial ledger</Link> first.</div>}
@@ -481,7 +496,7 @@ function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
           ))}
         </div>
         {f.kind === "unpaid" ? <>
-          <Field label="What was charged?"><Select value={f.add} onChange={(e) => setF({ ...f, add: e.target.value })} placeholder="Choose…" options={opts} /></Field>
+          <Field label="What was charged?"><Select value={f.add} onChange={(e) => setF({ ...f, add: e.target.value, less: "" })} placeholder="Choose…" options={opts} /></Field>
           <Field label="What was already paid?" optional><Select value={f.less} onChange={(e) => setF({ ...f, less: e.target.value })} placeholder="Nothing paid" options={opts} /></Field>
           <label className="chk"><input type="checkbox" checked={f.interest} onChange={(e) => setF({ ...f, interest: e.target.checked })} /> Add interest on the unpaid amount</label>
           {f.interest && <div className="grid3">
@@ -497,6 +512,10 @@ function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
           {f.kind === "unpaid" ? <span>{money(sum(f.add))} charged{f.less ? <> − {money(sum(f.less))} paid</> : null}{f.interest ? " + interest" : ""}</span> : <span>{money(sum(f.delay))} × {Number(f.days) || 0} days</span>}
           <b>= {money(preview)}{f.interest && f.kind === "unpaid" ? " + interest" : ""}</b>
         </div>
+        {notPositive && <div className="error small" role="alert">{f.kind === "delay"
+          ? `This comes to ${money(preview)}. Choose a daily cost category with a total above zero.`
+          : f.less === f.add ? "What was charged and what was already paid are the same entries, so nothing is left to claim. Choose a different category for one of them."
+          : `What was already paid (${money(sum(f.less))}) is the same as or more than what was charged (${money(sum(f.add))}), so nothing is left to claim. Check the two categories.`}</div>}
         <div className="small muted">Covers every entry from {fmtDate(dates[0])} to {fmtDate(dates[dates.length - 1])}. For anything more detailed, use <Link to={`/cases/${caseId}/scenarios`}>Financial scenarios</Link>.</div>
       </>}
     </Modal>
@@ -570,7 +589,7 @@ function NoteModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
   );
 }
 
-function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding, calcing, setCalcing }: { calcing: boolean; setCalcing: (v: boolean) => void; c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
+function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding, calcing, setCalcing, kick }: { kick: { stage: "summarise" | "draft"; n: number } | null; calcing: boolean; setCalcing: (v: boolean) => void; c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
   const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
@@ -598,6 +617,13 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
     setBusy("");
   };
   const ai = useAiOn();
+  const draft = async () => { if (!(c.summary || c.detail) || (await confirm({ title: "Replace the current claim text?", body: "Drafting replaces the amount, summary, detail and attached evidence on the Claim tab. Approved versions are not affected.", confirmLabel: "Draft again" }))) go("draft"); };
+  // The next-step button runs the step it names, not only scrolls to it.
+  useEffect(() => {
+    if (!kick || !write || busy) return;
+    if (kick.stage === "summarise" && c.evidence.length) { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }
+    if (kick.stage === "draft" && c.confirm_run) draft();
+  }, [kick]);
   const [argsBusy, setArgsBusy] = useState(false);
   const suggestArgs = async () => {
     setArgsBusy(true); setErr("");
@@ -621,7 +647,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
       <p className="muted">Gather the material, then go through Summarise, Confirm and Draft. The AI uses only the material you confirm, cites every fact and flags what it cannot prove. You read and approve the result on the Claim tab.</p>
       <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} />
       <section className={`card ${c.evidence.length ? "" : "disabled"}`}>
-        <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Summarise with AI"}</button>}</div>
+        <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button className={summarised ? "secondary" : undefined} disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Summarise with AI"}</button>}</div>
         <div className="small muted">Reads the strategy notes tagged to {c.ref} (and whole-dispute notes) and the evidence linked to it.</div>
         {s && !summarised && <div className="notice small mt"><Alert /> This summary was made without evidence, so it has nothing to cite. {c.evidence.length ? "Summarise again to use the evidence now linked." : "Link evidence above, then summarise again."}</div>}
         {summarised && <>
@@ -657,12 +683,12 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
               {rep && <select disabled={!write} value={conf.amount_result_key} onChange={(e) => setConf({ ...conf, amount_result_key: e.target.value })}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.key}: {money(l.value)}</option>)}</select>}</label>}
           </fieldset>
         </div>
-        {write && <button className="mt" disabled={!summarised || !conf.evidence_ids.length || !!busy} title={!summarised ? "Summarise first" : !conf.evidence_ids.length ? "Tick at least one evidence item the draft may use" : undefined} onClick={() => go("confirm", { ...conf, alternatives: conf.alternatives.split("\n").map((x: string) => x.trim()).filter(Boolean), amount_report_id: conf.amount_report_id ? Number(conf.amount_report_id) : null })}>Confirm inputs</button>}
+        {write && <button className={c.confirm_run ? "secondary mt" : "mt"} disabled={!summarised || !conf.evidence_ids.length || !!busy} title={!summarised ? "Summarise first" : !conf.evidence_ids.length ? "Tick at least one evidence item the draft may use" : undefined} onClick={() => go("confirm", { ...conf, alternatives: conf.alternatives.split("\n").map((x: string) => x.trim()).filter(Boolean), amount_report_id: conf.amount_report_id ? Number(conf.amount_report_id) : null })}>Confirm inputs</button>}
         {c.confirm_run && <span className="small muted"> Last confirmed {fmtDateTime(c.confirm_run.created_at)}: {c.confirm_run.output.evidence.length} evidence items, {c.confirm_run.output.notes.length} notes, {c.confirm_run.output.reports.length} reports.</span>}
       </section>
 
       <section className={`card ${c.confirm_run ? "" : "disabled"}`}>
-        <div className="row between"><div className="h3">Step 3 · Draft</div>{write && <button disabled={!c.confirm_run || !!busy} onClick={async () => { if (!(c.summary || c.detail) || (await confirm({ title: "Replace the current claim text?", body: "Drafting replaces the amount, summary, detail and attached evidence on the Claim tab. Approved versions are not affected.", confirmLabel: "Draft again" }))) go("draft"); }}>{busy === "draft" ? "Drafting…" : d ? "Redraft from confirmed inputs" : "Draft the four sections"}</button>}</div>
+        <div className="row between"><div className="h3">Step 3 · Draft</div>{write && <button className={c.draft_run ? "secondary" : undefined} disabled={!c.confirm_run || !!busy} onClick={draft}>{busy === "draft" ? "Drafting…" : d ? "Redraft from confirmed inputs" : "Draft the four sections"}</button>}</div>
         <div className="small muted">Writes Claim Amount, Summary, Detail and Attached Evidence within the confirmed strategy and evidence only. Factual statements are cited; disputed statements are attributed; unsupported points are flagged as gaps.</div>
         {d && <>
           <div className="small muted mt">Drafted {fmtDateTime(d.created_at)} using {label(d.engine)}. The four sections on the Claim tab were replaced with this draft.</div>

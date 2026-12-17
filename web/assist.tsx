@@ -1,10 +1,11 @@
 // Optional AI helpers. Every one proposes; the person ticks what to keep, and nothing is saved without that click.
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmtDate, money } from "./api";
 import { MeCtx, ErrorBox } from "./shared";
 import { Modal, Button, Field, Textarea, useToast } from "./ui";
 import { cat } from "./pages/financial";
+import { ArrowUp, Sparkle, Copy, Check, Plus, Alert } from "./icons";
 
 export const useAiOn = () => !!useContext(MeCtx)?.ai.enabled;
 
@@ -171,25 +172,102 @@ export function PackCheck({ caseId, claims }: { caseId: number; claims: any[] })
 }
 
 /* f. questions about the case */
+type Turn = { id: number; q: string; a?: string; sources?: any[]; err?: string; scope?: string; unverified?: boolean };
+const STARTERS = ["What is this case about?", "What does each side say about the amount?", "What are the key dates?"];
+const MAX_Q = 1000;
+// Each case keeps its conversation while the app is open, so closing the dialog loses nothing.
+// Memory only, never storage: it is gone on reload and cleared at sign-out.
+const chats = new Map<number, Turn[]>();
+window.addEventListener("signed-out", () => chats.clear());
+let nextId = 1;
+
+/** Ask about the case as a chat: each answer cites the passages it comes from. */
 export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void }) {
+  const [turns, setTurns] = useState<Turn[]>(() => chats.get(caseId) ?? []);
   const [q, setQ] = useState("");
-  const [res, setRes] = useState<any>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const go = async () => { setBusy(true); setErr(""); try { setRes(await api(`/cases/${caseId}/ask`, { body: { question: q } })); } catch (x: any) { setErr(x.message); } setBusy(false); };
+  const [copied, setCopied] = useState(-1);
+  const busy = turns.length > 0 && !turns[turns.length - 1].a && !turns[turns.length - 1].err;
+  const log = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const abort = useRef<AbortController | null>(null);
+  const stick = useRef(true);
+  useEffect(() => { chats.set(caseId, turns); }, [caseId, turns]);
+  useEffect(() => () => abort.current?.abort(), []);
+  // Follow new messages only when the reader is already at the bottom; never pull them away from what they are reading.
+  useEffect(() => { const el = log.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [turns]);
+  useEffect(() => { if (!busy) box.current?.focus(); }, [busy]);
+  const onScroll = () => { const el = log.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+  const patchLast = (p: Partial<Turn>) => setTurns((ts) => ts.map((t, i) => (i === ts.length - 1 ? { ...t, ...p } : t)));
+
+  const send = async (question: string, base = turns) => {
+    const text = question.trim();
+    if (!text || busy) return;
+    // The last few answered turns go along so a follow-up question makes sense.
+    const history = base.filter((t) => t.a && t.scope !== "off_topic").slice(-4).map((t) => ({ q: t.q, a: t.a! }));
+    stick.current = true;
+    setTurns([...base, { id: nextId++, q: text }]); setQ("");
+    const ctl = new AbortController(); abort.current = ctl;
+    try {
+      const r = await api(`/cases/${caseId}/ask`, { body: { question: text, history }, signal: ctl.signal });
+      patchLast({ a: r.answer || "The documents do not answer this.", sources: r.sources, scope: r.scope, unverified: r.unverified });
+    } catch (x: any) {
+      patchLast({ err: ctl.signal.aborted ? "Stopped." : x.message || "The AI could not answer. Try again." });
+    }
+  };
+  const retry = (i: number) => send(turns[i].q, turns.slice(0, i));
+  const copy = async (t: Turn) => {
+    const src = (t.sources || []).map((s: any, k: number) => `[${k + 1}] ${s.document}, page ${s.page}: "${s.extract}"`).join("\n");
+    try { await navigator.clipboard.writeText(src ? `${t.a}\n\nSources:\n${src}` : t.a!); setCopied(t.id); setTimeout(() => setCopied(-1), 1500); } catch { /* clipboard refused: nothing to undo */ }
+  };
+  const left = MAX_Q - q.length;
+
   return (
-    <Modal title="Ask about this case" description="The AI answers from your documents and shows where each fact comes from. Check the sources before you rely on an answer." size="lg" busy={busy} onClose={onClose} onSubmit={go}
-      footer={<><Button variant="secondary" type="button" onClick={onClose}>Close</Button><Button type="submit" loading={busy} disabled={!q.trim()}>{busy ? "Reading…" : "Ask"}</Button></>}>
-      <Field label="Your question"><Textarea rows={2} maxLength={1000} placeholder="e.g. When did the Engineer first reply about VO-3?" value={q} onChange={(e) => setQ(e.target.value)} /></Field>
-      <ErrorBox msg={err} />
-      {res && <div className="answer">
-        <p>{res.answer}</p>
-        {res.sources.length > 0 && <><div className="small muted">Sources</div><ol className="finds">
-          {res.sources.map((s: any, i: number) => (
-            <li key={i}><blockquote>“{s.extract}”</blockquote><Link className="small" to={`/cases/${caseId}/documents/${s.document_id}`} onClick={onClose}>{s.document} · page {s.page}</Link></li>
-          ))}
-        </ol></>}
-      </div>}
+    <Modal size="lg" onClose={onClose}
+      title={<span className="chat-title"><span className="chat-avatar" aria-hidden="true"><Sparkle size={14} /></span>Ask about this case
+        {turns.length > 0 && <button type="button" className="ghost sm chat-new" disabled={busy} onClick={() => { setTurns([]); box.current?.focus(); }}><Plus size={14} />New chat</button>}</span>}
+      description="Answers come only from the documents in this case, with the passage behind each fact."
+      onSubmit={() => send(q)}
+      footer={<><div className="chat-compose">
+        <textarea ref={box} rows={1} maxLength={MAX_Q} aria-label="Your question" aria-describedby="chat-hint" placeholder={turns.length ? "Ask a follow-up question" : "Ask anything about the documents in this case"} value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(q); } }} />
+        {busy
+          ? <button key="stop" type="button" className="chat-send stop" onClick={() => abort.current?.abort()} aria-label="Stop the answer"><span className="stop-sq" /></button>
+          : <button key="send" type="submit" className="chat-send" disabled={!q.trim()} aria-label="Send question"><ArrowUp size={16} /></button>}
+      </div>
+      <p className="chat-note" id="chat-hint">{left <= 200 ? <span className={left <= 50 ? "warn-text" : ""}>{left} characters left · </span> : null}Enter to send, Shift+Enter for a new line. AI can be wrong: check the sources.</p></>}>
+      <div className="chat" ref={log} onScroll={onScroll} role="log" aria-live="polite" aria-busy={busy} aria-label="Conversation">
+        {!turns.length && <div className="chat-empty">
+          <div className="h3 nomb">What would you like to know?</div>
+          <p>The AI reads the documents in this case and quotes where each fact comes from.</p>
+          <div className="chat-starters">{STARTERS.map((s) => <button key={s} type="button" className="secondary sm" onClick={() => send(s)}>{s}</button>)}</div>
+        </div>}
+        {turns.map((t, i) => (
+          <article key={t.id} className="turn" aria-label={`Question ${i + 1}`}>
+            <div className="msg me"><span className="sr-only">You asked: </span><div className="bubble">{t.q}</div></div>
+            <div className="msg ai">
+              <span className="chat-avatar" aria-hidden="true"><Sparkle size={14} /></span>
+              <div className="answer-body">
+                <span className="sr-only">AI answer: </span>
+                {t.err ? <div className={t.err === "Stopped." ? "chat-stopped" : "chat-error"} role={t.err === "Stopped." ? undefined : "alert"}>{t.err} <button type="button" className="link" disabled={busy} onClick={() => retry(i)}>Try again</button></div>
+                  : !t.a ? <span className="typing"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>Reading the documents…</span></span>
+                  : <>
+                    <p className={t.scope === "off_topic" ? "muted" : undefined}>{t.a}</p>
+                    {t.unverified && <div className="notice small mt" role="note"><Alert size={14} /> None of the quotes behind this answer could be found in the documents. Treat it as unchecked and look in the documents yourself.</div>}
+                    {!!t.sources?.length && <div className="chat-sources">
+                      <div className="chat-sources-head">Sources</div>
+                      <ol>{t.sources.map((s: any, k: number) => (
+                        <li key={k}><span className="src-n" aria-hidden="true">{k + 1}</span><div className="src-text"><q>{s.extract}</q>
+                          <Link to={`/cases/${caseId}/documents/${s.document_id}`} onClick={onClose}>{s.document} · page {s.page}</Link></div></li>
+                      ))}</ol>
+                    </div>}
+                    <div className="answer-actions"><button type="button" className="ghost sm" onClick={() => copy(t)} aria-live="polite">{copied === t.id ? <><Check size={14} />Copied</> : <><Copy size={14} />Copy answer</>}</button></div>
+                  </>}
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
     </Modal>
   );
 }
