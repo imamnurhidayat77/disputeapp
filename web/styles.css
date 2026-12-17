@@ -1152,3 +1152,7 @@ fieldset { min-width: 0; max-width: 100%; }
 .pick-list { grid-template-columns: minmax(0, 1fr); }
 .pick-list .chk { min-width: 0; }
 .pick-list .chk b { white-space: normal; }
+/* Document header: the title keeps a readable width; the actions drop below it instead of squeezing it to three lines. */
+.docpane .pagetitle > div:first-child { flex: 1 1 26rem; }
+.docpane .pagetitle .doc-actions { justify-content: flex-start; }
+.docpane .howto { max-width: 760px; }
