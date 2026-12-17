@@ -765,3 +765,6 @@ a.tl-title:hover { text-decoration: underline; }
 .workspace a svg { width: 15px; height: 15px; }
 .sidefoot { margin-top: .5rem; }
 .navgroup.has-active { color: var(--heading); font-weight: 500; }
+/* Breathing room between the logo, Home and the case switcher */
+.side .brand { padding: .35rem .5rem; margin-bottom: 1rem; }
+.navgap { height: .85rem; }
