@@ -11,7 +11,8 @@ import {
   Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, AlignmentType,
   Bookmark, InternalHyperlink, PageBreak, ImageRun, Footer, PageNumber, ShadingType,
 } from "docx";
-import { all, get, run, J, PACKS_DIR } from "./db.ts";
+import { all, get, run, J } from "./db.ts";
+import { saveBlob, localPath } from "./storage.ts";
 import { evidenceView, reportView } from "./ai.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -84,10 +85,10 @@ type Model = ReturnType<typeof buildPackModel>;
 /** Render the cited PDF page to PNG for the exhibit (where the source is a PDF). */
 function pageImage(e: any, docs: Map<number, any>): Buffer | null {
   const d = e.document_id && docs.get(e.document_id);
-  if (!d || d.kind !== "pdf" || !e.location.page) return null;
+  if (!d?.local || !e.location.page) return null;
   try {
     const out = path.join(os.tmpdir(), `pg_${crypto.randomBytes(4).toString("hex")}`);
-    execFileSync("pdftoppm", ["-png", "-r", "70", "-f", String(e.location.page), "-l", String(e.location.page), "-singlefile", d.file_path, out]);
+    execFileSync("pdftoppm", ["-png", "-r", "70", "-f", String(e.location.page), "-l", String(e.location.page), "-singlefile", d.local, out]);
     const b = fs.readFileSync(out + ".png");
     fs.unlinkSync(out + ".png");
     return b;
@@ -402,14 +403,21 @@ export async function renderPdf(m: Model, versionNo: number, file: string) {
 export async function issuePack(caseId: number, userId: number) {
   const versionNo = (get("SELECT MAX(version_no) m FROM packs WHERE case_id=?", caseId)?.m || 0) + 1;
   const m = buildPackModel(caseId, versionNo);
-  const dir = path.join(PACKS_DIR, String(caseId));
-  fs.mkdirSync(dir, { recursive: true });
+  // Exhibits show the cited PDF page, which pdftoppm renders from a file on this machine.
+  for (const d of m.docs.values()) if (d?.kind === "pdf" && d.file_path) d.local = await localPath(d.file_path);
   const stamp = new Date().toISOString().slice(0, 10);
   const base = `${(m.kase.reference || "case" + caseId).replace(/[^\w-]+/g, "_")}_dispute_pack_v${versionNo}_${stamp}`;
-  const docx = path.join(dir, base + ".docx");
-  const pdf = path.join(dir, base + ".pdf");
-  await renderDocx(m, versionNo, docx);
-  await renderPdf(m, versionNo, pdf);
+  const docx = `packs/${caseId}/${base}.docx`;
+  const pdf = `packs/${caseId}/${base}.pdf`;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pack_"));
+  try {
+    await renderDocx(m, versionNo, path.join(tmp, "pack.docx"));
+    await renderPdf(m, versionNo, path.join(tmp, "pack.pdf"));
+    await saveBlob(docx, fs.readFileSync(path.join(tmp, "pack.docx")));
+    await saveBlob(pdf, fs.readFileSync(path.join(tmp, "pack.pdf")));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
   const r = run("INSERT INTO packs (case_id, version_no, title, docx_path, pdf_path, manifest, issued_by) VALUES (?,?,?,?,?,?,?)",
     caseId, versionNo, `Dispute pack v${versionNo} (${stamp})`, docx, pdf, JSON.stringify(m.manifest), userId);
   return { id: r.id, version_no: versionNo };

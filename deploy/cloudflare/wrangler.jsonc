@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dispute-platform",
+  "main": "src/worker.ts",
+  // 2025-11-17 or later: needed for ctx.exports, which the outbound "files.internal" gateway uses.
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "containers": [
+    {
+      "class_name": "DisputeApp",
+      "image": "./Dockerfile",
+      "image_build_context": "../..",
+      // PDF page rendering and pack generation need more than the 1 GiB of "basic".
+      "instance_type": "standard-1",
+      // One instance only: SQLite has a single writer.
+      "max_instances": 1
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "APP", "class_name": "DisputeApp" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DisputeApp"] }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "dispute-platform" }],
+  // Bucket name for Litestream; must match bucket_name above. Secrets are set with `wrangler secret put`.
+  "vars": { "R2_BUCKET": "dispute-platform" }
+}
