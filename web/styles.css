@@ -1302,3 +1302,26 @@ button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):n
   .gap-list li > :last-child:not(span) { grid-column: 2; justify-self: start; }
 }
 .ai-summary .prose > p, .ai-summary .prose p:last-child { margin-bottom: 0; } .ai-summary .prose p:first-child { margin-top: 0; }
+/* Claim page tidy-up */
+.nextbar > .nextacts { flex: 0 0 auto; flex-direction: row; align-items: center; gap: .5rem; }
+.nextlist { margin: .4rem 0 0; padding-left: 1.1rem; font-size: .8125rem; color: var(--text); }
+.nextlist li + li { margin-top: .15rem; }
+.nextbar:has(.nextlist) { align-items: flex-start; }
+/* Fields laid out in a grid: the grid's own row gap spaces them, not each label's margin. */
+.card .grid3:has(> label.block), .card .grid2:has(> label.block) { row-gap: 1.25rem; }
+.card .grid3 > label.block, .card .grid2 > label.block { margin-top: 0; }
+.card > .h3 + .grid3, .card > .h3 + .grid2, .card > .h3 + label.block { margin-top: .75rem; }
+.card > label.block + .grid3, .card > label.block + .grid2 { margin-top: 1.25rem; }
+.tbl.attached th:nth-child(1) { width: 50%; } .tbl.attached th:nth-child(2) { width: 38%; } .tbl.attached th:nth-child(3) { width: 12%; }
+.card > .dl.small { font-size: .875rem; }
+.card > .dl.small dd { font-size: .875rem; }
+/* On a phone the attached-evidence table reads as stacked rows, not a sideways-scrolling grid. */
+@media (max-width: 640px) {
+  .tbl.attached { min-width: 0; table-layout: auto; }
+  .tbl.attached thead { display: none; }
+  .tbl.attached, .tbl.attached tbody, .tbl.attached tr, .tbl.attached td { display: block; width: auto; }
+  .tbl.attached tr { padding: .65rem .8rem; border-bottom: 1px solid var(--line); }
+  .tbl.attached tr:last-child { border-bottom: 0; }
+  .tbl.attached td { padding: .15rem 0; border: 0; white-space: normal; }
+}
+@media (min-width: 641px) { .tbl.attached { table-layout: fixed; } .tbl.attached td { white-space: normal; } }

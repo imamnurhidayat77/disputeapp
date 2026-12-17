@@ -130,7 +130,7 @@ export function ClaimBuilder() {
   const hasDocs = ["contracts", "correspondence", "reports", "legal"].some((l) => kase.counts[l]);
   const firstLib = ["contracts", "correspondence", "reports", "legal", "financial"].find((l) => kase.counts[l]) || "contracts";
   const next = c.status === "approved" && !stale ? { text: `${c.ref} is approved. Issue the dispute pack to send it; corrections later make a new version.`, cta: "Go to the dispute pack", go: () => nav(`/cases/${kase.id}/packs`) }
-    : stale ? { text: "Sources changed since approval. Review the changes, redraft if needed, then approve again.", cta: "Review in AI drafting", go: () => goTo("ai", "Step 1") }
+    : stale ? { text: `Source material changed since approved version ${c.versions[0].version_no}. Check what changed, redraft if needed, then approve again.`, cta: "Review in AI drafting", go: () => goTo("ai", "Step 1") }
     : !c.evidence.length ? (hasDocs
       ? { text: `No evidence for ${c.ref} yet. Let the AI read your documents and point out the parts that prove it; you tick the ones to keep.`, cta: "Find evidence with AI", go: () => { goTo("ai", "Material"); setFinding(true); } }
       : { text: `No documents yet. Import the contract or correspondence first, then the AI can find the evidence for ${c.ref}.`, cta: "Import documents", go: () => nav(`/cases/${kase.id}/library/${firstLib}?import=1`) })
@@ -162,18 +162,19 @@ export function ClaimBuilder() {
       </ol>
       {next && write && (
         <div className="nextbar">
-          <div><span className="nextlabel">Next step</span><span>{next.text}</span></div>
-          <button onClick={next.go}>{next.cta}</button>
+          <div><span className="nextlabel">Next step</span><span>{next.text}</span>
+            {stale && <ul className="nextlist">{c.changes_since_approval.map((x: string) => <li key={x}>{x}</li>)}</ul>}</div>
+          <div className="row gap wrap nextacts">
+            {stale && staleRep && <button className="secondary" onClick={useLatest}>Use {staleRep.latest_ref} for the amount</button>}
+            {stale && <button className="secondary" onClick={() => goTo("claim")}>Edit the claim</button>}
+            <button onClick={next.go}>{next.cta}</button>
+          </div>
         </div>
       )}
-      {stale && (
+      {/* Viewers have no next-step bar, so they see what changed here. */}
+      {stale && !write && (
         <div className="notice"><b><Alert size={15} /> Source material changed since approved version {c.versions[0].version_no}.</b> Review these before redrafting or approving again:
           <ul>{c.changes_since_approval.map((x: string) => <li key={x}>{x}</li>)}</ul>
-          {write && <div className="row gap wrap mt">
-            {staleRep && <button className="sm" onClick={useLatest}>Use {staleRep.latest_ref} for the amount</button>}
-            <button className="secondary sm" onClick={() => goTo("ai", "Step 1")}>Redraft with AI</button>
-            <button className="secondary sm" onClick={() => goTo("claim")}>Edit the claim</button>
-          </div>}
         </div>
       )}
       {!stale && staleRep && write && (
@@ -201,7 +202,11 @@ export function ClaimBuilder() {
           <div key={v.id} className="card">
             <div className="row between"><span className="h3 nomb">Version {v.version_no}</span><span className="small muted">Approved {fmtDateTime(v.approved_at)}</span></div>
             <div className="small">Amount: {v.content.amount != null ? money(v.content.amount) : "non-financial"} ({label(v.content.amount_status).toLowerCase()}){v.content.amount_report_ref && <> from {v.content.amount_report_ref}: {v.content.amount_result_key}</>}</div>
-            <div className="small mt"><b>Exact inputs:</b> notes {v.inputs.notes.map((n: any) => `"${n.title}" v${n.version_no}`).join(", ") || "none"}; evidence {v.inputs.evidence.map((e: any) => e.ref + (e.document_version ? ` (${e.document_version})` : "")).join(", ") || "none"}; reports {v.inputs.reports.map((r: any) => r.ref).join(", ") || "none"}</div>
+            <dl className="dl small mt">
+              <dt>Strategy notes</dt><dd>{v.inputs.notes.map((n: any) => `${n.title} (v${n.version_no})`).join(" · ") || "none"}</dd>
+              <dt>Evidence</dt><dd>{v.inputs.evidence.map((e: any) => e.ref + (e.document_version ? ` (${e.document_version})` : "")).join(" · ") || "none"}</dd>
+              <dt>Financial reports</dt><dd>{v.inputs.reports.map((r: any) => r.ref).join(" · ") || "none"}</dd>
+            </dl>
             <details className="mt"><summary>Approved text</summary><CitedText text={`${v.content.summary}\n\n${v.content.detail}`} evidence={c.evidence} reports={c.reports} /></details>
           </div>
         ))}{!c.versions.length && <div className="empty">Not approved yet. Approve the claim on the Claim tab when its four sections are ready.</div>}</div>
@@ -293,7 +298,7 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
       </section>
       <section className="card">
         <div className="h3">4. Attached evidence</div>
-        <table className="tbl compact">
+        <table className="tbl compact attached">
           <thead><tr><th>Evidence</th><th>Point it addresses</th><th>Relation</th></tr></thead>
           <tbody>{f.attached_evidence.map((a: any, i: number) => {
             const e = c.evidence.find((x: any) => x.ref === a.ref);
