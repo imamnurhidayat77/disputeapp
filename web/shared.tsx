@@ -1,0 +1,51 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+
+/** Load data with a reload function. */
+export function useLoad<T>(fn: () => Promise<T>, deps: any[]): [T | null, () => void, string | null] {
+  const [d, setD] = useState<T | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => { fn().then((x) => { setD(x); setErr(null); }).catch((e) => setErr(e.message)); }, deps);
+  useEffect(load, [load]);
+  return [d, load, err];
+}
+
+export type Me = { user: { id: number; name: string; email: string; is_admin: number }; ai: { enabled: boolean; model: string } };
+export const MeCtx = createContext<Me | null>(null);
+export const CaseCtx = createContext<{ kase: any; reload: () => void } | null>(null);
+export const useCase = () => useContext(CaseCtx)!;
+export const canWrite = (role: string) => role === "owner" || role === "editor";
+
+
+/** Page heading: title, one-line purpose and the page's main actions on the right. */
+export function PageHead({ title, lead, icon, children }: { title: React.ReactNode; lead?: React.ReactNode; icon?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <div className="pagetitle">
+      <div className="pt-main">{icon}<div><h1>{title}</h1>{lead && <p className="muted">{lead}</p>}</div></div>
+      {children && <div className="row gap">{children}</div>}
+    </div>
+  );
+}
+
+/** Runs an async action, keeping its error message and busy flag. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const run = async (fn: () => Promise<any>) => {
+    setBusy(true); setErr("");
+    try { await fn(); return true; } catch (e: any) { setErr(e.message || "Something went wrong."); return false; } finally { setBusy(false); }
+  };
+  return { busy, err, setErr, run };
+}
+export const ErrorBox = ({ msg }: { msg: string }) => (msg ? <div className="error" role="alert">{msg}</div> : null);
+
+/* The claim the user left to gather material for, so documents and scenarios can lead them back to it. */
+export type ClaimTask = { caseId: number; claimId: number; ref: string; title: string };
+const TASK_KEY = "claimTask";
+export const startClaimTask = (t: ClaimTask) => sessionStorage.setItem(TASK_KEY, JSON.stringify(t));
+export const endClaimTask = () => sessionStorage.removeItem(TASK_KEY);
+export function claimTask(caseId: number): ClaimTask | null {
+  try {
+    const t = JSON.parse(sessionStorage.getItem(TASK_KEY) || "null");
+    return t && t.caseId === caseId ? t : null;
+  } catch { return null; }
+}

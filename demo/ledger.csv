@@ -1,0 +1,17 @@
+date,reference,description,category,amount
+2025-04-30,PC-01,Payment claim 1 (April works),progress_claim,182000.00
+2025-05-08,PC-01-S,Payment schedule PC-01 (Engineer),certified,182000.00
+2025-05-29,RCPT-0412,Payment received PC-01,payment,182000.00
+2025-05-31,PC-02,Payment claim 2 (May works),progress_claim,214500.00
+2025-06-10,PC-02-S,Payment schedule PC-02 (Engineer),certified,205000.00
+2025-07-01,RCPT-0457,Payment received PC-02,payment,205000.00
+2025-06-30,PC-03,Payment claim 3 (June works),progress_claim,236800.00
+2025-07-09,PC-03-S,Payment schedule PC-03 (Engineer),certified,221300.00
+2025-07-29,RCPT-0501,Payment received PC-03,payment,221300.00
+2025-07-31,PC-04,Payment claim 4 (July works),progress_claim,198400.00
+2025-08-11,PC-04-S,Payment schedule PC-04 (Engineer),certified,176000.00
+2025-09-08,RCPT-0538,Part payment PC-04,payment,150000.00
+2025-08-20,VO-3,Variation VO-3 additional fire-stopping Level 3 (quoted),variation,48500.00
+2025-08-31,PC-05,Payment claim 5 (August works),progress_claim,162300.00
+2025-09-10,PC-05-S,Payment schedule PC-05 (Engineer),certified,140000.00
+2025-09-30,DLY-01,Site preliminaries during Level 3 access delay (21 days at 2450.00),delay_cost,51450.00

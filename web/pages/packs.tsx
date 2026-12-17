@@ -1,0 +1,65 @@
+import { areaTile } from "../areas";
+import { useConfirm } from "../ui";
+import React from "react";
+import { Link } from "react-router-dom";
+import { api, fileUrl, money, label, fmtDateTime } from "../api";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
+import { Download, FileText, Check } from "../icons";
+
+const ORDER = ["Cover and executive summary", "Claim schedule", "Detailed claims (four sections each)", "Evidence index and exhibits", "Traceability appendix"];
+
+export function Packs() {
+  const confirm = useConfirm();
+  const { kase, reload: reloadCase } = useCase();
+  const [packs, reload] = useLoad<any[]>(() => api(`/cases/${kase.id}/packs`), [kase.id]);
+  const [claims] = useLoad<any[]>(() => api(`/cases/${kase.id}/claims`), [kase.id]);
+  const { busy, err, run } = useAction();
+  const approved = claims?.filter((c) => c.status === "approved") || [];
+  const pending = claims?.filter((c) => c.status !== "approved") || [];
+  const total = approved.filter((c) => c.relation_type === "independent").reduce((n, c) => n + (c.amount || 0), 0);
+  const next = (packs?.[0]?.version_no || 0) + 1;
+  const issue = async () => {
+    if (!(await confirm({ title: `Issue dispute pack version ${next}?`, body: `It will include ${approved.length} approved ${approved.length === 1 ? "claim" : "claims"}. A Word file for review and a PDF for issue are generated and kept as a dated version.`, confirmLabel: `Issue version ${next}` }))) return;
+    run(async () => { await api(`/cases/${kase.id}/packs`, { method: "POST" }); reload(); reloadCase(); });
+  };
+  return (
+    <div className="pad">
+      <PageHead icon={areaTile("packs")} title="Dispute pack" lead="The finished document you send: your approved claims and the evidence behind them, as a Word file to check and a PDF to send. Your private notes are never included. Every pack you issue is kept." />
+      <div className="grid2 top">
+        <div className="card">
+          <div className="h3">Next pack: version {next}</div>
+          {claims && approved.length > 0 && <>
+            <ul className="plain checklist">
+              {approved.map((c) => <li key={c.id}><Check size={14} className="okc" /><span><Link to={`/cases/${kase.id}/claims/${c.id}`}>{c.ref} {c.title}</Link> <span className="muted small">approved v{c.approved_version} · {c.amount != null ? money(c.amount) : "non-financial"}{c.relation_type !== "independent" ? ` · ${label(c.relation_type).toLowerCase()}, not added to total` : ""}</span></span></li>)}
+            </ul>
+            <div className="packtotal"><span className="muted small">Total claimed</span>{total > 0 || !approved.some((c) => c.amount) ? <b>{money(total)}</b> : <span className="small muted">Not added up yet: the approved claims overlap another claim, so their amounts only count once that claim is approved.</span>}</div>
+          </>}
+          {claims && !approved.length && <div className="empty small">No approved claims yet. Approve at least one claim in <Link to={`/cases/${kase.id}/claims`}>Claims</Link> to issue a pack.</div>}
+          {pending.length > 0 && <div className="notice small">Not included because they are not approved: {pending.map((c, i) => <React.Fragment key={c.id}>{i ? ", " : ""}<Link to={`/cases/${kase.id}/claims/${c.id}`}>{c.ref}</Link></React.Fragment>)}</div>}
+          {canWrite(kase.role) && <button className="mt" disabled={busy || !approved.length} onClick={issue}>{busy ? "Generating Word and PDF…" : `Issue pack version ${next}`}</button>}
+          <ErrorBox msg={err} />
+        </div>
+        <div className="card">
+          <div className="h3">What goes in, in this order</div>
+          <ol className="steps">{ORDER.map((x) => <li key={x}>{x}</li>)}</ol>
+        </div>
+      </div>
+      <div className="h3 mt">Issued versions</div>
+      {packs && !packs.length ? <div className="empty">Nothing issued yet.</div> : (
+        <table className="tbl">
+          <thead><tr><th>Version</th><th>Issued</th><th>By</th><th>Files</th></tr></thead>
+          <tbody>{packs?.map((p) => (
+            <tr key={p.id}>
+              <td className="strong">v{p.version_no}</td><td className="nowrap">{fmtDateTime(p.issued_at)}</td><td>{p.issued_by}</td>
+              <td><div className="row gap wrap">
+                <a className="btn secondary sm" href={fileUrl(`/packs/${p.id}/docx`)}><Download size={14} />Word</a>
+                <a className="btn secondary sm" href={fileUrl(`/packs/${p.id}/pdf`)}><Download size={14} />PDF</a>
+                <a className="btn ghost sm" href={fileUrl(`/packs/${p.id}/manifest`)} target="_blank" rel="noreferrer"><FileText size={14} />Manifest</a>
+              </div></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+    </div>
+  );
+}

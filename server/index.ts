@@ -1,0 +1,823 @@
+import { HttpError } from "./errors.ts";
+import express from "express";
+import multer from "multer";
+import path from "node:path";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { db, all, get, run, tx, audit, J } from "./db.ts";
+import { ingestFile, clauseAt, docPages, type Library } from "./ingest.ts";
+import { runScenario } from "./finance.ts";
+import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages } from "./ai.ts";
+import { issuePack } from "./pack.ts";
+import { sendBlob, displayName } from "./storage.ts";
+import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
+  passwordProblem, DUMMY_HASH, needsRehash, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+app.use(express.json({ limit: "5mb" }));
+app.use((req, _res, next) => {
+  req.body ??= {};
+  if (!bodyIsSane(req.body)) return next(new HttpError(400, "The request is too large or too deeply nested."));
+  next();
+});
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
+
+import { fail } from "./errors.ts";
+import { text, oneOf, num, idsInCase, bodyIsSane } from "./validate.ts";
+
+/* ------------------------------------------------------------------ security headers, same-origin writes */
+app.disable("x-powered-by");
+if (process.env.TRUST_PROXY) app.set("trust proxy", process.env.TRUST_PROXY);
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  if (req.secure || process.env.NODE_ENV === "production") res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
+  // Cookie auth: refuse state-changing requests that a browser sent from another site.
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    const origin = req.header("origin");
+    let host = "";
+    try { host = origin ? new URL(origin).host : ""; } catch { /* "null" or malformed origin */ }
+    if (origin && host !== req.header("host")) return res.status(403).json({ error: "Cross-site request refused." });
+    // Browsers that omit Origin still send Sec-Fetch-Site.
+    if (!origin && req.header("sec-fetch-site") === "cross-site") return res.status(403).json({ error: "Cross-site request refused." });
+  }
+  next();
+});
+
+/* ------------------------------------------------------------------ accounts and sign-in */
+type Req = express.Request & { user?: any };
+const clientIp = (req: express.Request) => req.ip || req.socket.remoteAddress || "?";
+
+app.get("/api/auth/state", (req: Req, res) => {
+  res.json({ setupNeeded: setupNeeded(), user: userForToken(readCookie(req, COOKIE)) ?? null });
+});
+app.post("/api/auth/setup", (req: Req, res) => {
+  if (!setupNeeded()) fail(409, "This workspace already has an administrator. Sign in instead.");
+  const name = String(req.body.name || "").trim(), email = normEmail(req.body.email), pw = req.body.password;
+  if (!name) fail(400, "Enter your name.");
+  if (!validEmail(email)) fail(400, "Enter a valid email address.");
+  const bad = passwordProblem(pw); if (bad) fail(400, bad);
+  const id = tx(() => {
+    const existing = get("SELECT id FROM users WHERE email=?", email);
+    const uid = existing
+      ? (run("UPDATE users SET name=?, password_hash=?, is_admin=1, disabled=0 WHERE id=?", name, hashPassword(pw), existing.id), existing.id)
+      : run("INSERT INTO users (name, email, password_hash, is_admin) VALUES (?,?,?,1)", name, email, hashPassword(pw)).id;
+    // The first administrator takes ownership of any case created before accounts existed.
+    run("INSERT OR IGNORE INTO case_members (case_id, user_id, role) SELECT id, ?, 'owner' FROM cases", uid);
+    return uid;
+  });
+  audit(null, id, "account.setup");
+  setSessionCookie(req, res, createSession(id));
+  res.json({ ok: true });
+});
+app.post("/api/auth/login", (req: Req, res) => {
+  const email = normEmail(req.body.email), key = `${clientIp(req)}|${email}`;
+  if (tooManyAttempts(key)) fail(429, "Too many attempts. Wait 15 minutes and try again.");
+  const u = get("SELECT * FROM users WHERE email=?", email);
+  // Always run the hash check so an unknown email takes as long as a wrong password.
+  const ok = verifyPassword(String(req.body.password || ""), u?.password_hash ?? DUMMY_HASH);
+  if (!u || u.disabled || !ok) {
+    noteFailedAttempt(key);
+    audit(null, u?.id ?? null, "account.login_failed", { email: email.slice(0, 254), ip: clientIp(req) });
+    fail(401, "Email or password is incorrect.");
+  }
+  clearAttempts(key);
+  if (needsRehash(u.password_hash)) run("UPDATE users SET password_hash=? WHERE id=?", hashPassword(String(req.body.password)), u.id);
+  audit(null, u.id, "account.login", { ip: clientIp(req) });
+  setSessionCookie(req, res, createSession(u.id));
+  res.json({ ok: true });
+});
+app.post("/api/auth/logout", (req: Req, res) => {
+  endSession(readCookie(req, COOKIE));
+  setSessionCookie(req, res, null);
+  res.json({ ok: true });
+});
+
+// Everything below needs a signed-in user.
+app.use("/api", (req: Req, _res, next) => {
+  req.user = userForToken(readCookie(req, COOKIE));
+  if (!req.user) return next(new HttpError(401, "Your session has ended. Sign in again."));
+  next();
+});
+const needAdmin = (req: Req) => { if (!req.user.is_admin) fail(403, "Only an administrator can do this."); };
+
+app.post("/api/auth/password", (req: Req, res) => {
+  const u = get("SELECT password_hash FROM users WHERE id=?", req.user.id);
+  if (!verifyPassword(String(req.body.current || ""), u.password_hash)) fail(400, "Your current password is incorrect.");
+  const bad = passwordProblem(req.body.password); if (bad) fail(400, bad);
+  run("UPDATE users SET password_hash=? WHERE id=?", hashPassword(req.body.password), req.user.id);
+  endAllSessions(req.user.id);
+  setSessionCookie(req, res, createSession(req.user.id));
+  audit(null, req.user.id, "account.password");
+  res.json({ ok: true });
+});
+
+app.get("/api/users", (req: Req, res) => {
+  // Non-admins only need names and emails to add people to a case.
+  res.json(req.user.is_admin ? all(`SELECT ${PUBLIC_USER}, password_hash IS NOT NULL AS can_sign_in FROM users ORDER BY name`)
+    : all("SELECT id, name, email FROM users WHERE disabled=0 ORDER BY name"));
+});
+app.post("/api/users", (req: Req, res) => {
+  needAdmin(req);
+  const name = String(req.body.name || "").trim(), email = normEmail(req.body.email);
+  if (!name) fail(400, "Enter a name.");
+  if (!validEmail(email)) fail(400, "Enter a valid email address.");
+  if (get("SELECT 1 FROM users WHERE email=?", email)) fail(409, "A user with that email already exists.");
+  const bad = passwordProblem(req.body.password); if (bad) fail(400, bad);
+  const r = run("INSERT INTO users (name, email, password_hash, is_admin) VALUES (?,?,?,?)", name, email, hashPassword(req.body.password), req.body.is_admin ? 1 : 0);
+  audit(null, req.user.id, "user.create", { user_id: r.id, email });
+  res.json({ id: r.id });
+});
+app.patch("/api/users/:id", (req: Req, res) => {
+  needAdmin(req);
+  const id = Number(req.params.id), b = req.body;
+  const u = get("SELECT * FROM users WHERE id=?", id) || fail(404, "User not found.");
+  if (id === req.user.id && (b.disabled || b.is_admin === false)) fail(400, "You cannot remove your own administrator access.");
+  tx(() => {
+    if (typeof b.name === "string" && b.name.trim()) run("UPDATE users SET name=? WHERE id=?", b.name.trim(), id);
+    if (b.is_admin !== undefined) run("UPDATE users SET is_admin=? WHERE id=?", b.is_admin ? 1 : 0, id);
+    if (b.disabled !== undefined) { run("UPDATE users SET disabled=? WHERE id=?", b.disabled ? 1 : 0, id); if (b.disabled) endAllSessions(id); }
+    if (b.password !== undefined) {
+      const bad = passwordProblem(b.password); if (bad) fail(400, bad);
+      run("UPDATE users SET password_hash=? WHERE id=?", hashPassword(b.password), id);
+      endAllSessions(id);
+    }
+  });
+  audit(null, req.user.id, "user.update", { user_id: id, email: u.email, fields: Object.keys(b).filter((k) => k !== "password").concat(b.password ? ["password reset"] : []) });
+  res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ case permissions */
+function roleIn(caseId: number, userId: number): string | null {
+  return get("SELECT role FROM case_members WHERE case_id=? AND user_id=?", caseId, userId)?.role ?? null;
+}
+function need(req: Req, caseId: number, write = false, owner = false) {
+  if (!caseId) fail(404, "Not found");
+  const r = roleIn(caseId, req.user.id);
+  if (!r) fail(403, "You do not have access to this case.");
+  if (owner && r !== "owner") fail(403, "Only a case owner can do this.");
+  if (write && r === "viewer") fail(403, "Your role on this case is read-only.");
+  return r;
+}
+const caseOf = {
+  document: (id: any) => get("SELECT case_id FROM documents WHERE id=?", id)?.case_id,
+  evidence: (id: any) => get("SELECT case_id FROM evidence WHERE id=?", id)?.case_id,
+  claim: (id: any) => get("SELECT case_id FROM claims WHERE id=?", id)?.case_id,
+  note: (id: any) => get("SELECT case_id FROM notes WHERE id=?", id)?.case_id,
+  scenario: (id: any) => get("SELECT case_id FROM scenarios WHERE id=?", id)?.case_id,
+  report: (id: any) => get("SELECT case_id FROM reports WHERE id=?", id)?.case_id,
+  link: (id: any) => get("SELECT e.case_id FROM evidence_links l JOIN evidence e ON e.id=l.evidence_id WHERE l.id=?", id)?.case_id,
+  pack: (id: any) => get("SELECT case_id FROM packs WHERE id=?", id)?.case_id,
+};
+const cid = (req: Req) => Number(req.params.cid);
+
+/* ------------------------------------------------------------------ users and cases */
+function checkCaseFields(b: any) {
+  text(b.title, 500, "Case title"); text(b.reference, 100, "Reference");
+  text(b.description, 20_000, "Description"); text(b.outcome_sought, 20_000, "Outcome sought");
+  if (Array.isArray(b.parties) && (b.parties.length > 50 || b.parties.some((p: any) => typeof p?.name !== "string" || p.name.length > 300 || (p.role != null && typeof p.role !== "string")))) fail(400, "Each party needs a name (up to 300 characters).");
+}
+const CLAIM_ENUMS = { remedy_type: ["financial", "non_financial", "both"], amount_status: ["provisional", "confirmed"], relation_type: ["independent", "overlaps", "alternative"] } as const;
+function checkClaim(b: any, caseId: number, self?: number) {
+  text(b.title, 500, "Title"); text(b.ref, 30, "Reference");
+  for (const k of ["summary", "detail", "remedy_text", "relation_note", "amount_basis"]) text(b[k], 100_000, k.replace("_", " "));
+  oneOf(b.remedy_type, CLAIM_ENUMS.remedy_type, "Remedy"); oneOf(b.amount_status, CLAIM_ENUMS.amount_status, "Amount status"); oneOf(b.relation_type, CLAIM_ENUMS.relation_type, "Relationship");
+  if ("amount" in b) b.amount = num(b.amount, "Amount");
+  if (b.amount_report_id != null) idsInCase("reports", b.amount_report_id, caseId, "Amount report");
+  if (b.relation_claim_id != null) { idsInCase("claims", b.relation_claim_id, caseId, "Related claim"); if (Number(b.relation_claim_id) === self) fail(400, "A claim cannot relate to itself."); }
+}
+
+app.get("/api/me", (req: Req, res) => res.json({ user: req.user, ai: { enabled: aiEnabled(), model: MODEL } }));
+
+app.get("/api/cases", (req: Req, res) => {
+  res.json(all(`SELECT c.*, m.role,
+      (SELECT COUNT(*) FROM documents d WHERE d.case_id=c.id) AS documents,
+      (SELECT COUNT(*) FROM claims k WHERE k.case_id=c.id) AS claims,
+      (SELECT MAX(at) FROM audit a WHERE a.case_id=c.id) AS last_activity
+    FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=? ORDER BY COALESCE(last_activity, c.created_at) DESC`, req.user.id)
+    .map((c) => ({ ...c, parties: J(c.parties, []) })));
+});
+// Chronology of the case: dated documents plus the team's milestones (reports, approvals, packs).
+app.get("/api/cases/:cid/timeline", (req: Req, res) => {
+  need(req, cid(req));
+  const id = cid(req);
+  const docs = all(`SELECT id, title, library, kind, doc_date date FROM documents WHERE case_id=? AND doc_date IS NOT NULL AND parent_id IS NULL
+    AND version_no=(SELECT MAX(version_no) FROM documents d2 WHERE COALESCE(d2.version_group, d2.id)=COALESCE(documents.version_group, documents.id))`, id)
+    .map((d) => ({ type: "document", ...d }));
+  const reports = all("SELECT id, ref, result, date(created_at) date FROM reports WHERE case_id=?", id).map((r) => ({ type: "report", ...r }));
+  const approvals = all(`SELECT k.id claim_id, k.ref, v.version_no, date(v.approved_at) date FROM claim_versions v JOIN claims k ON k.id=v.claim_id WHERE k.case_id=? AND v.approved_at IS NOT NULL`, id).map((a) => ({ type: "approval", ...a }));
+  const packs = all("SELECT id, version_no, date(issued_at) date FROM packs WHERE case_id=?", id).map((p) => ({ type: "pack", ...p }));
+  res.json([...docs, ...reports, ...approvals, ...packs].sort((a, b) => String(a.date).localeCompare(String(b.date))));
+});
+
+// Home: what needs attention across every case the user is on, plus recent activity.
+app.get("/api/home", (req: Req, res) => {
+  const cases = all(`SELECT c.id, c.title, c.reference, m.role FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=?`, req.user.id);
+  const todo: any[] = [];
+  for (const k of cases) {
+    const libs = all("SELECT library, COUNT(*) n FROM documents WHERE case_id=? AND review_status!='reviewed' GROUP BY library ORDER BY n DESC", k.id);
+    const unreviewed = libs.reduce((n, l) => n + l.n, 0);
+    const nDocs = get("SELECT COUNT(*) n FROM documents WHERE case_id=?", k.id).n, nClaims = get("SELECT COUNT(*) n FROM claims WHERE case_id=?", k.id).n;
+    if (!nDocs) todo.push({ kind: "start", case_id: k.id, case_title: k.title, to: "library/correspondence" });
+    else if (!nClaims) todo.push({ kind: "noclaims", case_id: k.id, case_title: k.title, to: "claims" });
+    if (unreviewed) todo.push({ kind: "review", case_id: k.id, case_title: k.title, n: unreviewed, to: `library/${libs[0].library}` });
+    for (const cl of all("SELECT id, ref, title, status FROM claims WHERE case_id=? ORDER BY sort_order", k.id)) {
+      if (cl.status !== "approved") { todo.push({ kind: "claim", case_id: k.id, case_title: k.title, claim_id: cl.id, ref: cl.ref, title: cl.title, status: cl.status }); continue; }
+      const v = get("SELECT inputs FROM claim_versions WHERE claim_id=? ORDER BY version_no DESC LIMIT 1", cl.id);
+      const changes = v ? sourceChanges(J(v.inputs)) : [];
+      if (changes.length) todo.push({ kind: "stale", case_id: k.id, case_title: k.title, claim_id: cl.id, ref: cl.ref, title: cl.title, n: changes.length });
+    }
+    const lastApproval = get("SELECT MAX(v.approved_at) at FROM claim_versions v JOIN claims c ON c.id=v.claim_id WHERE c.case_id=?", k.id).at;
+    const lastPack = get("SELECT MAX(issued_at) at FROM packs WHERE case_id=?", k.id).at;
+    if (lastApproval && (!lastPack || lastApproval > lastPack)) todo.push({ kind: "pack", case_id: k.id, case_title: k.title, first: !lastPack });
+  }
+  const ids = cases.map((k) => k.id);
+  const activity = ids.length ? all(`SELECT a.id, a.case_id, a.action, a.detail, a.at, u.name, c.title case_title FROM audit a LEFT JOIN users u ON u.id=a.user_id JOIN cases c ON c.id=a.case_id
+    WHERE a.case_id IN (${ids.map(() => "?").join(",")}) ORDER BY a.id DESC LIMIT 15`, ...ids) : [];
+  const cards = cases.map((k) => ({ ...k,
+    documents: get("SELECT COUNT(*) n FROM documents WHERE case_id=?", k.id).n,
+    claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=?", k.id).n,
+    approved: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND status='approved'", k.id).n,
+    total: get("SELECT COALESCE(SUM(amount),0) n FROM claims WHERE case_id=? AND relation_type='independent'", k.id).n,
+    packs: get("SELECT COUNT(*) n FROM packs WHERE case_id=?", k.id).n,
+    last_activity: get("SELECT MAX(at) at FROM audit WHERE case_id=?", k.id).at,
+  }));
+  res.json({ cases: cases.length, cards, todo, activity });
+});
+
+app.post("/api/cases", (req: Req, res) => {
+  const b = req.body;
+  if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Enter a case title.");
+  if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
+  checkCaseFields(b);
+  b.title = b.title.trim();
+  const id = tx(() => {
+    const r = run("INSERT INTO cases (title, reference, description, parties, outcome_sought) VALUES (?,?,?,?,?)", b.title, b.reference ?? null, b.description ?? null, JSON.stringify(b.parties ?? []), b.outcome_sought ?? null);
+    run("INSERT INTO case_members (case_id, user_id, role) VALUES (?,?, 'owner')", r.id, req.user.id);
+    return r.id;
+  });
+  audit(id, req.user.id, "case.create");
+  res.json({ id });
+});
+app.get("/api/cases/:cid", (req: Req, res) => {
+  const role = need(req, cid(req));
+  const c = get("SELECT * FROM cases WHERE id=?", cid(req));
+  const counts = Object.fromEntries(all("SELECT library, COUNT(*) n FROM documents WHERE case_id=? GROUP BY library", c.id).map((r) => [r.library, r.n]));
+  counts.strategy = get("SELECT COUNT(*) n FROM notes WHERE case_id=?", c.id).n;
+  res.json({
+    ...c, parties: J(c.parties, []), role, counts,
+    members: all("SELECT u.id, u.name, u.email, m.role FROM case_members m JOIN users u ON u.id=m.user_id WHERE m.case_id=? ORDER BY u.id", c.id),
+    claims: all("SELECT id, ref, title, amount, status, relation_type, remedy_type FROM claims WHERE case_id=? ORDER BY sort_order, id", c.id),
+    stats: {
+      evidence: get("SELECT COUNT(*) n FROM evidence WHERE case_id=?", c.id).n,
+      claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=?", c.id).n,
+      approved: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND status='approved'", c.id).n,
+      reports: get("SELECT COUNT(*) n FROM reports WHERE case_id=?", c.id).n,
+      packs: get("SELECT COUNT(*) n FROM packs WHERE case_id=?", c.id).n,
+      fin_claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND remedy_type!='non_financial'", c.id).n,
+      transactions: get("SELECT COUNT(*) n FROM transactions WHERE case_id=?", c.id).n,
+      stale: all(`SELECT (SELECT inputs FROM claim_versions v WHERE v.claim_id=k.id ORDER BY version_no DESC LIMIT 1) inputs FROM claims k WHERE k.case_id=? AND k.status='approved'`, c.id)
+        .filter((r) => r.inputs && sourceChanges(J(r.inputs)).length).length,
+      pack_outdated: !!get(`SELECT 1 x FROM claim_versions v JOIN claims k ON k.id=v.claim_id WHERE k.case_id=?
+        AND v.approved_at > COALESCE((SELECT MAX(issued_at) FROM packs WHERE case_id=?), '')`, c.id, c.id),
+    },
+  });
+});
+app.patch("/api/cases/:cid", (req: Req, res) => {
+  need(req, cid(req), true);
+  const b = req.body;
+  if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim())) fail(400, "A case needs a title.");
+  if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
+  checkCaseFields(b);
+  const cur = get("SELECT * FROM cases WHERE id=?", cid(req));
+  run("UPDATE cases SET title=?, reference=?, description=?, parties=?, outcome_sought=? WHERE id=?",
+    b.title ?? cur.title, b.reference ?? cur.reference, b.description ?? cur.description, b.parties ? JSON.stringify(b.parties) : cur.parties, b.outcome_sought ?? cur.outcome_sought, cur.id);
+  audit(cur.id, req.user.id, "case.update");
+  res.json({ ok: true });
+});
+app.put("/api/cases/:cid/members", (req: Req, res) => {
+  need(req, cid(req), true, true);
+  const { user_id, role } = req.body;
+  if (role !== null && !["owner", "editor", "viewer"].includes(role)) fail(400, "Unknown role.");
+  if (!get("SELECT 1 FROM users WHERE id=?", user_id)) fail(404, "User not found.");
+  tx(() => {
+    if (role === null) run("DELETE FROM case_members WHERE case_id=? AND user_id=?", cid(req), user_id);
+    else run("INSERT INTO case_members (case_id, user_id, role) VALUES (?,?,?) ON CONFLICT(case_id, user_id) DO UPDATE SET role=excluded.role", cid(req), user_id, role);
+    if (!get("SELECT 1 FROM case_members WHERE case_id=? AND role='owner'", cid(req))) fail(400, "A case needs at least one owner.");
+  });
+  audit(cid(req), req.user.id, "member.set", { user_id, role });
+  res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ libraries / documents */
+
+app.get("/api/cases/:cid/documents", (req: Req, res) => {
+  need(req, cid(req));
+  const q = req.query as Record<string, string>;
+  const where = ["d.case_id=?"]; const p: any[] = [cid(req)];
+  if (q.library) { where.push("d.library=?"); p.push(q.library); }
+  if (q.status) { where.push("d.review_status=?"); p.push(q.status); }
+  if (q.important === "1") where.push("d.important=1");
+  if (q.from) { where.push("d.doc_date>=?"); p.push(q.from); }
+  if (q.to) { where.push("d.doc_date<=?"); p.push(q.to); }
+  if (q.party) { where.push("(d.parties LIKE ? OR d.sender LIKE ? OR d.recipients LIKE ?)"); p.push(`%${q.party}%`, `%${q.party}%`, `%${q.party}%`); }
+  if (q.q) { where.push("(d.title LIKE ? OR d.pages LIKE ? OR d.subject LIKE ?)"); p.push(`%${q.q}%`, `%${q.q}%`, `%${q.q}%`); }
+  if (q.claim) { where.push("d.id IN (SELECT e.document_id FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id WHERE l.claim_id=?)"); p.push(q.claim); }
+  if (q.latest !== "0") where.push("d.version_no = (SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group)");
+  const rows = all(`SELECT d.id, d.library, d.title, d.kind, d.version_no, d.version_label, d.version_group, d.parent_id, d.doc_date, d.parties, d.sender, d.recipients, d.subject, d.thread_id,
+      d.important, d.review_status, d.created_at,
+      (SELECT COUNT(*) FROM evidence e WHERE e.document_id=d.id) evidence_count,
+      (SELECT GROUP_CONCAT(DISTINCT c.ref) FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id JOIN claims c ON c.id=l.claim_id WHERE e.document_id=d.id) claim_refs
+    FROM documents d WHERE ${where.join(" AND ")} ORDER BY COALESCE(d.doc_date, d.created_at) DESC, d.id DESC`, ...p);
+  res.json(rows.map((r) => ({ ...r, parties: J(r.parties, []) })));
+});
+
+app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, res) => {
+  need(req, cid(req), true);
+  const files = (req.files as Express.Multer.File[]) || [];
+  if (!files.length) fail(400, "No file uploaded");
+  const lib = req.body.library as Library;
+  if (!["correspondence", "contracts", "legal", "reports", "financial"].includes(lib)) fail(400, "Unknown library");
+  const ids: number[] = [];
+  for (const f of files)
+    ids.push(await ingestFile({ caseId: cid(req), library: lib, userId: req.user.id, title: files.length === 1 ? req.body.title || undefined : undefined,
+      versionOf: req.body.version_of ? Number(req.body.version_of) : null, versionLabel: req.body.version_label || undefined, docDate: req.body.doc_date || undefined,
+      parties: req.body.parties ? String(req.body.parties).split(",").map((s) => s.trim()).filter(Boolean) : undefined }, f.originalname, f.buffer, f.mimetype));
+  audit(cid(req), req.user.id, "document.import", { ids });
+  res.json({ ids });
+});
+
+// Suggests passages in a document that bear on a claim. Nothing is saved: the user reviews each one and saves it as evidence.
+app.post("/api/documents/:id/suggest", async (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  if (caseOf.claim(req.body?.claim_id) !== c) fail(400, "Choose a claim in this case.");
+  const d = get("SELECT title, pages, kind FROM documents WHERE id=?", req.params.id);
+  if (d.kind === "image" || d.kind === "csv") fail(400, "Passages can only be found in text documents.");
+  const claim = get("SELECT id, ref, title, summary, remedy_text FROM claims WHERE id=?", req.body.claim_id);
+  const r = await findPassages(claim, { title: d.title, pages: J(d.pages, []) });
+  audit(c, req.user.id, "ai.find_passages", { document: Number(req.params.id), claim: claim.id, engine: r.engine, found: r.passages.length });
+  res.json(r);
+});
+// Searches every latest-version text document in the case for one claim. Nothing is saved: the user picks what to keep.
+app.post("/api/claims/:id/find-evidence", async (req: Req, res) => {
+  const c = caseOf.claim(req.params.id); need(req, c, true);
+  const claim = get("SELECT id, ref, title, summary, remedy_text FROM claims WHERE id=?", req.params.id);
+  const docs = all(`SELECT id, title, library, pages FROM documents d WHERE case_id=? AND kind NOT IN ('image','csv')
+    AND version_no=(SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group) ORDER BY id LIMIT 12`, c);
+  if (!docs.length) fail(400, "There are no text documents in this case yet. Import a contract or correspondence first.");
+  const saved = all("SELECT document_id, location FROM evidence WHERE case_id=? AND document_id IS NOT NULL", c).map((e) => ({ doc: e.document_id, loc: J(e.location, {}) }));
+  const results = await Promise.all(docs.map(async (d) => {
+    const r = await findPassages(claim, { title: d.title, pages: J(d.pages, []) });
+    const fresh = r.passages.filter((p) => !saved.some((e) => e.doc === d.id && e.loc.page === p.page && e.loc.start < p.end && e.loc.end > p.start));
+    return { engine: r.engine, document: { id: d.id, title: d.title, library: d.library }, passages: fresh };
+  }));
+  const found = results.reduce((n, r) => n + r.passages.length, 0);
+  audit(c, req.user.id, "ai.find_passages", { claim: claim.id, documents: docs.length, engine: results[0].engine, found });
+  res.json({ engine: results[0].engine, documents: docs.length, results: results.filter((r) => r.passages.length) });
+});
+app.get("/api/documents/:id", (req: Req, res) => {
+  const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
+  if (!d) fail(404, "Not found");
+  const role = need(req, d.case_id);
+  const evidence = all("SELECT id FROM evidence WHERE document_id=? ORDER BY id", d.id).map((r) => evidenceView(r.id));
+  res.json({
+    ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence,
+    versions: all("SELECT id, version_no, version_label, created_at FROM documents WHERE version_group=? ORDER BY version_no", d.version_group),
+    thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? ORDER BY doc_date, id", d.case_id, d.thread_id) : [],
+    attachments: all("SELECT id, title, kind FROM documents WHERE parent_id=?", d.id),
+    transactions: d.kind === "csv" ? all("SELECT * FROM transactions WHERE document_id=? ORDER BY row_no", d.id) : [],
+  });
+});
+app.get("/api/documents/:id/file", async (req: Req, res) => {
+  const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
+  if (!d) fail(404, "Not found");
+  need(req, d.case_id);
+  // Only types the browser renders safely are shown inline; anything else (HTML, SVG, ...) downloads.
+  const safe = /^(application\/pdf|image\/(png|jpe?g|gif|webp)|text\/plain)$/.test(d.mime || "");
+  if (!d.file_path) fail(404, "This document has no stored file.");
+  res.setHeader("Content-Type", safe ? d.mime : "application/octet-stream");
+  res.setHeader("Content-Disposition", `${safe ? "inline" : "attachment"}; filename="${displayName(d.file_path)}"`);
+  await sendBlob(res, d.file_path);
+});
+app.patch("/api/documents/:id", (req: Req, res) => {
+  const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
+  if (!d) fail(404, "Not found");
+  need(req, d.case_id, true);
+  const b = req.body;
+  if (b.review_status != null && !["unreviewed", "in_review", "reviewed"].includes(b.review_status)) fail(400, "Unknown review status.");
+  if (b.title != null && (typeof b.title !== "string" || !b.title.trim() || b.title.length > 500)) fail(400, "Enter a title of up to 500 characters.");
+  run("UPDATE documents SET important=?, review_status=?, title=?, doc_date=?, parties=? WHERE id=?",
+    b.important != null ? (b.important ? 1 : 0) : d.important, b.review_status ?? d.review_status, b.title ?? d.title, b.doc_date ?? d.doc_date, b.parties ? JSON.stringify(b.parties) : d.parties, d.id);
+  audit(d.case_id, req.user.id, "document.update", { id: d.id, ...b });
+  res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ evidence register */
+
+function nextRef(caseId: number) {
+  const n = all("SELECT ref FROM evidence WHERE case_id=?", caseId).reduce((m, r) => Math.max(m, Number(r.ref.split("-")[1])), 0);
+  return `EV-${String(n + 1).padStart(3, "0")}`;
+}
+function addLinks(evId: number, links: any[] = []) {
+  for (const l of links) {
+    if (!l.claim_id || !l.point?.trim()) fail(400, "Each claim link needs a claim and the specific point it addresses.");
+    if (!["supports", "contradicts", "context"].includes(l.relation)) fail(400, "Relation must be supports, contradicts or context.");
+    run("INSERT INTO evidence_links (evidence_id, claim_id, point, relation) VALUES (?,?,?,?)", evId, l.claim_id, l.point.trim(), l.relation);
+  }
+}
+
+app.get("/api/cases/:cid/evidence", (req: Req, res) => {
+  need(req, cid(req));
+  const q = req.query as Record<string, string>;
+  let ids = all("SELECT id FROM evidence WHERE case_id=? ORDER BY id", cid(req)).map((r) => r.id);
+  if (q.claim) { const s = new Set(all("SELECT evidence_id FROM evidence_links WHERE claim_id=?", q.claim).map((r) => r.evidence_id)); ids = ids.filter((i) => s.has(i)); }
+  let rows = ids.map((i) => evidenceView(i)!);
+  if (q.library) rows = rows.filter((e) => (e.source?.type === "report" ? "financial" : e.source?.library) === q.library);
+  if (q.q) { const s = q.q.toLowerCase(); rows = rows.filter((e) => `${e.ref} ${e.extract} ${e.explanation} ${e.citation}`.toLowerCase().includes(s)); }
+  res.json(rows);
+});
+
+app.post("/api/cases/:cid/evidence", (req: Req, res) => {
+  need(req, cid(req), true);
+  const b = req.body;
+  const id = tx(() => {
+    let kind = "passage", extract = String(b.extract || ""), location: any = {}, docId = null, repId = null;
+    if (b.document_id) {
+      const d = get("SELECT * FROM documents WHERE id=?", b.document_id);
+      if (!d || d.case_id !== cid(req)) fail(400, "Document not in this case");
+      docId = d.id;
+      const pages = J(d.pages, []);
+      if (d.kind === "image") { kind = "image"; location = { label: b.label || "Whole image" }; extract = extract || b.label || d.title; }
+      else if (b.row) {
+        kind = "transaction";
+        const t = get("SELECT * FROM transactions WHERE document_id=? AND row_no=?", d.id, b.row);
+        if (!t) fail(400, "Row not found");
+        location = { row: t.row_no, label: `Row ${t.row_no}` };
+        extract = extract || `${t.tx_date} | ${t.reference} | ${t.description} | ${t.category} | ${t.amount.toFixed(2)}`;
+      } else {
+        const pi = pages.findIndex((p: any) => p.n === Number(b.page));
+        if (pi < 0) fail(400, "Page not found");
+        const page = pages[pi];
+        const start = Number(b.start), end = Number(b.end);
+        if (!(end > start) || page.text.slice(start, end) !== extract) fail(400, "Selected text does not match the stored document text at that location.");
+        location = { page: page.n, page_label: page.label, start, end, message_id: page.meta?.message_id ?? undefined };
+        if (d.library === "contracts" || d.library === "legal") location.clause = b.clause || clauseAt(pages, pi, start) || undefined;
+        if (d.kind === "pdf") location.label = `${location.clause ? `cl. ${location.clause}, ` : ""}page ${page.n}`;
+        else if (d.kind === "email") location.label = `${d.sender} ${d.doc_date ?? ""}, ${page.label.toLowerCase()}`;
+        else location.label = page.label;
+      }
+    } else if (b.report_id) {
+      const r = reportView(b.report_id);
+      if (!r || r.case_id !== cid(req)) fail(400, "Report not in this case");
+      repId = r.id;
+      const s = r.snapshot;
+      if (b.scope === "result") {
+        const l = s.calculation.find((x: any) => x.key === b.key) || fail(400, "Unknown calculation line");
+        kind = "figure"; location = { scope: "result", key: l.key, label: `line "${l.key}"` };
+        extract = extract || `${l.label}: ${l.value.toFixed(2)} (${l.formula})`;
+      } else if (b.scope === "table") {
+        kind = "table"; location = { scope: "table", table: b.table || "calculation", label: `${b.table || "calculation"} table` };
+        extract = extract || s.calculation.map((l: any) => `${l.label}: ${l.value.toFixed(2)}`).join("\n");
+      } else {
+        kind = "report"; location = { scope: "report", label: "whole report" };
+        extract = extract || `${s.scenario.name}, period ${s.period.from} to ${s.period.to}: result ${s.result.toFixed(2)}`;
+      }
+    } else fail(400, "Evidence needs a source document or report");
+    const ref = nextRef(cid(req));
+    const r = run("INSERT INTO evidence (case_id, ref, kind, document_id, report_id, extract, location, explanation, created_by) VALUES (?,?,?,?,?,?,?,?,?)",
+      cid(req), ref, kind, docId, repId, extract, JSON.stringify(location), b.explanation ?? null, req.user.id);
+    addLinks(r.id, b.links);
+    if (docId) run("UPDATE documents SET review_status=CASE WHEN review_status='unreviewed' THEN 'in_review' ELSE review_status END WHERE id=?", docId);
+    return r.id;
+  });
+  audit(cid(req), req.user.id, "evidence.create", { id });
+  res.json(evidenceView(id));
+});
+app.get("/api/evidence/:id", (req: Req, res) => { need(req, caseOf.evidence(req.params.id)); res.json(evidenceView(Number(req.params.id))); });
+app.patch("/api/evidence/:id", (req: Req, res) => {
+  need(req, caseOf.evidence(req.params.id), true);
+  run("UPDATE evidence SET explanation=?, updated_at=datetime('now') WHERE id=?", req.body.explanation ?? null, req.params.id);
+  res.json(evidenceView(Number(req.params.id)));
+});
+app.post("/api/evidence/:id/links", (req: Req, res) => {
+  const c = caseOf.evidence(req.params.id); need(req, c, true);
+  if (caseOf.claim(req.body.claim_id) !== c) fail(400, "Claim not in this case");
+  addLinks(Number(req.params.id), [req.body]);
+  res.json(evidenceView(Number(req.params.id)));
+});
+app.patch("/api/links/:id", (req: Req, res) => {
+  need(req, caseOf.link(req.params.id), true);
+  const l = get("SELECT * FROM evidence_links WHERE id=?", req.params.id);
+  run("UPDATE evidence_links SET point=?, relation=? WHERE id=?", req.body.point ?? l.point, req.body.relation ?? l.relation, l.id);
+  res.json({ ok: true });
+});
+app.delete("/api/links/:id", (req: Req, res) => {
+  need(req, caseOf.link(req.params.id), true);
+  run("DELETE FROM evidence_links WHERE id=?", req.params.id);
+  res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ strategy & ideas */
+
+const NOTE_TYPES = ["argument", "counterargument", "question", "note"] as const, NOTE_STATUS = ["working", "approved", "set_aside"] as const;
+function checkNote(b: any, caseId: number) {
+  text(b.title, 500, "Title"); text(b.body, 100_000, "Note");
+  oneOf(b.note_type, NOTE_TYPES, "Note type"); oneOf(b.status, NOTE_STATUS, "Status");
+  idsInCase("claims", b.claim_ids, caseId, "Linked claims"); idsInCase("evidence", b.evidence_ids, caseId, "Linked evidence");
+}
+const setNoteTags = (id: number, b: any) => {
+  if (b.claim_ids) { run("DELETE FROM note_claims WHERE note_id=?", id); for (const c of b.claim_ids) run("INSERT INTO note_claims VALUES (?,?)", id, c); }
+  if (b.evidence_ids) { run("DELETE FROM note_evidence WHERE note_id=?", id); for (const e of b.evidence_ids) run("INSERT INTO note_evidence VALUES (?,?)", id, e); }
+};
+app.get("/api/cases/:cid/notes", (req: Req, res) => {
+  need(req, cid(req));
+  const q = req.query as Record<string, string>;
+  let rows = all("SELECT id FROM notes WHERE case_id=? ORDER BY updated_at DESC", cid(req)).map((r) => noteView(r.id)!);
+  if (q.claim) rows = rows.filter((n) => n.whole_dispute || n.claims.some((c: any) => c.id === Number(q.claim)));
+  if (q.status) rows = rows.filter((n) => n.status === q.status);
+  res.json(rows);
+});
+app.post("/api/cases/:cid/notes", (req: Req, res) => {
+  need(req, cid(req), true);
+  const b = req.body;
+  if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Give the note a title.");
+  checkNote(b, cid(req));
+  const id = tx(() => {
+    const r = run("INSERT INTO notes (case_id, title, body, note_type, status, whole_dispute, created_by) VALUES (?,?,?,?,?,?,?)",
+      cid(req), b.title, b.body ?? "", b.note_type ?? "argument", b.status ?? "working", b.whole_dispute ? 1 : 0, req.user.id);
+    setNoteTags(r.id, b);
+    return r.id;
+  });
+  audit(cid(req), req.user.id, "note.create", { note: id });
+  res.json(noteView(id));
+});
+app.patch("/api/notes/:id", (req: Req, res) => {
+  need(req, caseOf.note(req.params.id), true);
+  const n = get("SELECT * FROM notes WHERE id=?", req.params.id), b = req.body;
+  checkNote(b, n.case_id);
+  tx(() => {
+    run("UPDATE notes SET title=?, body=?, note_type=?, status=?, whole_dispute=?, version_no=version_no+1, updated_at=datetime('now') WHERE id=?",
+      b.title ?? n.title, b.body ?? n.body, b.note_type ?? n.note_type, b.status ?? n.status, b.whole_dispute != null ? (b.whole_dispute ? 1 : 0) : n.whole_dispute, n.id);
+    setNoteTags(n.id, b);
+  });
+  audit(n.case_id, req.user.id, "note.update", { note: n.id });
+  res.json(noteView(n.id));
+});
+app.delete("/api/notes/:id", (req: Req, res) => {
+  const c = caseOf.note(req.params.id);
+  need(req, c, true);
+  const n = get("SELECT title FROM notes WHERE id=?", req.params.id);
+  run("DELETE FROM notes WHERE id=?", req.params.id);
+  audit(c, req.user.id, "note.delete", { title: n?.title });
+  res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ financial */
+
+app.get("/api/cases/:cid/financial", (req: Req, res) => {
+  need(req, cid(req));
+  res.json({
+    transactions: all("SELECT t.*, d.title doc_title, d.version_label FROM transactions t JOIN documents d ON d.id=t.document_id WHERE t.case_id=? ORDER BY tx_date, row_no", cid(req)),
+    categories: all("SELECT category, COUNT(*) n, SUM(amount) total FROM transactions WHERE case_id=? GROUP BY category", cid(req)),
+    scenarios: all("SELECT * FROM scenarios WHERE case_id=? ORDER BY id", cid(req)).map((s) => ({
+      ...s, config: J(s.config),
+      reports: all("SELECT id, ref, version_no, result, created_at FROM reports WHERE scenario_id=? ORDER BY version_no DESC", s.id),
+    })),
+  });
+});
+app.post("/api/cases/:cid/scenarios", (req: Req, res) => {
+  need(req, cid(req), true);
+  if (typeof req.body.name !== "string" || !req.body.name.trim()) fail(400, "Give the scenario a name.");
+  if (!req.body.config?.period?.from || !req.body.config?.period?.to) fail(400, "Set the period the scenario covers.");
+  const r = run("INSERT INTO scenarios (case_id, name, description, config) VALUES (?,?,?,?)", cid(req), req.body.name.trim(), req.body.description ?? "", JSON.stringify(req.body.config));
+  audit(cid(req), req.user.id, "scenario.create", { scenario: r.id });
+  res.json({ id: r.id });
+});
+app.patch("/api/scenarios/:id", (req: Req, res) => {
+  need(req, caseOf.scenario(req.params.id), true);
+  const s = get("SELECT * FROM scenarios WHERE id=?", req.params.id);
+  text(req.body.name, 300, "Name"); text(req.body.description, 5000, "Description");
+  if (req.body.name !== undefined && !String(req.body.name).trim()) fail(400, "Give the scenario a name.");
+  audit(s.case_id, req.user.id, "scenario.update", { scenario: s.id });
+  run("UPDATE scenarios SET name=?, description=?, config=? WHERE id=?", req.body.name ?? s.name, req.body.description ?? s.description, req.body.config ? JSON.stringify(req.body.config) : s.config, s.id);
+  res.json({ ok: true });
+});
+app.post("/api/scenarios/:id/run", (req: Req, res) => {
+  const c = caseOf.scenario(req.params.id); need(req, c, true);
+  const r = runScenario(Number(req.params.id), req.user.id);
+  audit(c, req.user.id, "report.run", r);
+  res.json(r);
+});
+app.get("/api/reports/:id", (req: Req, res) => {
+  need(req, caseOf.report(req.params.id));
+  const r = reportView(Number(req.params.id))!;
+  const evidence = all("SELECT id FROM evidence WHERE report_id=?", r.id).map((x) => evidenceView(x.id));
+  res.json({ ...r, evidence });
+});
+
+/* ------------------------------------------------------------------ claims & AI drafting */
+
+app.get("/api/cases/:cid/claims", (req: Req, res) => {
+  need(req, cid(req));
+  res.json(all(`SELECT c.*, (SELECT COUNT(*) FROM evidence_links l WHERE l.claim_id=c.id) links,
+     (SELECT MAX(version_no) FROM claim_versions v WHERE v.claim_id=c.id) approved_version FROM claims c WHERE case_id=? ORDER BY sort_order, id`, cid(req)));
+});
+app.post("/api/cases/:cid/claims", (req: Req, res) => {
+  need(req, cid(req), true);
+  const b = req.body;
+  if (typeof b.title !== "string" || !b.title.trim()) fail(400, "Give the claim a title.");
+  checkClaim(b, cid(req));
+  b.title = b.title.trim();
+  const n = get("SELECT COUNT(*) n FROM claims WHERE case_id=?", cid(req)).n + 1;
+  const r = run(`INSERT INTO claims (case_id, ref, title, remedy_type, amount, amount_status, remedy_text, relation_type, relation_claim_id, relation_note, sort_order) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    cid(req), b.ref || `C-${String(n).padStart(2, "0")}`, b.title, b.remedy_type ?? "financial", b.amount ?? null, b.amount_status ?? "provisional", b.remedy_text ?? null,
+    b.relation_type ?? "independent", b.relation_claim_id ?? null, b.relation_note ?? null, n);
+  audit(cid(req), req.user.id, "claim.create", { claim: r.id });
+  res.json({ id: r.id });
+});
+app.get("/api/claims/:id", (req: Req, res) => {
+  const role = need(req, caseOf.claim(req.params.id));
+  const id = Number(req.params.id);
+  const inp = gatherClaimInputs(id);
+  const versions = all("SELECT * FROM claim_versions WHERE claim_id=? ORDER BY version_no DESC", id).map((v) => ({ ...v, content: J(v.content), inputs: J(v.inputs) }));
+  const runs = all("SELECT * FROM ai_runs WHERE claim_id=? ORDER BY id DESC", id).map((r) => ({ ...r, inputs: J(r.inputs), output: J(r.output) }));
+  const latest = (stage: string) => runs.find((r) => r.stage === stage) || null;
+  const confirm = latest("confirm");
+  res.json({
+    ...inp.claim, role, notes: inp.notes, evidence: inp.evidence, reports: inp.reports,
+    summary_run: latest("summarise"), confirm_run: confirm, draft_run: latest("draft"), versions,
+    changes_since_approval: versions[0] ? sourceChanges(versions[0].inputs) : [],
+    changes_since_confirm: confirm ? sourceChanges(confirm.output) : [],
+  });
+});
+app.patch("/api/claims/:id", (req: Req, res) => {
+  need(req, caseOf.claim(req.params.id), true);
+  const c = get("SELECT * FROM claims WHERE id=?", req.params.id), b = req.body;
+  const f = ["title", "remedy_type", "amount", "amount_basis", "amount_report_id", "amount_result_key", "amount_status", "remedy_text", "relation_type", "relation_claim_id", "relation_note", "summary", "detail", "attached_evidence"];
+  checkClaim(b, c.case_id, c.id);
+  const vals = f.map((k) => (k in b ? (k === "attached_evidence" && typeof b[k] !== "string" ? JSON.stringify(b[k]) : b[k]) : c[k]));
+  // editing an approved claim moves it back to review; the approved version stays in history
+  const status = f.some((k) => k in b && k !== "title") && c.status === "approved" ? "in_review" : c.status;
+  run(`UPDATE claims SET ${f.map((k) => `${k}=?`).join(", ")}, status=?, updated_at=datetime('now') WHERE id=?`, ...vals, status, c.id);
+  audit(c.case_id, req.user.id, "claim.update", { claim: c.id, fields: f.filter((k) => k in b) });
+  res.json({ ok: true });
+});
+
+// Move the claim amount to the latest run of the report it cites (same line), e.g. FR-2 v1 -> FR-2 v2.
+app.post("/api/claims/:id/use-latest-report", (req: Req, res) => {
+  const c = caseOf.claim(req.params.id); need(req, c, true);
+  const claim = get("SELECT * FROM claims WHERE id=?", req.params.id);
+  const rep = claim.amount_report_id && reportView(claim.amount_report_id);
+  if (!rep || !rep.newer_version_available) fail(400, "The claim already cites the latest report version.");
+  const latest = reportView(rep.latest_id)!;
+  const key = claim.amount_result_key || "result";
+  const line = (latest.snapshot.calculation || []).find((l: any) => l.key === key);
+  const amount = line ? line.value : latest.result;
+  run(`UPDATE claims SET amount_report_id=?, amount_result_key=?, amount=?, status=CASE WHEN status='approved' THEN 'in_review' ELSE status END, updated_at=datetime('now') WHERE id=?`,
+    latest.id, line ? key : "result", amount, claim.id);
+  audit(c, req.user.id, "claim.update", { claim: claim.id, report: latest.ref });
+  res.json({ ok: true, ref: latest.ref, amount });
+});
+
+app.post("/api/claims/:id/summarise", async (req: Req, res) => {
+  const c = caseOf.claim(req.params.id); need(req, c, true);
+  if (!gatherClaimInputs(Number(req.params.id)).evidence.length) fail(409, "Link at least one evidence item to this claim before summarising.");
+  const r = await summarise(Number(req.params.id));
+  const row = run("INSERT INTO ai_runs (claim_id, stage, inputs, output, engine, created_by) VALUES (?,?,?,?,?,?)", req.params.id, "summarise", JSON.stringify(r.inputs), JSON.stringify(r.output), r.engine, req.user.id);
+  audit(c, req.user.id, "ai.summarise", { claim: req.params.id, engine: r.engine });
+  res.json({ id: row.id, ...r });
+});
+
+app.post("/api/claims/:id/confirm", (req: Req, res) => {
+  const c = caseOf.claim(req.params.id); need(req, c, true);
+  const id = Number(req.params.id), b = req.body;
+  if (typeof b.summary !== "string" || !b.summary.trim()) fail(400, "The confirmed summary is empty.");
+  text(b.summary, 50_000, "Summary"); text(b.principal, 50_000, "Principal argument");
+  if (b.amount_report_id != null) idsInCase("reports", b.amount_report_id, c, "Amount report");
+  const inp = gatherClaimInputs(id);
+  const pick = <T extends { id: number }>(xs: T[], ids: number[]) => xs.filter((x) => ids.includes(x.id));
+  const notes = pick(inp.notes as any[], b.note_ids || []), evidence = pick(inp.evidence as any[], b.evidence_ids || []), reports = pick(inp.reports as any[], b.report_ids || []);
+  if (!evidence.length) fail(400, "Approve at least one evidence item for the draft.");
+  const snap = snapshotInputs({ claim: inp.claim, notes, evidence, reports });
+  const output = { summary: b.summary, principal: b.principal ?? "", alternatives: b.alternatives ?? [], note_ids: notes.map((n) => n.id), evidence_ids: evidence.map((e) => e.id), report_ids: reports.map((r) => r.id),
+    amount_report_id: b.amount_report_id ?? null, amount_result_key: b.amount_result_key ?? null, ...snap };
+  // notes approved for drafting are marked as such in the strategy library
+  for (const n of notes) if (n.status === "working") run("UPDATE notes SET status='approved', updated_at=datetime('now') WHERE id=?", n.id);
+  output.notes = snapshotInputs({ claim: inp.claim, notes: notes.map((n) => noteView(n.id)), evidence: [], reports: [] }).notes;
+  const row = run("INSERT INTO ai_runs (claim_id, stage, inputs, output, engine, created_by) VALUES (?,?,?,?,?,?)", id, "confirm", JSON.stringify(snap), JSON.stringify(output), "author", req.user.id);
+  run("UPDATE claims SET amount_report_id=COALESCE(?, amount_report_id), amount_result_key=COALESCE(?, amount_result_key) WHERE id=?", b.amount_report_id ?? null, b.amount_result_key ?? null, id);
+  res.json({ id: row.id, output });
+});
+
+app.post("/api/claims/:id/draft", async (req: Req, res) => {
+  const c = caseOf.claim(req.params.id); need(req, c, true);
+  const id = Number(req.params.id);
+  const conf = get("SELECT * FROM ai_runs WHERE claim_id=? AND stage='confirm' ORDER BY id DESC LIMIT 1", id);
+  if (!conf) fail(400, "Confirm the summary and inputs before drafting.");
+  const confirm = J(conf.output);
+  const r = await draft(id, confirm);
+  const o = r.output;
+  const rep = confirm.amount_report_id ? reportView(confirm.amount_report_id) : null;
+  run(`UPDATE claims SET amount=?, amount_basis=?, remedy_text=?, summary=?, detail=?, attached_evidence=?, status='in_review', updated_at=datetime('now') WHERE id=?`,
+    o.amount, o.amount_basis, o.remedy_text, o.summary, o.detail, JSON.stringify(o.attached_evidence), id);
+  const row = run("INSERT INTO ai_runs (claim_id, stage, inputs, output, engine, created_by) VALUES (?,?,?,?,?,?)", id, "draft", JSON.stringify({ ...r.inputs, confirm_run: conf.id, amount_report_ref: rep?.ref ?? null }), JSON.stringify(o), r.engine, req.user.id);
+  audit(c, req.user.id, "ai.draft", { claim: id, engine: r.engine });
+  res.json({ id: row.id, ...r });
+});
+
+app.post("/api/claims/:id/approve", (req: Req, res) => {
+  const c = caseOf.claim(req.params.id); need(req, c, true);
+  const id = Number(req.params.id);
+  const claim = get("SELECT * FROM claims WHERE id=?", id);
+  const conf = get("SELECT * FROM ai_runs WHERE claim_id=? AND stage='confirm' ORDER BY id DESC LIMIT 1", id);
+  if (!claim.summary || !claim.detail) fail(400, "The claim needs a summary and detail before approval.");
+  const confirm = conf ? J(conf.output) : null;
+  const inputs = confirm ? sourceInputsNow(id, confirm) : snapshotInputs(gatherClaimInputs(id));
+  const rep = claim.amount_report_id ? reportView(claim.amount_report_id) : null;
+  const content = {
+    amount: claim.amount, amount_basis: claim.amount_basis, amount_status: req.body.amount_status ?? claim.amount_status, remedy_text: claim.remedy_text,
+    amount_report_ref: rep?.ref ?? null, amount_result_key: claim.amount_result_key ?? (rep ? "result" : null),
+    summary: claim.summary, detail: claim.detail, attached_evidence: J(claim.attached_evidence, []),
+  };
+  const v = (get("SELECT MAX(version_no) m FROM claim_versions WHERE claim_id=?", id)?.m || 0) + 1;
+  tx(() => {
+    run("INSERT INTO claim_versions (claim_id, version_no, content, inputs, approved_by) VALUES (?,?,?,?,?)", id, v, JSON.stringify(content), JSON.stringify(inputs), req.user.id);
+    run("UPDATE claims SET status='approved', amount_status=?, updated_at=datetime('now') WHERE id=?", content.amount_status, id);
+  });
+  audit(c, req.user.id, "claim.approve", { claim: id, version: v });
+  res.json({ version_no: v });
+});
+/** Inputs as they stand now for the materials the author confirmed (what the approved text was written from). */
+function sourceInputsNow(claimId: number, confirm: any) {
+  const inp = gatherClaimInputs(claimId);
+  return snapshotInputs({
+    claim: inp.claim,
+    notes: inp.notes.filter((n) => confirm.note_ids.includes(n!.id)),
+    evidence: inp.evidence.filter((e) => confirm.evidence_ids.includes(e!.id)),
+    reports: inp.reports.filter((r) => confirm.report_ids.includes(r!.id)),
+  });
+}
+
+/* ------------------------------------------------------------------ dispute packs */
+
+app.get("/api/cases/:cid/packs", (req: Req, res) => {
+  need(req, cid(req));
+  res.json(all("SELECT p.id, p.version_no, p.title, p.issued_at, u.name issued_by FROM packs p LEFT JOIN users u ON u.id=p.issued_by WHERE case_id=? ORDER BY version_no DESC", cid(req)));
+});
+app.post("/api/cases/:cid/packs", async (req: Req, res) => {
+  need(req, cid(req), true);
+  const r = await issuePack(cid(req), req.user.id);
+  audit(cid(req), req.user.id, "pack.issue", r);
+  res.json(r);
+});
+app.get("/api/packs/:id/manifest", (req: Req, res) => {
+  need(req, caseOf.pack(req.params.id));
+  res.json(J(get("SELECT manifest FROM packs WHERE id=?", req.params.id).manifest));
+});
+app.get("/api/packs/:id/:fmt", async (req: Req, res) => {
+  need(req, caseOf.pack(req.params.id));
+  const p = get("SELECT * FROM packs WHERE id=?", req.params.id);
+  const pdf = req.params.fmt === "pdf";
+  const f = pdf ? p.pdf_path : p.docx_path;
+  res.setHeader("Content-Type", pdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  res.setHeader("Content-Disposition", `attachment; filename="${displayName(f)}"`);
+  await sendBlob(res, f);
+});
+
+app.get("/api/cases/:cid/audit", (req: Req, res) => {
+  need(req, cid(req));
+  res.json(all("SELECT a.*, u.name FROM audit a LEFT JOIN users u ON u.id=a.user_id WHERE case_id=? ORDER BY a.id DESC LIMIT 200", cid(req)));
+});
+
+/* ------------------------------------------------------------------ errors and static client */
+
+app.use("/api", (_req, _res, next) => next(new HttpError(404, "Not found")));
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const status = err instanceof HttpError ? err.status
+    : err instanceof multer.MulterError ? (err.code === "LIMIT_FILE_SIZE" ? 413 : 400)
+    : /constraint failed/i.test(String(err.message)) && /sqlite/i.test(String(err.code)) ? 400
+    : err.status >= 400 && err.status < 500 ? err.status : 500;
+  if (status === 500) console.error(err);
+  // Internal errors (SQL, file system...) are logged, never sent to the browser.
+  if (status === 400 && /constraint failed/i.test(String(err.message)) && !(err instanceof HttpError)) return res.status(400).json({ error: "One of the values is not allowed. Check the form and try again." });
+  const known = err instanceof HttpError || err instanceof multer.MulterError || (status < 500 && err.expose);
+  res.status(status).json({ error: known ? err.message : "Something went wrong on the server. Try again, and tell an administrator if it keeps happening." });
+});
+
+const dist = path.resolve(here, "../dist");
+if (fs.existsSync(dist)) {
+  app.use(express.static(dist));
+  app.get("/{*any}", (_req, res) => res.sendFile(path.join(dist, "index.html")));
+}
+
+export { app };
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  // Log and keep serving on a stray promise rejection; crash (and let the supervisor restart) on anything worse.
+  process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
+  const port = Number(process.env.PORT || 3001);
+  app.listen(port, () => console.log(`Dispute platform API on http://localhost:${port} (AI: ${aiEnabled() ? MODEL : "offline template"})`));
+}
+void db;
