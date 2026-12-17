@@ -1,0 +1,32 @@
+# Runs the app on a VPS: the app container (same image as the Cloudflare deploy: poppler + Litestream)
+# and a Cloudflare Tunnel that publishes it on your domain with HTTPS. No port is opened to the internet.
+# Files and the database live in the "data" volume; Litestream streams the database to R2 as a backup.
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: deploy/cloudflare/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATA_DIR: /data
+      # One proxy hop (cloudflared) sets the client IP for the sign-in rate limit and the audit log.
+      TRUST_PROXY: "1"
+    volumes:
+      - data:/data
+    # Reachable from this machine only, for checks (curl http://127.0.0.1:3001).
+    ports:
+      - "127.0.0.1:3001:3001"
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on:
+      - app
+
+volumes:
+  data:

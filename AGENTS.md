@@ -132,5 +132,5 @@ Record anything not yet covered as a known risk.
 - `npm run dev:api` + `npm run dev:web`: development.
 - `npm run build && npm start`: single server on :3001.
 - `npm run typecheck`: TypeScript check.
-- `deploy/cloudflare/`: Cloudflare deploy (Worker + Container + R2 + Litestream). See its README.
+- `deploy/vps/`: VPS deploy (Docker + Cloudflare Tunnel, database backed up to R2). `deploy/cloudflare/`: Cloudflare Containers deploy. See their READMEs.
 - `npm run setup:pdf`: builds the PDFKit stand-ins for `pdftotext` / `pdftoppm` on macOS when poppler is missing.

@@ -6,5 +6,5 @@ dist
 **/node_modules
 .wrangler
 **/.dev.vars
-.env
-.env.*
+**/.env
+**/.env.*
