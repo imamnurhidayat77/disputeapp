@@ -649,6 +649,11 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
   // Move once the new summary has loaded, not when the request returns (the page re-renders with it).
   const [jumpFrom, setJumpFrom] = useState<number | null>(null);
   useEffect(() => { if (jumpFrom !== null && (c.summary_run?.id ?? 0) !== jumpFrom) { setJumpFrom(null); toConfirm(); } }, [c.summary_run?.id]);
+  // Browsers without CSS field-sizing (Safari) get the same grow-with-text boxes here.
+  useEffect(() => {
+    if (CSS.supports("field-sizing", "content")) return;
+    document.querySelectorAll<HTMLTextAreaElement>("#step-confirm textarea").forEach((t) => { t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight + 2, 384)}px`; });
+  }, [conf]);
   if (!conf) return null;
   const rep = c.reports.find((r: any) => r.id === Number(conf.amount_report_id));
   const d = c.draft_run;
