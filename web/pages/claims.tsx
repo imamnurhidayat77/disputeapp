@@ -99,7 +99,10 @@ export function ClaimBuilder() {
   const startTab = () => (new URLSearchParams(location.search).get("tab") === "ai" ? "ai" : "claim");
   const [tab, setTab] = useState(startTab);
   const [finding, setFinding] = useState(false);
-  useEffect(() => setTab(startTab()), [id]);
+  // ?calc=1 (from the case overview's next step) opens "Calculate the amount" straight away.
+  const wantsCalc = () => new URLSearchParams(location.search).get("calc") === "1";
+  const [calcing, setCalcing] = useState(wantsCalc);
+  useEffect(() => { setTab(startTab()); setCalcing(wantsCalc()); }, [id]);
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
   if (!c) return <div className="pad muted">Loading…</div>;
   const refresh = () => { reload(); reloadCase(); };
@@ -175,7 +178,7 @@ export function ClaimBuilder() {
         ))}
       </div>
       {tab === "claim" && <ClaimForm c={c} onSaved={refresh} goAi={() => setTab("ai")} />}
-      {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} />}
+      {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} />}
       {tab === "inputs" && (
         <div className="grid2 top">
           <div><div className="h3">Linked evidence</div>{c.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={refresh} />)}{!c.evidence.length && <div className="empty small">No evidence linked yet. Extract passages from documents (or results from financial reports) and link them to {c.ref}.</div>}</div>
@@ -299,11 +302,11 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
 /** What the AI will read for this claim, with a way to add each kind. Summarise needs at least one evidence item. */
 /** What the AI will read for this claim. Linking evidence and writing a note happen here in a modal;
  *  marking a new passage and running a calculation need their own pages, so those buttons say where they go. */
-function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding, setFinding }: { c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean; onChange: () => void; finding: boolean; setFinding: (v: boolean) => void }) {
+function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding, setFinding, calcing, setCalcing }: { calcing: boolean; setCalcing: (v: boolean) => void; c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean; onChange: () => void; finding: boolean; setFinding: (v: boolean) => void }) {
   const [opened, setOpen] = useState<"" | "evidence" | "note" | "find" | "calc">("");
   // The Next step button can open the finder from outside this box.
-  const open = finding ? "find" : opened;
-  const close = () => { setOpen(""); setFinding(false); };
+  const open = finding ? "find" : calcing ? "calc" : opened;
+  const close = () => { setOpen(""); setFinding(false); setCalcing(false); };
   const financial = c.remedy_type !== "non_financial";
   const canLink = caseEvidence > c.evidence.length;
   const task = () => startClaimTask({ caseId, claimId: c.id, ref: c.ref, title: c.title });
@@ -561,7 +564,7 @@ function NoteModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
   );
 }
 
-function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding }: { c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
+function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding, calcing, setCalcing }: { calcing: boolean; setCalcing: (v: boolean) => void; c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
   const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
@@ -623,7 +626,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
     <div className="flow">
       <ErrorBox msg={err} />
       <p className="muted">Gather the material, then let the AI write the draft in one click, or go step by step. The AI uses only this material, cites every fact and flags what it cannot prove. You read and approve the result on the Claim tab.</p>
-      <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} finding={finding} setFinding={setFinding} />
+      <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} />
       {write && <section className={`card autodraft ${c.evidence.length ? "" : "disabled"}`}>
         <div>
           <div className="h3 nomb">Let AI write the draft</div>

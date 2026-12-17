@@ -66,6 +66,39 @@ export function DocDetailsAi({ doc, onClose, onDone }: { doc: any; onClose: () =
     onClose={onClose} onDone={onDone} />;
 }
 
+/** A document still named after its file, or with no date, or (outside correspondence) no parties. Spreadsheets are rows, not documents: skipped. */
+export const missingDetails = (d: any) => d.kind !== "csv" && /\.[a-z0-9]{2,4}$/i.test(d.title) || !d.doc_date || (d.library !== "correspondence" && !d.parties?.length);
+
+/* a, for a whole library: the same suggestions for every document with missing details, ticked per field. */
+export function LibraryDetailsAi({ docs, onClose, onDone }: { docs: any[]; onClose: () => void; onDone: () => void }) {
+  type F = { doc: any; key: string; name: string; value: any; show: string };
+  const todo = docs.filter(missingDetails).slice(0, 10);
+  return <AiPick<F> title="Fill in missing details with AI" intro={`The AI reads ${todo.length === 1 ? "the document" : `the ${todo.length} documents`} with missing details and suggests a title, date and parties. Tick what to keep.`}
+    none="The AI found nothing to add: the details already look right."
+    load={async () => {
+      const out = await Promise.all(todo.map(async (doc) => {
+        const r = await api(`/documents/${doc.id}/ai-details`, { method: "POST" });
+        const f: F[] = [
+          { doc, key: "title", name: "Title", value: r.title, show: r.title },
+          { doc, key: "doc_date", name: "Date", value: r.doc_date, show: fmtDate(r.doc_date) },
+          { doc, key: "parties", name: "Parties", value: r.parties, show: r.parties.join(", ") },
+        ];
+        const cur: Record<string, any> = { title: doc.title, doc_date: doc.doc_date ?? "", parties: doc.parties };
+        return f.filter((x) => x.show && JSON.stringify(x.value) !== JSON.stringify(cur[x.key]));
+      }));
+      return out.flat();
+    }}
+    item={(x) => <Item head={`${x.name}: ${x.show}`} sub={x.doc.title} />}
+    addLabel={(n) => `Use ${n} ${n === 1 ? "change" : "changes"}`}
+    save={async (keep) => {
+      const byDoc = new Map<number, Record<string, any>>();
+      for (const x of keep) byDoc.set(x.doc.id, { ...byDoc.get(x.doc.id), [x.key]: x.value });
+      for (const [id, body] of byDoc) await api(`/documents/${id}`, { method: "PATCH", body });
+      return `${byDoc.size} ${byDoc.size === 1 ? "document" : "documents"} updated.`;
+    }}
+    onClose={onClose} onDone={onDone} />;
+}
+
 /* b. strategy ideas */
 const NOTE_TYPE: Record<string, string> = { argument: "Our argument", counterargument: "Their likely reply / our weak point", question: "To check" };
 export function NotesAi({ caseId, onClose, onDone }: { caseId: number; onClose: () => void; onDone: () => void }) {

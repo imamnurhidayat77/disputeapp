@@ -1040,3 +1040,12 @@ button.sm, .btn.sm { font-size: .8125rem; }
 .tbl td { font-size: .875rem; } .tbl th { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
 .nextbar, .notice, .empty { font-size: .875rem; }
 .teammate { font-size: .875rem; }
+.side .navsep { background: var(--ink-line); }
+
+/* documents list: fewer filters up front, missing details flagged, the next step under the table */
+.filters.more { margin-top: -.4rem; padding: .6rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
+.count-pill { display: inline-grid; place-items: center; min-width: 1.15rem; height: 1.15rem; padding: 0 .3rem; margin-left: .35rem; border-radius: 999px; background: var(--heading); color: #fff; font-size: .6875rem; font-weight: 600; }
+.missing-tag { margin-left: .5rem; padding: .05rem .4rem; border-radius: 999px; background: #fef3c7; color: #92400e; font-size: .6875rem; font-weight: 600; }
+.inline-star { width: 14px; height: 14px; margin-right: .35rem; vertical-align: -1px; }
+.nexthint { display: flex; gap: .75rem; align-items: baseline; margin-top: 1rem; padding: .85rem 1rem; border-radius: var(--r-lg); background: color-mix(in srgb, var(--brand, #facc15) 12%, var(--surface)); border: 1px solid color-mix(in srgb, #ca8a04 25%, transparent); font-size: .875rem; max-width: 100%; }
+.nexthint a { font-weight: 600; }

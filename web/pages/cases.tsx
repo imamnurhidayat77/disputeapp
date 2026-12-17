@@ -99,11 +99,19 @@ function CaseSteps({ kase }: { kase: any }) {
   const st = kase.stats, cid = kase.id;
   const docs = Object.entries(kase.counts).filter(([k]) => k !== "strategy").reduce((n, [, v]) => n + Number(v), 0);
   const firstLib = (["correspondence", "contracts", "legal", "reports", "financial"].find((l) => kase.counts[l])) || "correspondence";
-  const steps = [
+  const steps: { done: boolean; optional?: boolean; title: string; body: string; to: string; cta: string; sub?: string }[] = [
     { done: docs > 0, title: "Import documents", body: "Add emails, contracts, legal material, reports and the financial ledger to the libraries.", to: `library/${firstLib}`, cta: "Import documents" },
     { done: st.claims > 0, title: "List the claims", body: "Create one claim for each thing you are asking for, e.g. unpaid amounts or an extension of time.", to: "claims", cta: "Create a claim" },
     { done: st.evidence > 0, title: "Mark the evidence", body: "Open a document and select the passage that proves a point, then link it to a claim.", to: `library/${firstLib}`, cta: "Open the documents" },
-    { done: (st.claims > 0 && st.fin_claims === 0) || st.reports > 0, optional: st.claims > 0 && st.fin_claims === 0, title: "Calculate the amounts", body: st.transactions ? "Set up a financial scenario on the ledger and run it to get a citable figure." : "Import the ledger (CSV) into the Financial library, then run a financial scenario.", to: st.transactions ? "scenarios" : "library/financial", cta: st.transactions ? "Set up a scenario" : "Import the ledger" },
+    (() => {
+      // A money claim with no amount yet: calculate it in place on that claim; otherwise import the ledger first.
+      const fc = kase.claims.find((c: any) => c.remedy_type !== "non_financial" && c.amount == null);
+      const done = (st.claims > 0 && st.fin_claims === 0) || st.reports > 0 || (st.fin_claims > 0 && !fc);
+      return { done, optional: st.claims > 0 && st.fin_claims === 0, title: "Calculate the amounts",
+        body: !st.transactions ? "Import the ledger (CSV) into the Financial library first: the amounts are worked out from it." : fc ? `Pick what was charged and what was paid; the app works out the amount for ${fc.ref} and puts it on the claim.` : "Set up a financial scenario on the ledger and run it to get a citable figure.",
+        to: !st.transactions ? "library/financial" : fc ? `claims/${fc.id}?tab=ai&calc=1` : "scenarios",
+        cta: !st.transactions ? "Import the ledger" : fc ? `Calculate the amount for ${fc.ref}` : "Set up a scenario" };
+    })(),
     { done: st.claims > 0 && st.approved === st.claims && !st.stale, title: st.stale ? "Recheck approved claims" : "Draft and approve each claim",
       body: st.stale ? `${st.stale} approved ${st.stale === 1 ? "claim relies" : "claims rely"} on evidence, notes or reports that changed since approval. Review and approve again.` : "Write each claim yourself or with AI, check it, then approve it.",
       to: "claims", cta: "Go to claims", sub: st.stale ? "" : st.claims ? `${st.approved} of ${st.claims} approved` : "" },
@@ -166,6 +174,13 @@ export function CaseHome() {
     const ref = d?.claim && kase.claims.find((c: any) => c.id === Number(d.claim))?.ref;
     return ref ? <> {ref}</> : d?.ref ? <> {d.ref}</> : null;
   };
+  // The same person doing the same thing in a row (e.g. saving 7 evidence items) reads as one line.
+  const grouped = (activity || []).reduce((out: any[], a) => {
+    const last = out[out.length - 1];
+    if (last && last.name === a.name && last.action === a.action && Math.abs(Date.parse(last.at.replace(" ", "T")) - Date.parse(a.at.replace(" ", "T"))) < 15 * 60_000) last.n++;
+    else out.push({ ...a, n: 1 });
+    return out;
+  }, []);
   const empty = docs === 0 && st.claims === 0;
   const party = (role: string) => kase.parties.find((p: any) => p.role.toLowerCase().startsWith(role))?.name || "";
   const startEdit = () => {
@@ -199,10 +214,10 @@ export function CaseHome() {
                   </Link>
                 ))}
               </div>
-              <div className="grid2 top">
+              {kase.claims.some((c: any) => Number(c.amount) > 0) ? <div className="grid2 top">
                 <ClaimValues kase={kase} />
                 <Timeline kase={kase} />
-              </div>
+              </div> : <Timeline kase={kase} />}
             </>
           )}
         </div>
@@ -224,8 +239,8 @@ export function CaseHome() {
               <div className="h3">Recent activity</div>
               {!activity ? <div className="muted small">Loading…</div> : (
                 <ul className="activity">
-                  {activity.slice(0, 6).map((a) => (
-                    <li key={a.id} className="act2"><span><b>{a.name || "Someone"}</b> {ACTION[a.action] || a.action.replace(".", " ")}{subject(a)}</span><span className="muted small">{when(a.at)}</span></li>
+                  {grouped.slice(0, 6).map((a) => (
+                    <li key={a.id} className="act2"><span><b>{a.name || "Someone"}</b> {ACTION[a.action] || a.action.replace(".", " ")}{a.n > 1 ? <span className="muted"> · {a.n} times</span> : subject(a)}</span><span className="muted small">{when(a.at)}</span></li>
                   ))}
                 </ul>
               )}

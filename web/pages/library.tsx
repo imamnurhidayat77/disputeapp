@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask } from "../shared";
 import { LinkEditor, type LinkDraft } from "./evidence";
-import { useAiOn, DocDetailsAi, CategoriesAi } from "../assist";
+import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
 import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Highlighter } from "../icons";
 
@@ -35,6 +35,13 @@ export function Library() {
   useEffect(() => { setF({}); if (url.get("import") !== "1") setImporting(false); }, [lib]);
   const filtered = Object.values(f).some(Boolean);
   const write = canWrite(kase.role);
+  const ai = useAiOn();
+  const [aiFill, setAiFill] = useState(false);
+  // Six filters over a handful of rows is noise: search alone, the rest behind "More filters".
+  const [moreOpen, setMoreOpen] = useState(false);
+  const extra = ["from", "to", "party", "status", "claim", "important"].filter((k) => f[k]).length;
+  const missing = (docs || []).filter(missingDetails);
+  const noEvidence = (docs || []).find((d) => !d.evidence_count);
   return (
     <div className="pad">
       <PageHead icon={areaTile(lib!)} title={LIBS[lib]} lead={LEAD[lib]}>
@@ -43,6 +50,12 @@ export function Library() {
       {importing && <ImportForm lib={lib} docs={docs || []} onClose={() => setImporting(false)} onDone={() => { reload(); reloadCase(); }} />}
       <div className="filters">
         <SearchInput className="grow" placeholder="Search title and text" label="Search documents" value={f.q || ""} onChange={(q) => setF({ ...f, q })} />
+        <button type="button" className="secondary" aria-expanded={moreOpen || extra > 0} onClick={() => setMoreOpen(!moreOpen)}>More filters{extra > 0 && <span className="count-pill">{extra}</span>}</button>
+        {write && ai && missing.length > 0 && <button type="button" className="secondary" onClick={() => setAiFill(true)}>Fill in missing details with AI</button>}
+        {filtered && <button className="link" onClick={() => setF({})}>Clear filters</button>}
+      </div>
+      {aiFill && <LibraryDetailsAi docs={docs || []} onClose={() => setAiFill(false)} onDone={() => { setAiFill(false); reload(); reloadCase(); }} />}
+      {(moreOpen || extra > 0) && <div className="filters more">
         <DateRange from={f.from || ""} to={f.to || ""} labels={["Date from", "Date to"]} onChange={(from, to) => setF({ ...f, from, to })} />
         <input placeholder="Party" aria-label="Party" value={f.party || ""} onChange={set("party")} />
         <select aria-label="Review status" value={f.status || ""} onChange={set("status")}>
@@ -53,8 +66,7 @@ export function Library() {
           {kase.claims.map((c: any) => <option key={c.id} value={c.id}>{c.ref} {c.title}</option>)}
         </select>}
         <label className="inl chkbox"><input type="checkbox" checked={f.important === "1"} onChange={set("important")} /> Important only</label>
-        {filtered && <button className="link" onClick={() => setF({})}>Clear filters</button>}
-      </div>
+      </div>}
       <ErrorBox msg={loadErr || ""} />
       {docs && (docs.length > 0 || filtered) && <div className="resultcount">{docs.length} {docs.length === 1 ? "document" : "documents"}{filtered ? " match the filters" : ""}</div>}
       {docs && docs.length === 0 && !filtered ? (
@@ -64,14 +76,14 @@ export function Library() {
         </EmptyState>
       ) : (
         <table className="tbl">
-          <thead><tr><th className="iconcol"><span className="sr">Important</span></th><th>Document</th><th>Date</th><th>{lib === "correspondence" ? "From / to" : "Parties"}</th><th>Version</th><th>Review</th><th className="num">Evidence</th><th>Claims</th></tr></thead>
+          <thead><tr><th>Document</th><th>Date</th><th>{lib === "correspondence" ? "From / to" : "Parties"}</th><th>Version</th><th>Review</th><th className="num">Evidence</th><th>Claims</th></tr></thead>
           <tbody>
             {docs?.map((d) => (
               <tr key={d.id} className="clickrow" onClick={(e) => { if (!(e.target as HTMLElement).closest("a")) nav(`/cases/${kase.id}/documents/${d.id}`); }}>
-                <td className="iconcol">{d.important ? <Star filled className="star" aria-label="Important" /> : null}</td>
                 <td>
+                  {d.important ? <Star filled className="star inline-star" aria-label="Important" /> : null}
                   <Link className="strong" to={`/cases/${kase.id}/documents/${d.id}`}>{d.title}</Link>
-                  <div className="muted small">{d.parent_id ? "Attachment · " : ""}<span className="kind">{label(d.kind)}</span></div>
+                  <div className="muted small">{d.parent_id ? "Attachment · " : ""}<span className="kind">{label(d.kind)}</span>{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
                 </td>
                 <td className="nowrap">{fmtDate(d.doc_date) || <span className="muted">—</span>}</td>
                 <td className="small">{lib === "correspondence" ? <>{d.sender}<div className="muted">{d.recipients}</div></> : d.parties.join(", ") || <span className="muted">—</span>}</td>
@@ -81,10 +93,21 @@ export function Library() {
                 <td className="small nowrap">{d.claim_refs ? String(d.claim_refs).split(",").join(", ") : <span className="muted">—</span>}</td>
               </tr>
             ))}
-            {docs && !docs.length && <tr><td colSpan={8} className="muted">No documents match these filters. <button className="link" onClick={() => setF({})}>Clear filters</button></td></tr>}
-            {!docs && !loadErr && <tr><td colSpan={8} className="muted">Loading…</td></tr>}
+            {docs && !docs.length && <tr><td colSpan={7} className="muted">No documents match these filters. <button className="link" onClick={() => setF({})}>Clear filters</button></td></tr>}
+            {!docs && !loadErr && <tr><td colSpan={7} className="muted">Loading…</td></tr>}
           </tbody>
         </table>
+      )}
+      {docs && docs.length > 0 && !filtered && (
+        <div className="nexthint">
+          <span className="nextlabel">Next</span>
+          {lib === "financial" && docs.some((d) => d.kind === "csv")
+            ? <span>Add up these rows in <Link to={`/cases/${kase.id}/scenarios`}>Financial scenarios</Link>, or open a claim and use "Calculate the amount".</span>
+            : noEvidence
+            ? <span>Open <Link to={`/cases/${kase.id}/documents/${noEvidence.id}`}>{noEvidence.title}</Link> and select the passages that prove a point: each becomes an evidence item you can cite in a claim.</span>
+            : kase.claims.length ? <span>The evidence is marked. <Link to={`/cases/${kase.id}/claims`}>Go to the claims</Link> to draft and approve them.</span>
+            : <span>The evidence is marked. <Link to={`/cases/${kase.id}/claims`}>List the claims</Link>: one for each thing you are asking for.</span>}
+        </div>
       )}
     </div>
   );
