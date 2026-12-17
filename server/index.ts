@@ -360,6 +360,23 @@ app.post("/api/documents/:id/suggest", async (req: Req, res) => {
   audit(c, req.user.id, "ai.find_passages", { document: Number(req.params.id), claim: claim.id, engine: r.engine, found: r.passages.length });
   res.json(r);
 });
+// Searches every latest-version text document in the case for one claim. Nothing is saved: the user picks what to keep.
+app.post("/api/claims/:id/find-evidence", async (req: Req, res) => {
+  const c = caseOf.claim(req.params.id); need(req, c, true);
+  const claim = get("SELECT id, ref, title, summary, remedy_text FROM claims WHERE id=?", req.params.id);
+  const docs = all(`SELECT id, title, library, pages FROM documents d WHERE case_id=? AND kind NOT IN ('image','csv')
+    AND version_no=(SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group) ORDER BY id LIMIT 12`, c);
+  if (!docs.length) fail(400, "There are no text documents in this case yet. Import a contract or correspondence first.");
+  const saved = all("SELECT document_id, location FROM evidence WHERE case_id=? AND document_id IS NOT NULL", c).map((e) => ({ doc: e.document_id, loc: J(e.location, {}) }));
+  const results = await Promise.all(docs.map(async (d) => {
+    const r = await findPassages(claim, { title: d.title, pages: J(d.pages, []) });
+    const fresh = r.passages.filter((p) => !saved.some((e) => e.doc === d.id && e.loc.page === p.page && e.loc.start < p.end && e.loc.end > p.start));
+    return { engine: r.engine, document: { id: d.id, title: d.title, library: d.library }, passages: fresh };
+  }));
+  const found = results.reduce((n, r) => n + r.passages.length, 0);
+  audit(c, req.user.id, "ai.find_passages", { claim: claim.id, documents: docs.length, engine: results[0].engine, found });
+  res.json({ engine: results[0].engine, documents: docs.length, results: results.filter((r) => r.passages.length) });
+});
 app.get("/api/documents/:id", (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
   if (!d) fail(404, "Not found");

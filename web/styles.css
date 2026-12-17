@@ -857,3 +857,11 @@ a.tl-title:hover { text-decoration: underline; }
 .finds li { border: 1px solid var(--line); border-radius: 10px; padding: .65rem .75rem; background: var(--surface); }
 .finds blockquote { margin: 0 0 .35rem; font-size: .8125rem; line-height: 1.45; border-left: 3px solid #e5a800; padding-left: .6rem; color: var(--heading); }
 .mt-s { margin-top: .4rem; }
+
+/* claim: AI evidence finder */
+.ai-find { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; margin-top: .75rem; padding: .7rem .85rem; border-radius: 10px; background: #fffaeb; border: 1px solid #f5e3a3; font-size: .875rem; }
+.ai-find > div { flex: 1 1 280px; }
+.pick-quote { display: block; color: var(--heading); font-size: .875rem; line-height: 1.45; }
+.finding { display: flex; align-items: center; gap: .6rem; color: var(--muted); padding: 1rem 0; }
+.finding .spinner { width: 16px; height: 16px; }
+.materials .mat-list { padding-left: 0; margin-left: 0; }

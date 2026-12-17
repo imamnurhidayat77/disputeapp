@@ -293,7 +293,7 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
 /** What the AI will read for this claim. Linking evidence and writing a note happen here in a modal;
  *  marking a new passage and running a calculation need their own pages, so those buttons say where they go. */
 function Materials({ c, caseId, firstLib, caseEvidence, write, onChange }: { c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean; onChange: () => void }) {
-  const [open, setOpen] = useState<"" | "evidence" | "note">("");
+  const [open, setOpen] = useState<"" | "evidence" | "note" | "find">("");
   const financial = c.remedy_type !== "non_financial";
   const canLink = caseEvidence > c.evidence.length;
   const task = () => startClaimTask({ caseId, claimId: c.id, ref: c.ref, title: c.title });
@@ -312,6 +312,10 @@ function Materials({ c, caseId, firstLib, caseEvidence, write, onChange }: { c: 
     <section className={`card materials ${c.evidence.length ? "" : "missing"}`}>
       <div className="h3 nomb">Material for {c.ref}</div>
       <div className="muted small">The AI reads only this. {c.evidence.length ? "Add more before summarising if something is missing." : "Link at least one evidence item before you summarise."}</div>
+      {write && <div className="ai-find">
+        <div><b>Let AI find the evidence for you.</b> <span className="muted">It reads every document in this case and points out the parts about {c.ref}. You tick the ones to keep.</span></div>
+        <button className="sm" onClick={() => setOpen("find")}>Find evidence with AI</button>
+      </div>}
       <ul className="mat-list">
         {items.map((m) => (
           <li key={m.label} className={m.n ? "has" : m.need ? "need" : ""}>
@@ -321,8 +325,56 @@ function Materials({ c, caseId, firstLib, caseEvidence, write, onChange }: { c: 
         ))}
       </ul>
       {open === "evidence" && <LinkEvidenceModal c={c} caseId={caseId} onClose={() => setOpen("")} onDone={done} />}
+      {open === "find" && <FindEvidenceModal c={c} caseId={caseId} onClose={() => setOpen("")} onDone={done} />}
       {open === "note" && <NoteModal c={c} caseId={caseId} onClose={() => setOpen("")} onDone={done} />}
     </section>
+  );
+}
+
+/** AI reads every document in the case for this claim; the user ticks the passages to keep and they are saved as evidence linked to the claim. */
+function FindEvidenceModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [res, setRes] = useState<any>(null);
+  const [pick, setPick] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    api(`/claims/${c.id}/find-evidence`, { method: "POST" })
+      .then((r) => { setRes(r); setPick(new Set(r.results.flatMap((d: any) => d.passages.map((_: any, i: number) => `${d.document.id}:${i}`)))); })
+      .catch((x) => setErr(x.message));
+  }, [c.id]);
+  const key = (d: any, i: number) => `${d.document.id}:${i}`;
+  const toggle = (k: string) => { const n = new Set(pick); n.has(k) ? n.delete(k) : n.add(k); setPick(n); };
+  const save = async () => {
+    setBusy(true); setErr("");
+    let n = 0;
+    try {
+      for (const d of res.results) for (const [i, p] of d.passages.entries()) {
+        if (!pick.has(key(d, i))) continue;
+        await api(`/cases/${caseId}/evidence`, { body: { document_id: d.document.id, page: p.page, start: p.start, end: p.end, extract: p.extract, explanation: p.why, links: [{ claim_id: c.id, point: p.why, relation: p.relation }] } });
+        n++;
+      }
+      toast(`${n} evidence ${n === 1 ? "item" : "items"} saved and linked to ${c.ref}.`); onDone();
+    } catch (x: any) { setErr(n ? `${n} saved, then: ${x.message}` : x.message); setBusy(false); if (n) onDone(); }
+  };
+  const total = res?.results.reduce((n: number, d: any) => n + d.passages.length, 0) ?? 0;
+  return (
+    <Modal title={`Find evidence for ${c.ref}`} description={res ? `Read ${res.documents} ${res.documents === 1 ? "document" : "documents"}. Untick anything that does not fit, then save.` : "The AI is reading your documents. This takes a few seconds."} size="lg" busy={busy} onClose={onClose} onSubmit={save}
+      footer={<><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button>{total > 0 && <Button type="submit" loading={busy} disabled={!pick.size}>Save {pick.size} as evidence</Button>}</>}>
+      <ErrorBox msg={err} />
+      {!res && !err && <div className="finding" role="status"><span className="spinner" aria-hidden="true" />Reading the documents…</div>}
+      {res && !total && <div className="empty small">Nothing in the documents seems to be about {c.ref}. You can still open a document and select a passage yourself.</div>}
+      {res?.results.map((d: any) => (
+        <fieldset key={d.document.id} className="pick-list"><legend>{d.document.title}</legend>
+          {d.passages.map((p: any, i: number) => (
+            <label key={i} className="chk"><input type="checkbox" checked={pick.has(key(d, i))} onChange={() => toggle(key(d, i))} />
+              <span><span className="pick-quote">"{p.extract.length > 300 ? p.extract.slice(0, 300) + "…" : p.extract}"</span>
+                <span className="pick-extract">{p.why} <span className={`rel ${p.relation}`}>{label(p.relation)}</span> · page {p.page}</span></span></label>
+          ))}
+        </fieldset>
+      ))}
+      {res?.engine === "offline-template" && total > 0 && <div className="small muted">Found by matching words, because AI is not set up. Check each one carefully.</div>}
+    </Modal>
   );
 }
 
