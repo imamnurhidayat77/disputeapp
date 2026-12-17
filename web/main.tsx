@@ -218,6 +218,7 @@ function ClaimTaskBar({ caseId, seg }: { caseId: number; seg?: string }) {
   const what = seg === "scenarios" || seg === "reports"
     ? "Run a calculation, then use its result for this claim."
     : seg === "evidence" ? "Use \u201cLink to a claim\u201d on the items that prove it."
+    : seg === "documents" ? "Select the passage that proves it, or let the AI find it with the panel on the right."
     : "Open a document and select the passage that proves it.";
   return (
     <div className="taskbar" role="status">

@@ -217,7 +217,7 @@ export function DocumentView() {
             </select>
           </label>
         </div>
-        {write && doc.kind !== "image" && doc.kind !== "csv" && !sel && (
+        {write && doc.kind !== "image" && doc.kind !== "csv" && !sel && !claimTask(kase.id) && (
           <div className="howto" role="note">
             <Highlighter size={18} />
             <div><b>To save evidence, select the passage with your mouse</b>, or use <b>Find passages automatically</b> in the panel to let the AI point them out for a claim.</div>
@@ -283,9 +283,9 @@ export function DocumentView() {
         {doc.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={reload} />)}
         {!doc.evidence.length && !sel && (write && doc.kind !== "csv" && doc.kind !== "image" ? (
           <ol className="howto-steps">
-            <li><b>Select</b> the words in the document that prove a point.</li>
-            <li><b>Explain</b> what the passage shows, in one sentence.</li>
-            <li><b>Link</b> it to the claim it supports or contradicts, then save.</li>
+            <li><span><b>Select</b> the words in the document that prove a point.</span></li>
+            <li><span><b>Explain</b> what the passage shows, in one sentence.</span></li>
+            <li><span><b>Link</b> it to the claim it supports or contradicts, then save.</span></li>
           </ol>
         ) : <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : "Use Extract this image as evidence below the image.") : "Nothing has been extracted from this document yet."}</div>)}
       </aside>
@@ -375,7 +375,7 @@ function FindPassages({ doc, claims, caseId, onUse }: { doc: any; claims: any[];
     <div className="card finder">
       <div className="h3 nomb">Find passages automatically</div>
       <p className="small muted nomt">The AI reads this document and points out the parts about a claim. You check each one before saving.</p>
-      <div className="row gap wrap">
+      <div className="finder-row">
         <select aria-label="Claim" value={claimId} onChange={(e) => { setClaimId(Number(e.target.value)); setRes(null); }}>{claims.map((c) => <option key={c.id} value={c.id}>{c.ref} {c.title}</option>)}</select>
         <button className="sm" disabled={busy} onClick={find}>{busy ? "Reading the document…" : `Find passages for ${ref}`}</button>
       </div>

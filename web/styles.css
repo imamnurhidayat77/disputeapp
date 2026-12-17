@@ -865,3 +865,10 @@ a.tl-title:hover { text-decoration: underline; }
 .finding { display: flex; align-items: center; gap: .6rem; color: var(--muted); padding: 1rem 0; }
 .finding .spinner { width: 16px; height: 16px; }
 .materials .mat-list { padding-left: 0; margin-left: 0; }
+
+/* document page tidy-up: task bar stays out of the evidence panel, finder stacks */
+.taskbar:has(+ .docview) { margin-bottom: 0; border-radius: 10px; }
+.taskbar + .docview { margin-top: 1rem; border-top: 1px solid var(--line); }
+.finder-row { display: grid; gap: .5rem; }
+.finder-row select, .finder-row button { width: 100%; }
+.howto-steps li { align-items: flex-start; line-height: 1.45; }
