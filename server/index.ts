@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, clauseAt, docPages, type Library } from "./ingest.ts";
 import { runScenario } from "./finance.ts";
-import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary } from "./assist.ts";
+import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
+import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
 import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims, suggestArguments } from "./ai.ts";
 import { issuePack } from "./pack.ts";
 import { caseTodo } from "./todo.ts";
@@ -533,8 +534,13 @@ app.post("/api/cases/:cid/ask", async (req: Req, res) => {
     text(t.q, 1000, "Question"); text(t.a, 4000, "Answer");
     return { q: t.q, a: t.a };
   });
+  if (!askQuotaLeft(req.user.id)) fail(429, "You have asked a lot of questions in a short time. Wait a few minutes and try again.");
+  if (looksLikeInjection(q) || history.some((t: { q: string; a: string }) => looksLikeInjection(t.q))) {
+    audit(cid(req), req.user.id, "ai.ask_blocked", { reason: "instructions" });
+    return res.json({ engine: "guard", scope: "off_topic", answer: OFF_TOPIC, sources: [] });
+  }
   const r = await askCase(cid(req), get("SELECT title, description FROM cases WHERE id=?", cid(req)), q.trim(), history);
-  audit(cid(req), req.user.id, "ai.ask", { sources: r.sources.length });
+  audit(cid(req), req.user.id, "ai.ask", { scope: r.scope, sources: r.sources.length });
   res.json(r);
 });
 

@@ -1,5 +1,6 @@
 import "./env.ts";
 import { HttpError } from "./errors.ts";
+import { GUARD, fence } from "./guard.ts";
 import crypto from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { all, get, J } from "./db.ts";
@@ -89,7 +90,8 @@ Rules:
 - Never invent facts, dates, amounts, clause numbers or references that are not in the materials.
 - Where a statement is disputed or is one party's account, attribute it to that party ("The Principal's engineer stated ...").
 - Where the approved materials do not support a point that the argument needs, do not fill the gap: flag it as a gap.
-- Write in plain, formal English suitable for a claim submission. No markdown headings; short paragraphs are fine.`;
+- Write in plain, formal English suitable for a claim submission. No markdown headings; short paragraphs are fine.
+${GUARD}`;
 
 function materialsBlock(inp: ReturnType<typeof gatherClaimInputs>, opts?: { confirmedSummary?: string; principal?: string; alternatives?: string[] }) {
   const c = inp.claim;
@@ -99,11 +101,11 @@ function materialsBlock(inp: ReturnType<typeof gatherClaimInputs>, opts?: { conf
   if (opts?.principal) lines.push(`<principal_argument>\n${opts.principal}\n</principal_argument>`);
   if (opts?.alternatives?.length) lines.push(`<alternative_arguments>\n${opts.alternatives.map((a) => `- ${a}`).join("\n")}\n</alternative_arguments>`);
   lines.push("<strategy_notes>");
-  for (const n of inp.notes) lines.push(`<note id="N-${n!.id}" type="${n!.note_type}" status="${n!.status}" scope="${n!.whole_dispute ? "whole dispute" : n!.claims.map((x: any) => x.ref).join(",")}" linked_evidence="${n!.evidence.map((e: any) => e.ref).join(",")}">\n${n!.title}\n${n!.body}\n</note>`);
+  for (const n of inp.notes) lines.push(`<note id="N-${n!.id}" type="${n!.note_type}" status="${n!.status}" scope="${n!.whole_dispute ? "whole dispute" : n!.claims.map((x: any) => x.ref).join(",")}" linked_evidence="${n!.evidence.map((e: any) => e.ref).join(",")}">\n${fence(n!.title)}\n${fence(n!.body)}\n</note>`);
   lines.push("</strategy_notes>\n<evidence>");
   for (const e of inp.evidence) {
     const link = e!.links.filter((l: any) => l.claim_id === c.id).map((l: any) => `${l.relation}: ${l.point}`).join(" | ");
-    lines.push(`<item ref="${e!.ref}" source="${e!.citation.replace(/"/g, "'")}" relation_to_this_claim="${link || "linked via note"}">\n<extract>${e!.extract}</extract>${e!.explanation ? `\n<what_it_shows>${e!.explanation}</what_it_shows>` : ""}\n</item>`);
+    lines.push(`<item ref="${e!.ref}" source="${e!.citation.replace(/"/g, "'")}" relation_to_this_claim="${link || "linked via note"}">\n<extract>${fence(e!.extract)}</extract>${e!.explanation ? `\n<what_it_shows>${fence(e!.explanation)}</what_it_shows>` : ""}\n</item>`);
   }
   lines.push("</evidence>\n<financial_reports>");
   for (const r of inp.reports) {

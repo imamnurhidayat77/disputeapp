@@ -5,7 +5,7 @@ import { api, fmtDate, money } from "./api";
 import { MeCtx, ErrorBox } from "./shared";
 import { Modal, Button, Field, Textarea, useToast } from "./ui";
 import { cat } from "./pages/financial";
-import { ArrowUp, Sparkle, Copy, Check, Plus } from "./icons";
+import { ArrowUp, Sparkle, Copy, Check, Plus, Alert } from "./icons";
 
 export const useAiOn = () => !!useContext(MeCtx)?.ai.enabled;
 
@@ -172,7 +172,7 @@ export function PackCheck({ caseId, claims }: { caseId: number; claims: any[] })
 }
 
 /* f. questions about the case */
-type Turn = { id: number; q: string; a?: string; sources?: any[]; err?: string };
+type Turn = { id: number; q: string; a?: string; sources?: any[]; err?: string; scope?: string; unverified?: boolean };
 const STARTERS = ["What is this case about?", "What does each side say about the amount?", "What are the key dates?"];
 const MAX_Q = 1000;
 // Each case keeps its conversation while the app is open, so closing the dialog loses nothing.
@@ -203,13 +203,13 @@ export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void
     const text = question.trim();
     if (!text || busy) return;
     // The last few answered turns go along so a follow-up question makes sense.
-    const history = base.filter((t) => t.a).slice(-4).map((t) => ({ q: t.q, a: t.a! }));
+    const history = base.filter((t) => t.a && t.scope !== "off_topic").slice(-4).map((t) => ({ q: t.q, a: t.a! }));
     stick.current = true;
     setTurns([...base, { id: nextId++, q: text }]); setQ("");
     const ctl = new AbortController(); abort.current = ctl;
     try {
       const r = await api(`/cases/${caseId}/ask`, { body: { question: text, history }, signal: ctl.signal });
-      patchLast({ a: r.answer || "The documents do not answer this.", sources: r.sources });
+      patchLast({ a: r.answer || "The documents do not answer this.", sources: r.sources, scope: r.scope, unverified: r.unverified });
     } catch (x: any) {
       patchLast({ err: ctl.signal.aborted ? "Stopped." : x.message || "The AI could not answer. Try again." });
     }
@@ -252,7 +252,8 @@ export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void
                 {t.err ? <div className={t.err === "Stopped." ? "chat-stopped" : "chat-error"} role={t.err === "Stopped." ? undefined : "alert"}>{t.err} <button type="button" className="link" disabled={busy} onClick={() => retry(i)}>Try again</button></div>
                   : !t.a ? <span className="typing"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>Reading the documents…</span></span>
                   : <>
-                    <p>{t.a}</p>
+                    <p className={t.scope === "off_topic" ? "muted" : undefined}>{t.a}</p>
+                    {t.unverified && <div className="notice small mt" role="note"><Alert size={14} /> None of the quotes behind this answer could be found in the documents. Treat it as unchecked and look in the documents yourself.</div>}
                     {!!t.sources?.length && <div className="chat-sources">
                       <div className="chat-sources-head">Sources</div>
                       <ol>{t.sources.map((s: any, k: number) => (
