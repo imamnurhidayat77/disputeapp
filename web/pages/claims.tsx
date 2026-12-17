@@ -1,3 +1,4 @@
+import { areaTile } from "../areas";
 import { Help } from "../ui";
 import { useConfirm, Modal, Button, Field, Input, Select, useToast } from "../ui";
 import React, { useEffect, useState } from "react";
@@ -18,7 +19,7 @@ export function Claims() {
   const total = (claims || []).filter((c) => c.relation_type === "independent").reduce((n, c) => n + (c.amount || 0), 0);
   return (
     <div className="pad">
-      <PageHead title="Claims" lead="Each claim has four sections: amount, summary, detail and attached evidence. Draft them yourself or with AI, then approve; only approved versions go into the dispute pack.">
+      <PageHead icon={areaTile("claims")} title="Claims" lead="Each claim has four sections: amount, summary, detail and attached evidence. Draft them yourself or with AI, then approve; only approved versions go into the dispute pack.">
         {write && <button onClick={() => setCreating(true)}><Plus size={15} />New claim</button>}
       </PageHead>
       {creating && (

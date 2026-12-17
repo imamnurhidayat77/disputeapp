@@ -531,3 +531,25 @@ export function Help({ children, label = "What does this mean?" }: { children: R
     </span>
   );
 }
+
+/* ------------------------------------------------------------------ Identity: icon tiles and avatars */
+
+export type Tone = "ink" | "brand" | "blue" | "violet" | "green" | "orange" | "teal" | "rose" | "slate";
+/** Rounded coloured square holding an icon: gives each area of the app a recognisable colour. */
+export const IconTile = ({ tone = "slate", children, size = "md" }: { tone?: Tone; children: React.ReactNode; size?: "sm" | "md" | "lg" }) => (
+  <span className={`itile t-${tone} itile-${size}`} aria-hidden="true">{children}</span>
+);
+
+const AV_TONES: Tone[] = ["blue", "violet", "green", "orange", "teal", "rose"];
+const toneFor = (s: string) => AV_TONES[[...s].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % AV_TONES.length];
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
+/** Coloured initials; the colour is stable for a name. */
+export const Avatar = ({ name, size = 28, title }: { name: string; size?: number; title?: string }) => (
+  <span className={`av t-${toneFor(name)}`} style={{ width: size, height: size, fontSize: size * 0.38 }} title={title ?? name} aria-hidden="true">{initials(name)}</span>
+);
+export const AvatarStack = ({ names, max = 5 }: { names: string[]; max?: number }) => (
+  <span className="avstack" aria-label={names.join(", ")}>
+    {names.slice(0, max).map((n) => <Avatar key={n} name={n} size={28} />)}
+    {names.length > max && <span className="av more">+{names.length - max}</span>}
+  </span>
+);

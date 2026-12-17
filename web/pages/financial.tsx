@@ -1,3 +1,4 @@
+import { areaTile } from "../areas";
 import React, { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, money, fmtDate, fmtDateTime, label } from "../api";
@@ -42,7 +43,7 @@ export function Financial() {
   const total = data.categories.reduce((n: number, c: any) => n + c.n, 0);
   return (
     <div className="pad">
-      <PageHead title="Financial scenarios" lead="Run different calculations against the same ledger. Every run is saved as a fixed report version; claims keep citing the version they were based on, even after a re-run.">
+      <PageHead icon={areaTile("scenarios")} title="Financial scenarios" lead="Run different calculations against the same ledger. Every run is saved as a fixed report version; claims keep citing the version they were based on, even after a re-run.">
         {write && data.categories.length > 0 && <Link className="btn" to={`/cases/${kase.id}/scenarios/new`}><Plus size={15} />New scenario</Link>}
       </PageHead>
       <ErrorBox msg={err} />
@@ -151,7 +152,7 @@ export function ScenarioPage() {
   return (
     <div className="pad">
       <Link to={back} className="backlink"><ArrowLeft size={14} />Financial scenarios</Link>
-      <PageHead title={scenarioId ? `Edit scenario${found ? `: ${found.name}` : ""}` : "New scenario"}
+      <PageHead icon={areaTile("scenarios")} title={scenarioId ? `Edit scenario${found ? `: ${found.name}` : ""}` : "New scenario"}
         lead={scenarioId ? "Changes apply to the next run. Existing report versions stay exactly as they were." : "Choose which ledger categories count, what is deducted, any adjustments and interest. Run it afterwards to produce a report version."} />
       <ErrorBox msg={loadErr || ""} />
       {!data && !loadErr && <div className="muted">Loading…</div>}
@@ -268,7 +269,7 @@ export function ReportView() {
   return (
     <div className="pad">
       <Link className="backlink" to={`/cases/${kase.id}/scenarios`}><ArrowLeft size={14} />Financial scenarios</Link>
-      <PageHead title={`${r.ref}: ${s.scenario.name}`} lead={`Report version generated ${fmtDateTime(s.generated_at)}. This version never changes and can be cited.`} />
+      <PageHead icon={areaTile("scenarios")} title={`${r.ref}: ${s.scenario.name}`} lead={`Report version generated ${fmtDateTime(s.generated_at)}. This version never changes and can be cited.`} />
       {r.newer_version_available && <div className="notice small"><Alert size={14} /> A newer run exists ({r.latest_ref}). Claims citing this version keep this figure until their author switches.</div>}
       {saved && <div className="okmsg" role="status">{saved}</div>}
       <div className="grid2 top">

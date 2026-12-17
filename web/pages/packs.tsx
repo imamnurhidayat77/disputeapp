@@ -1,3 +1,4 @@
+import { areaTile } from "../areas";
 import { useConfirm } from "../ui";
 import React from "react";
 import { Link } from "react-router-dom";
@@ -23,7 +24,7 @@ export function Packs() {
   };
   return (
     <div className="pad">
-      <PageHead title="Dispute pack" lead="Generates the Word (for review) and PDF (for issue) pack from approved claim versions and the evidence they cite. Strategy notes are never included. Every issue is kept as a dated version." />
+      <PageHead icon={areaTile("packs")} title="Dispute pack" lead="Generates the Word (for review) and PDF (for issue) pack from approved claim versions and the evidence they cite. Strategy notes are never included. Every issue is kept as a dated version." />
       <div className="grid2 top">
         <div className="card">
           <div className="h3">Next pack: version {next}</div>

@@ -171,6 +171,19 @@ app.get("/api/cases", (req: Req, res) => {
     FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=? ORDER BY COALESCE(last_activity, c.created_at) DESC`, req.user.id)
     .map((c) => ({ ...c, parties: J(c.parties, []) })));
 });
+// Chronology of the case: dated documents plus the team's milestones (reports, approvals, packs).
+app.get("/api/cases/:cid/timeline", (req: Req, res) => {
+  need(req, cid(req));
+  const id = cid(req);
+  const docs = all(`SELECT id, title, library, kind, doc_date date FROM documents WHERE case_id=? AND doc_date IS NOT NULL AND parent_id IS NULL
+    AND version_no=(SELECT MAX(version_no) FROM documents d2 WHERE COALESCE(d2.version_group, d2.id)=COALESCE(documents.version_group, documents.id))`, id)
+    .map((d) => ({ type: "document", ...d }));
+  const reports = all("SELECT id, ref, result, date(created_at) date FROM reports WHERE case_id=?", id).map((r) => ({ type: "report", ...r }));
+  const approvals = all(`SELECT k.id claim_id, k.ref, v.version_no, date(v.approved_at) date FROM claim_versions v JOIN claims k ON k.id=v.claim_id WHERE k.case_id=? AND v.approved_at IS NOT NULL`, id).map((a) => ({ type: "approval", ...a }));
+  const packs = all("SELECT id, version_no, date(issued_at) date FROM packs WHERE case_id=?", id).map((p) => ({ type: "pack", ...p }));
+  res.json([...docs, ...reports, ...approvals, ...packs].sort((a, b) => String(a.date).localeCompare(String(b.date))));
+});
+
 // Home: what needs attention across every case the user is on, plus recent activity.
 app.get("/api/home", (req: Req, res) => {
   const cases = all(`SELECT c.id, c.title, c.reference, m.role FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=?`, req.user.id);
@@ -178,6 +191,9 @@ app.get("/api/home", (req: Req, res) => {
   for (const k of cases) {
     const libs = all("SELECT library, COUNT(*) n FROM documents WHERE case_id=? AND review_status!='reviewed' GROUP BY library ORDER BY n DESC", k.id);
     const unreviewed = libs.reduce((n, l) => n + l.n, 0);
+    const nDocs = get("SELECT COUNT(*) n FROM documents WHERE case_id=?", k.id).n, nClaims = get("SELECT COUNT(*) n FROM claims WHERE case_id=?", k.id).n;
+    if (!nDocs) todo.push({ kind: "start", case_id: k.id, case_title: k.title, to: "library/correspondence" });
+    else if (!nClaims) todo.push({ kind: "noclaims", case_id: k.id, case_title: k.title, to: "claims" });
     if (unreviewed) todo.push({ kind: "review", case_id: k.id, case_title: k.title, n: unreviewed, to: `library/${libs[0].library}` });
     for (const cl of all("SELECT id, ref, title, status FROM claims WHERE case_id=? ORDER BY sort_order", k.id)) {
       if (cl.status !== "approved") { todo.push({ kind: "claim", case_id: k.id, case_title: k.title, claim_id: cl.id, ref: cl.ref, title: cl.title, status: cl.status }); continue; }
@@ -192,7 +208,15 @@ app.get("/api/home", (req: Req, res) => {
   const ids = cases.map((k) => k.id);
   const activity = ids.length ? all(`SELECT a.id, a.case_id, a.action, a.detail, a.at, u.name, c.title case_title FROM audit a LEFT JOIN users u ON u.id=a.user_id JOIN cases c ON c.id=a.case_id
     WHERE a.case_id IN (${ids.map(() => "?").join(",")}) ORDER BY a.id DESC LIMIT 15`, ...ids) : [];
-  res.json({ cases: cases.length, todo, activity });
+  const cards = cases.map((k) => ({ ...k,
+    documents: get("SELECT COUNT(*) n FROM documents WHERE case_id=?", k.id).n,
+    claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=?", k.id).n,
+    approved: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND status='approved'", k.id).n,
+    total: get("SELECT COALESCE(SUM(amount),0) n FROM claims WHERE case_id=? AND relation_type='independent'", k.id).n,
+    packs: get("SELECT COUNT(*) n FROM packs WHERE case_id=?", k.id).n,
+    last_activity: get("SELECT MAX(at) at FROM audit WHERE case_id=?", k.id).at,
+  }));
+  res.json({ cases: cases.length, cards, todo, activity });
 });
 
 app.post("/api/cases", (req: Req, res) => {
@@ -216,7 +240,7 @@ app.get("/api/cases/:cid", (req: Req, res) => {
   res.json({
     ...c, parties: J(c.parties, []), role, counts,
     members: all("SELECT u.id, u.name, u.email, m.role FROM case_members m JOIN users u ON u.id=m.user_id WHERE m.case_id=? ORDER BY u.id", c.id),
-    claims: all("SELECT id, ref, title FROM claims WHERE case_id=? ORDER BY sort_order, id", c.id),
+    claims: all("SELECT id, ref, title, amount, status, relation_type, remedy_type FROM claims WHERE case_id=? ORDER BY sort_order, id", c.id),
     stats: {
       evidence: get("SELECT COUNT(*) n FROM evidence WHERE case_id=?", c.id).n,
       claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=?", c.id).n,

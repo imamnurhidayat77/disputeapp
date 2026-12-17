@@ -1,4 +1,5 @@
-import { useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, Help } from "../ui";
+import { areaTile } from "../areas";
+import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, Help } from "../ui";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
@@ -31,7 +32,7 @@ export function Library() {
   const write = canWrite(kase.role);
   return (
     <div className="pad">
-      <PageHead title={LIBS[lib]} lead={LEAD[lib]}>
+      <PageHead icon={areaTile(lib!)} title={LIBS[lib]} lead={LEAD[lib]}>
         {write && <button onClick={() => setImporting(true)}><Upload size={15} />Import documents</button>}
       </PageHead>
       {importing && <ImportForm lib={lib} docs={docs || []} onClose={() => setImporting(false)} onDone={() => { reload(); reloadCase(); }} />}
@@ -52,10 +53,10 @@ export function Library() {
       <ErrorBox msg={loadErr || ""} />
       {docs && (docs.length > 0 || filtered) && <div className="resultcount">{docs.length} {docs.length === 1 ? "document" : "documents"}{filtered ? " match the filters" : ""}</div>}
       {docs && docs.length === 0 && !filtered ? (
-        <div className="empty">
-          <b>No documents in {LIBS[lib]} yet.</b>
-          <div>{write ? <>Use <b>Import documents</b> to add files. Accepted: {ACCEPT[lib].replaceAll(",", ", ")}.</> : "Documents imported by your team will appear here."}</div>
-        </div>
+        <EmptyState icon={areaTile(lib!, "lg")} title={`No documents in ${LIBS[lib]} yet`}
+          action={write ? <button onClick={() => setImporting(true)}><Upload size={15} />Import documents</button> : undefined}>
+          {write ? <>Add files from your computer. Accepted: {ACCEPT[lib].replaceAll(",", ", ")}.</> : "Documents imported by your team will appear here."}
+        </EmptyState>
       ) : (
         <table className="tbl">
           <thead><tr><th className="iconcol"><span className="sr">Important</span></th><th>Document</th><th>Date</th><th>{lib === "correspondence" ? "From / to" : "Parties"}</th><th>Version</th><th>Review</th><th className="num">Evidence</th><th>Claims</th></tr></thead>

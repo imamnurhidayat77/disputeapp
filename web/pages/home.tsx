@@ -1,12 +1,15 @@
 import React, { useContext } from "react";
 import { Link } from "react-router-dom";
-import { api, label } from "../api";
+import { api, label, money } from "../api";
+import { areaTile } from "../areas";
 import { useLoad, MeCtx, PageHead, ErrorBox } from "../shared";
 import { ACTION, when } from "./cases";
 import { EmptyState, Badge } from "../ui";
 import { Briefcase, FileText, PenLine, Alert, Package, Check, Plus } from "../icons";
 
 const ITEM: Record<string, { icon: React.ComponentType<any>; text: (t: any) => React.ReactNode; to: (t: any) => string; action: string }> = {
+  start: { icon: FileText, text: () => <>No documents yet: import correspondence, contracts and the ledger to start</>, to: (t) => `/cases/${t.case_id}/${t.to}`, action: "Import" },
+  noclaims: { icon: PenLine, text: () => <>No claims listed yet: create one claim for each thing you are asking for</>, to: (t) => `/cases/${t.case_id}/${t.to}`, action: "Add claims" },
   review: { icon: FileText, text: (t) => <>{t.n} {t.n === 1 ? "document has" : "documents have"} not been reviewed yet</>, to: (t) => `/cases/${t.case_id}/${t.to}`, action: "Review" },
   claim: { icon: PenLine, text: (t) => <><b>{t.ref}</b> {t.title} is not approved yet <Badge tone={t.status === "in_review" ? "info" : "neutral"}>{label(t.status)}</Badge></>, to: (t) => `/cases/${t.case_id}/claims/${t.claim_id}`, action: "Open claim" },
   stale: { icon: Alert, text: (t) => <><b>{t.ref}</b> was approved, but {t.n === 1 ? "a source it relies on has" : `${t.n} sources it relies on have`} changed since</>, to: (t) => `/cases/${t.case_id}/claims/${t.claim_id}`, action: "Check changes" },
@@ -26,7 +29,7 @@ export function HomePage() {
   }
   return (
     <div className="pad">
-      <PageHead title={`${hello}, ${me.user.name.split(" ")[0]}`} lead="What needs your attention across your cases, and what happened recently.">
+      <PageHead icon={areaTile("home")} title={`${hello}, ${me.user.name.split(" ")[0]}`} lead="What needs your attention across your cases, and what happened recently.">
         <Link className="btn secondary" to="/cases"><Briefcase size={15} />All cases</Link>
       </PageHead>
       <ErrorBox msg={err || ""} />
@@ -36,6 +39,19 @@ export function HomePage() {
           action={<Link className="btn" to="/cases?new=1"><Plus size={15} />New case</Link>}>
           Create a case to start collecting documents, or ask a case owner to add you.
         </EmptyState>
+      )}
+      {d && d.cases > 0 && (
+        <div className="casecards">
+          {d.cards.map((k: any) => (
+            <Link key={k.id} to={`/cases/${k.id}`} className="casecard">
+              <div className="cc-head">{areaTile("cases")}<div style={{ minWidth: 0 }}><div className="cc-title">{k.title}</div><div className="cc-meta">{k.reference || "No reference"}{k.last_activity ? ` · active ${when(k.last_activity)}` : ""}</div></div></div>
+              <div className="cc-nums">
+                <span><b>{k.documents}</b>documents</span><span><b>{k.approved}/{k.claims}</b>claims approved</span><span><b>{k.total ? money(k.total).replace(/\.\d\d$/, "") : "–"}</b>claimed</span>
+              </div>
+              <span className="cc-meter" aria-hidden="true"><span style={{ width: `${k.claims ? (k.approved / k.claims) * 100 : 0}%` }} /></span>
+            </Link>
+          ))}
+        </div>
       )}
       {d && d.cases > 0 && (
         <div className="homegrid">

@@ -1,3 +1,4 @@
+import { areaTile } from "../areas";
 import { SearchInput } from "../ui";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
@@ -42,7 +43,7 @@ export function EvidenceRegister() {
   const filtered = Object.values(f).some(Boolean);
   return (
     <div className="pad">
-      <PageHead title="Evidence register" lead="Every extracted passage, row, image and report result, each with its reference, source version and exact location. One item can support several claims." />
+      <PageHead icon={areaTile("evidence")} title="Evidence register" lead="Every extracted passage, row, image and report result, each with its reference, source version and exact location. One item can support several claims." />
       <div className="filters">
         <SearchInput className="grow" placeholder="Search extracts and explanations" label="Search evidence" value={f.q || ""} onChange={(q) => setF({ ...f, q })} />
         <select aria-label="Library" value={f.library || ""} onChange={set("library")}>
