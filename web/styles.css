@@ -643,7 +643,7 @@ label.block > .dateinput, label.block > .inputwrap { display: flex; width: 100%;
 .stat .itile { grid-column: 2; grid-row: 1 / span 2; }
 .stat .lbl, .stat .val, .stat .sub { grid-column: 1; }
 .stat .sub { grid-column: 1 / -1; }
-.stat::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--tf, var(--line)); opacity: .9; }
+.stat::before { content: ""; position: absolute; inset: 0; background: linear-gradient(160deg, var(--tb, transparent) 0%, transparent 55%); opacity: .75; }
 .stat:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); }
 .stat .meter { grid-column: 1 / -1; height: 4px; border-radius: 99px; background: var(--panel); overflow: hidden; margin-top: .45rem; }
 .stat .meter span { display: block; height: 100%; background: var(--tf); border-radius: inherit; }
@@ -935,6 +935,86 @@ a.tl-title:hover { text-decoration: underline; }
 :root { --bg: #e4e9f2; }
 .main { background: radial-gradient(1100px 300px at 75% -110px, rgba(255, 196, 0, .12), transparent 70%), linear-gradient(180deg, #dde4ef 0, var(--bg) 260px); }
 /* stat tiles: a soft wash of the area colour instead of a bar down the side */
-.stat::before { inset: 0; width: auto; background: linear-gradient(160deg, var(--tb, transparent) 0%, transparent 55%); opacity: .75; }
 .stat > * { position: relative; }
 .nextbar { background: linear-gradient(100deg, #fff8dc 0%, var(--surface) 60%); border-color: #f3dc8a; } /* the next step reads as the one yellow call on the page */
+
+/* ================================================================== components and motion, modern pass
+   Crisp and fast: 120-220 ms, strong ease-out, transform/opacity only for movement. Hover effects only on
+   devices that hover. Reduced motion keeps fades and drops movement (see the end of this block). */
+:root { --r: 9px; --r-lg: 14px; --focus: 0 0 0 3px rgba(59, 91, 219, .22); --accent: #142038; --accent-hover: #22335a; }
+
+/* buttons: a soft top light on the primary, a real press, and a hover lift on pointer devices */
+button, .btn { border-radius: var(--r); transition: background-color 150ms ease, border-color 150ms ease, box-shadow 180ms ease, color 150ms ease, transform 140ms var(--ease-out); }
+button:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.template):not(.danger):not(.switcher-btn):not(.navgroup), .btn:not(.secondary):not(.ghost) {
+  background-image: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 55%);
+  box-shadow: 0 1px 2px rgba(15, 26, 46, .18), inset 0 1px 0 rgba(255,255,255,.10);
+}
+.btn:active, a.btn:active { transform: scale(0.97); }
+button.secondary, .btn.secondary { border-color: var(--line-strong); }
+@media (hover: hover) and (pointer: fine) {
+  button.secondary:hover:not(:disabled), .btn.secondary:hover { background: #f7f9fc; border-color: #aeb8c8; }
+  button:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.template):not(.switcher-btn):not(.navgroup):hover:not(:disabled) { box-shadow: 0 4px 10px -3px rgba(15, 26, 46, .35), inset 0 1px 0 rgba(255,255,255,.12); }
+}
+.iconbtn { border-radius: 8px; transition: background-color 150ms ease, color 150ms ease, transform 140ms var(--ease-out); }
+.iconbtn:active { transform: scale(0.92); }
+
+/* fields: quiet at rest, a clear soft ring on focus */
+input, select, textarea { border-radius: var(--r); border-color: var(--line-strong); transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease; }
+@media (hover: hover) { input:hover:not(:disabled):not(:focus), select:hover:not(:disabled):not(:focus), textarea:hover:not(:disabled):not(:focus) { border-color: #a9b3c4; } }
+input:focus, select:focus, textarea:focus { outline: none; border-color: #3b5bdb; box-shadow: var(--focus); }
+input[type=checkbox] { border-radius: 5px; transition: background-color 120ms ease, border-color 120ms ease; }
+input[type=checkbox]:focus { box-shadow: none; }
+:focus-visible { outline-color: #3b5bdb; }
+
+/* tabs: a segmented track; the chosen tab sits on a raised white pill */
+.tabs { display: inline-flex; max-width: 100%; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 11px; background: #e3e8f0; }
+.tab { border: none; border-radius: 8px; margin: 0; padding: .4rem .85rem; color: #4d5a70; font-weight: 500; transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease; }
+.tab:hover { color: var(--heading); background: rgba(255,255,255,.5); }
+.tab.on { background: var(--surface); color: var(--heading); box-shadow: 0 1px 3px rgba(15, 26, 46, .12), 0 0 0 1px rgba(15, 26, 46, .04); }
+
+/* cards that open something lift a little on hover */
+@media (hover: hover) and (pointer: fine) {
+  .card.link, .qs-card, .casecard, .stat { transition: transform 200ms var(--ease-out), box-shadow 200ms ease, border-color 150ms ease; }
+  .card.link:hover, .qs-card:hover, .casecard:hover, a.stat:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--line-strong); }
+}
+.card.link:active, .qs-card:active, .casecard:active, a.stat:active { transform: scale(0.99); }
+
+/* page change: the new page settles in; quick enough not to hold anyone up */
+.main > .pad, .main > .docview { animation: page-in 220ms var(--ease-out); }
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
+
+/* dialogs: fade the backdrop, lift the panel; modals stay centred */
+.dialog[open] { animation: modal-in 220ms var(--ease-out); }
+.dialog[open]::backdrop { animation: fade-in 200ms ease; }
+.dialog { border-radius: 16px; box-shadow: 0 30px 70px -10px rgba(15, 26, 46, .35), 0 0 0 1px rgba(15, 26, 46, .06); border: none; }
+.dialog::backdrop { background: rgba(15, 26, 46, .42); backdrop-filter: blur(3px); }
+@keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(.97); } }
+@keyframes fade-in { from { opacity: 0; } }
+.modal-foot { background: #f5f7fb; }
+
+/* toasts: slide up from the corner they live in */
+.toast { background: var(--ink); border-radius: 12px; box-shadow: 0 16px 36px -8px rgba(15, 26, 46, .45); animation: toast-in 320ms cubic-bezier(.21, 1.02, .73, 1); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(100%) scale(.96); } }
+
+/* menus and the calendar open from their trigger */
+.switcher-menu, .calendar { transform-origin: top center; animation: pop 160ms var(--ease-out); box-shadow: 0 18px 40px -10px rgba(15, 26, 46, .28), 0 0 0 1px rgba(15, 26, 46, .05); border: none; }
+
+/* sidebar links: the hover background eases in, the press answers */
+.side a, .navgroup { transition: background-color 150ms ease, color 150ms ease, transform 140ms var(--ease-out); }
+.side a:active, .navgroup:active { transform: scale(0.98); }
+.navgroup .chev { transition: transform 220ms var(--ease-out); }
+
+/* badges: soft pills */
+.badge { border-radius: 99px; }
+
+/* the next-step call gets a gentle settle when it changes */
+.nextbar { animation: page-in 260ms var(--ease-out); }
+
+/* themed scrollbars */
+* { scrollbar-width: thin; scrollbar-color: #c3ccd9 transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 1ms !important; }
+  .main > .pad, .main > .docview, .nextbar, .toast, .dialog[open], .switcher-menu, .calendar { animation: fade-in 150ms ease !important; }
+}
+.pagetitle button, .pagetitle .btn { white-space: nowrap; } .pagetitle > .row { flex-wrap: wrap; justify-content: flex-end; }
