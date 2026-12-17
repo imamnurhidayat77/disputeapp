@@ -19,34 +19,29 @@ Why not D1: the server uses synchronous SQLite with real transactions (`tx()` in
 - **Scheduling policy.** Cloudflare marks the default scheduling as deprecated in favour of `durable_object` scheduling, which the `Container` class does not support yet. The container keeps no state of its own (data is in R2), so moving later means a redeploy, not a data migration.
 - **Cost.** Containers need the Workers Paid plan (US$5/month). `standard-1` (1/2 vCPU, 4 GiB) running 8 hours a day on 22 days costs roughly US$6 to 7 a month on top of that; CPU is billed only when used. `basic` (1 GiB) is cheaper and fits normal use (the full demo peaks near 260 MB), but large PDFs may need more.
 
-## One-time setup
+## One-time setup (dashboard only, no API token)
 
-You need the Cloudflare account, on the Workers Paid plan.
+Use the same Cloudflare account as the other projects. It must be on the Workers Paid plan.
 
-1. **R2 bucket:** `npx wrangler r2 bucket create dispute-platform` (or create it in the dashboard). The name must match `bucket_name` and `R2_BUCKET` in `wrangler.jsonc`.
-2. **R2 API token for Litestream:** Dashboard, R2, Manage API tokens, create a token with **Object Read & Write** on the `dispute-platform` bucket only. Keep the Access Key ID and Secret Access Key.
-3. **Worker secrets** (run in this folder after `npm ci`, signed in with `npx wrangler login`):
-   ```bash
-   npx wrangler secret put R2_ACCOUNT_ID                 # your Cloudflare account ID
-   npx wrangler secret put LITESTREAM_ACCESS_KEY_ID      # from step 2
-   npx wrangler secret put LITESTREAM_SECRET_ACCESS_KEY  # from step 2
-   npx wrangler secret put ANTHROPIC_API_KEY             # optional: without it the offline template drafts
-   ```
-   If the Worker does not exist yet, deploy once (step 4) and then set the secrets; the container starts only on the first request.
+1. **R2 bucket:** R2, Create bucket, name `dispute-platform`. The name must match `bucket_name` and `R2_BUCKET` in `wrangler.jsonc`. If that name is taken, change both and the bucket name below.
+2. **R2 key for Litestream:** R2, Manage API tokens, Create API token, permission **Object Read & Write**, limited to the `dispute-platform` bucket. Keep the Access Key ID and Secret Access Key. Litestream writes the database to R2 through its S3 endpoint, which always needs a key; the app's files go through the Worker binding and need none.
+3. **Connect the repository (Workers Builds):** Workers & Pages, Create, Import a repository, pick `disputeapp`, then set:
+   - Project name: `dispute-platform` (must match `name` in `wrangler.jsonc`)
+   - Production branch: the branch to run (for now `prototype/first-build`)
+   - Root directory: `deploy/cloudflare`
+   - Build command: `npm ci`
+   - Deploy command: `npx wrangler deploy`
 
-## Deploy
+   Workers Builds builds the container image from the Dockerfile itself, so no Docker is needed on your machine. Every push to the production branch redeploys.
+4. **Secrets:** after the first build, open the Worker, Settings, Variables and Secrets, and add as **Secret**:
+   - `R2_ACCOUNT_ID`: your account ID (shown on the Workers & Pages overview)
+   - `LITESTREAM_ACCESS_KEY_ID` and `LITESTREAM_SECRET_ACCESS_KEY`: from step 2
+   - `ANTHROPIC_API_KEY`: optional; without it the offline template drafts
 
-Wrangler builds the container image with Docker, so deploy from a machine with Docker or from GitHub Actions.
+   The container reads these when it starts. If it already started before the secrets were set, redeploy (Deployments, Retry) so it starts fresh.
+5. Open the `*.workers.dev` URL and create the administrator account.
 
-- **GitHub Actions (no Docker needed on your machine):** add repository secrets `CLOUDFLARE_API_TOKEN` (a token from the "Edit Cloudflare Workers" template, plus Containers and R2 edit permissions) and `CLOUDFLARE_ACCOUNT_ID`, then run **Actions, Deploy to Cloudflare, Run workflow**.
-- **Local, with Docker running:**
-  ```bash
-  cd deploy/cloudflare
-  npm ci
-  npx wrangler deploy
-  ```
-
-The first deploy prints a `*.workers.dev` URL. Open it and create the administrator account.
+Alternative: from a machine with Docker, `npx wrangler login`, then `npm ci && npx wrangler deploy` in this folder, and `npx wrangler secret put <NAME>` for the secrets.
 
 ## After the first deploy
 
