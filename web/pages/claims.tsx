@@ -93,6 +93,7 @@ export function ClaimBuilder() {
   // ?tab=ai: coming back from gathering material lands on the AI drafting tab.
   const startTab = () => (new URLSearchParams(location.search).get("tab") === "ai" ? "ai" : "claim");
   const [tab, setTab] = useState(startTab);
+  const [finding, setFinding] = useState(false);
   useEffect(() => setTab(startTab()), [id]);
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
   if (!c) return <div className="pad muted">Loading…</div>;
@@ -113,12 +114,13 @@ export function ClaimBuilder() {
   // A summary made from no evidence says nothing useful: it does not count as a step done.
   const summarised = !!c.summary_run && (c.summary_run.inputs?.evidence?.length ?? 0) > 0;
   const caseEvidence = kase.stats.evidence as number;
+  const hasDocs = ["contracts", "correspondence", "reports", "legal"].some((l) => kase.counts[l]);
   const firstLib = ["contracts", "correspondence", "reports", "legal", "financial"].find((l) => kase.counts[l]) || "contracts";
   const next = c.status === "approved" && !stale ? null
     : stale ? { text: "Sources changed since approval. Review the changes, redraft if needed, then approve again.", cta: "Review in AI drafting", go: () => goTo("ai", "Step 1") }
-    : !c.evidence.length ? (caseEvidence
-      ? { text: `No evidence is linked to ${c.ref} yet. The case has ${caseEvidence} evidence ${caseEvidence === 1 ? "item" : "items"}: link the ones that support this claim.`, cta: "Link evidence", go: () => goTo("ai", "Material") }
-      : { text: `No evidence yet. Open a document, select the passage that proves a point, and link it to ${c.ref}.`, cta: "Open the documents", go: () => nav(`/cases/${kase.id}/library/${firstLib}`) })
+    : !c.evidence.length ? (hasDocs
+      ? { text: `No evidence for ${c.ref} yet. Let the AI read your documents and point out the parts that prove it; you tick the ones to keep.`, cta: "Find evidence with AI", go: () => { goTo("ai", "Material"); setFinding(true); } }
+      : { text: `No documents yet. Import the contract or correspondence first, then the AI can find the evidence for ${c.ref}.`, cta: "Import documents", go: () => nav(`/cases/${kase.id}/library/${firstLib}?import=1`) })
     : !summarised && !c.summary ? { text: "Start by letting AI summarise the evidence and notes linked to this claim, or write the sections yourself on the Claim tab.", cta: "Summarise with AI", go: () => goTo("ai", "Step 1") }
     : summarised && !c.confirm_run ? { text: "Check what the AI summarised and confirm which evidence, notes and report the draft may use.", cta: "Confirm the inputs", go: () => goTo("ai", "Step 2") }
     : c.confirm_run && !c.draft_run ? { text: "Inputs are confirmed. Let AI draft the four sections.", cta: "Draft the claim", go: () => goTo("ai", "Step 3") }
@@ -168,7 +170,7 @@ export function ClaimBuilder() {
         ))}
       </div>
       {tab === "claim" && <ClaimForm c={c} onSaved={refresh} goAi={() => setTab("ai")} />}
-      {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} />}
+      {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} />}
       {tab === "inputs" && (
         <div className="grid2 top">
           <div><div className="h3">Linked evidence</div>{c.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={refresh} />)}{!c.evidence.length && <div className="empty small">No evidence linked yet. Extract passages from documents (or results from financial reports) and link them to {c.ref}.</div>}</div>
@@ -292,8 +294,11 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
 /** What the AI will read for this claim, with a way to add each kind. Summarise needs at least one evidence item. */
 /** What the AI will read for this claim. Linking evidence and writing a note happen here in a modal;
  *  marking a new passage and running a calculation need their own pages, so those buttons say where they go. */
-function Materials({ c, caseId, firstLib, caseEvidence, write, onChange }: { c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean; onChange: () => void }) {
-  const [open, setOpen] = useState<"" | "evidence" | "note" | "find">("");
+function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding, setFinding }: { c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean; onChange: () => void; finding: boolean; setFinding: (v: boolean) => void }) {
+  const [opened, setOpen] = useState<"" | "evidence" | "note" | "find">("");
+  // The Next step button can open the finder from outside this box.
+  const open = finding ? "find" : opened;
+  const close = () => { setOpen(""); setFinding(false); };
   const financial = c.remedy_type !== "non_financial";
   const canLink = caseEvidence > c.evidence.length;
   const task = () => startClaimTask({ caseId, claimId: c.id, ref: c.ref, title: c.title });
@@ -307,7 +312,7 @@ function Materials({ c, caseId, firstLib, caseEvidence, write, onChange }: { c: 
       act: <Link className="btn secondary sm" onClick={task} to={`/cases/${caseId}/scenarios`}>Calculate the amount<ChevronRight size={14} /></Link>,
       hint: "Opens Financial scenarios: run one, then link its result as evidence." }] : []),
   ];
-  const done = () => { setOpen(""); onChange(); };
+  const done = () => { close(); onChange(); };
   return (
     <section className={`card materials ${c.evidence.length ? "" : "missing"}`}>
       <div className="h3 nomb">Material for {c.ref}</div>
@@ -324,9 +329,9 @@ function Materials({ c, caseId, firstLib, caseEvidence, write, onChange }: { c: 
           </li>
         ))}
       </ul>
-      {open === "evidence" && <LinkEvidenceModal c={c} caseId={caseId} onClose={() => setOpen("")} onDone={done} />}
-      {open === "find" && <FindEvidenceModal c={c} caseId={caseId} onClose={() => setOpen("")} onDone={done} />}
-      {open === "note" && <NoteModal c={c} caseId={caseId} onClose={() => setOpen("")} onDone={done} />}
+      {open === "evidence" && <LinkEvidenceModal c={c} caseId={caseId} onClose={close} onDone={done} />}
+      {open === "find" && <FindEvidenceModal c={c} caseId={caseId} onClose={close} onDone={done} />}
+      {open === "note" && <NoteModal c={c} caseId={caseId} onClose={close} onDone={done} />}
     </section>
   );
 }
@@ -445,7 +450,7 @@ function NoteModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
   );
 }
 
-function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence }: { c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number }) {
+function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding }: { c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
   const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
@@ -480,7 +485,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence }: { c: a
     <div className="flow">
       <ErrorBox msg={err} />
       <p className="muted">Three steps. The AI only uses what you confirm in step 2, cites every factual statement and flags anything it cannot support. You review and approve the result on the Claim tab.</p>
-      <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} />
+      <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} finding={finding} setFinding={setFinding} />
       <section className={`card ${c.evidence.length ? "" : "disabled"}`}>
         <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => go("summarise")}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Generate notes-and-evidence summary"}</button>}</div>
         <div className="small muted">Reads the strategy notes tagged to {c.ref} (and whole-dispute notes) and the evidence linked to it.</div>
