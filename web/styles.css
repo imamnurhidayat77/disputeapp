@@ -1017,3 +1017,26 @@ input[type=checkbox]:focus { box-shadow: none; }
   .main > .pad, .main > .docview, .nextbar, .toast, .dialog[open], .switcher-menu, .calendar { animation: fade-in 150ms ease !important; }
 }
 .pagetitle button, .pagetitle .btn { white-space: nowrap; } .pagetitle > .row { flex-wrap: wrap; justify-content: flex-end; }
+
+/* ================================================================== type scale
+   One ratio (about 1.15) so sizes step clearly: 12 caption · 13 small · 14 UI · 15 body · 17 section · 20 card title · 26 page.
+   Body text inherits 15px; section headings sit clearly above it; labels and meta sit clearly below. */
+body { font-size: .9375rem; }
+h1, .pagetitle h1 { font-size: 1.625rem; letter-spacing: -0.02em; }
+.hero h1 { font-size: 1.625rem; }
+.h3 { font-size: 1.0625rem; letter-spacing: -0.01em; }
+.h4 { font-size: .9375rem; }
+.small, .muted.small { font-size: .8125rem; }
+.pagetitle p, .hero-desc { font-size: .9375rem; line-height: 1.55; }
+button, .btn, input, select, textarea, .side a, .navgroup { font-size: .875rem; }
+button.sm, .btn.sm { font-size: .8125rem; }
+.dl dt { font-size: .75rem; font-weight: 500; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.dl dd { font-size: .9375rem; }
+.activity li { font-size: .875rem; } .activity li .small { font-size: .75rem; }
+.stat .lbl { font-size: .8125rem; font-weight: 500; } .stat .sub { font-size: .75rem; }
+.overview .stat .val, .stat .val { font-size: 1.75rem; }
+.stepper-title { font-size: .8125rem; }
+.timeline .tl-title { font-size: .875rem; font-weight: 500; }
+.tbl td { font-size: .875rem; } .tbl th { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+.nextbar, .notice, .empty { font-size: .875rem; }
+.teammate { font-size: .875rem; }
