@@ -101,6 +101,11 @@ Record anything not yet covered as a known risk.
 - Light, professional Operate-mode UI: use the tokens in `web/styles.css` (zinc/ink neutrals, brand yellow for the main action, one colour per area).
 - Short forms open in a `Modal`. Long forms get their own page.
 - Every list has an empty state that says what to do next.
+- Pages use the full content width. Only running text (page descriptions, document body) keeps a readable line length.
+- Modern and clean, but never plain: clear hierarchy, one accent, tinted area icons, no flat walls of grey. No decoration for its own sake.
+- A first-time user must understand the flow without training: the sidebar follows the work order (Collect, Build, Claim, Issue), the case overview shows the next step, and technical terms carry a short explanation.
+- The sidebar holds only what users need. Developer pages (such as `/ui`) are never linked from it, and no destination appears twice.
+- Do not show a row of zero counts or empty charts. Hide them until there is something to show and offer the next action instead.
 - Accessibility is required:
   - labels on every field
   - visible focus
