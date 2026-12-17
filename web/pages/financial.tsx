@@ -78,7 +78,7 @@ export function Financial() {
         <div className="evgrid">
           {data.scenarios.map((s: any) => (
             <div key={s.id} className="card">
-              <div className="row between gap"><span className="h3 nomb">{s.name}</span>{write && <span className="row gap"><button className="link small danger" aria-label={`Delete scenario ${s.name}`} onClick={() => del(s)}>Delete</button><Link className="btn secondary sm" to={`/cases/${kase.id}/scenarios/${s.id}/edit`}>Edit</Link><button className="sm" disabled={busy === s.id} onClick={() => runIt(s.id)}>{busy === s.id ? "Running…" : s.reports.length ? "Run again" : "Run"}</button></span>}</div>
+              <div className="row between gap"><span className="h3 nomb">{s.name}</span>{write && <span className="row gap"><button className="link small danger" aria-label={`Delete scenario ${s.name}`} onClick={() => del(s)}>Delete</button><Link className="btn secondary sm" to={`/cases/${kase.id}/scenarios/${s.id}/edit`}>Edit</Link><button className={s.reports.length ? "secondary sm" : "sm"} disabled={busy === s.id} onClick={() => runIt(s.id)}>{busy === s.id ? "Running…" : s.reports.length ? "Run again" : "Run"}</button></span>}</div>
               {s.description && <div className="small muted">{s.description}</div>}
               <div className="small mt">{fmtDate(s.config.period.from)} to {fmtDate(s.config.period.to)} · {s.config.lines.map((l: any) => cat(l.category)).filter(Boolean).join(", ")}{s.config.less?.length ? ` minus ${s.config.less.map((l: any) => cat(l.category).toLowerCase()).join(", ")}` : ""}{s.config.interest?.rate_pa ? ` · interest ${s.config.interest.rate_pa}% p.a.` : ""}</div>
               <table className="tbl compact mt">

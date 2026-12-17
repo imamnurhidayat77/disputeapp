@@ -344,6 +344,8 @@ app.get("/api/cases/:cid/documents", (req: Req, res) => {
   if (q.important === "1") where.push("d.important=1");
   if (q.from) { where.push("d.doc_date>=?"); p.push(q.from); }
   if (q.to) { where.push("d.doc_date<=?"); p.push(q.to); }
+  // nodate=1 lists the undated documents a date filter leaves out, so the page can say they are hidden.
+  if (q.nodate === "1") where.push("d.doc_date IS NULL");
   if (q.party) { where.push("(d.parties LIKE ? OR d.sender LIKE ? OR d.recipients LIKE ?)"); p.push(`%${q.party}%`, `%${q.party}%`, `%${q.party}%`); }
   if (q.q) { where.push("(d.title LIKE ? OR d.pages LIKE ? OR d.subject LIKE ?)"); p.push(`%${q.q}%`, `%${q.q}%`, `%${q.q}%`); }
   if (q.claim) { where.push("d.id IN (SELECT e.document_id FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id WHERE l.claim_id=? AND e.deleted_at IS NULL)"); p.push(q.claim); }

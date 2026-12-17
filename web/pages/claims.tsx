@@ -181,7 +181,7 @@ export function ClaimBuilder() {
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)}>{l}</button>
         ))}
       </div>
-      {tab === "claim" && <ClaimForm c={c} onSaved={refresh} goAi={() => setTab("ai")} />}
+      {tab === "claim" && <ClaimForm c={c} onSaved={refresh} goAi={() => setTab("ai")} approveMain={!next || next.cta === "Review and approve"} />}
       {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} />}
       {tab === "inputs" && (
         <div className="grid2 top">
@@ -206,7 +206,7 @@ export function ClaimBuilder() {
   );
 }
 
-function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: () => void }) {
+function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => void; goAi: () => void; approveMain: boolean }) {
   const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
@@ -293,7 +293,8 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
         <div className="sticky-actions">
           <div className="row gap">
             <button className="secondary" disabled={busy || !dirty} onClick={save}>{busy ? "Saving…" : "Save changes"}</button>
-            <button disabled={busy} onClick={approve}><Check size={15} />{c.versions.length ? "Approve new version" : "Approve claim"}</button>
+            {/* Yellow only when approving is the next step; otherwise the Next step button above is the main action. */}
+            <button className={approveMain ? "" : "secondary"} disabled={busy} onClick={approve}><Check size={15} />{c.versions.length ? "Approve new version" : "Approve claim"}</button>
             <span className="small" role="status">{dirty ? <span className="warn-text">Unsaved changes</span> : msg}</span>
           </div>
           <ErrorBox msg={err} />

@@ -220,7 +220,7 @@ export function ExecSummary({ kase, ai, write, onSaved }: { kase: any; ai: boole
       <p className="small muted nomt">The first page of the pack after the cover. Leave it empty to use the case description. Read and edit any AI draft before you save; it cites evidence as [EV-001].</p>
       <ErrorBox msg={err} />
       <Textarea aria-label="Executive summary" rows={8} disabled={!write} value={text} placeholder={kase.description || "What the dispute is about, what is claimed and the outcome sought."} onChange={(e) => setText(e.target.value)} />
-      {write && <div className="row gap mt"><Button loading={busy === "save"} disabled={!dirty || !!busy} onClick={save}>Save for the pack</Button>{dirty && <span className="small muted">Not saved yet</span>}</div>}
+      {write && <div className="row gap mt"><Button variant="secondary" loading={busy === "save"} disabled={!dirty || !!busy} onClick={save}>Save for the pack</Button>{dirty && <span className="small muted">Not saved yet</span>}</div>}
     </div>
   );
 }

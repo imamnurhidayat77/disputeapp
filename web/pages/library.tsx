@@ -30,6 +30,10 @@ export function Library() {
   useEffect(() => { if (url.get("import") === "1") { setImporting(true); setUrl({}, { replace: true }); } }, [url]);
   const qs = new URLSearchParams({ library: lib, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }).toString();
   const [docs, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/documents?${qs}`), [kase.id, qs]);
+  // A date filter drops documents that have no date: count them so the page can say so.
+  const undatedQs = new URLSearchParams({ library: lib, nodate: "1", ...Object.fromEntries(Object.entries(f).filter(([k, v]) => v && k !== "from" && k !== "to")) }).toString();
+  const [undated] = useLoad<any[]>(() => (f.from || f.to ? api(`/cases/${kase.id}/documents?${undatedQs}`) : Promise.resolve([])), [kase.id, undatedQs, !!(f.from || f.to)]);
+  const hiddenUndated = f.from || f.to ? undated?.length || 0 : 0;
   const nav = useNavigate();
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === "checkbox" ? (e.target.checked ? "1" : "") : e.target.value });
   useEffect(() => { setF({}); if (url.get("import") !== "1") setImporting(false); }, [lib]);
@@ -69,6 +73,8 @@ export function Library() {
       </div>}
       <ErrorBox msg={loadErr || ""} />
       {docs && (docs.length > 0 || filtered) && <div className="resultcount">{docs.length} {docs.length === 1 ? "document" : "documents"}{filtered ? " match the filters" : ""}</div>}
+      {hiddenUndated > 0 && <div className="notice small row between gap wrap" role="status"><span><Alert size={14} /> {hiddenUndated === 1 ? "1 document has" : `${hiddenUndated} documents have`} no date, so the date filter hides {hiddenUndated === 1 ? "it" : "them"}.</span>
+        <button type="button" className="secondary sm" onClick={() => setF({ ...f, from: "", to: "" })}>Remove the date filter</button></div>}
       {docs && docs.length === 0 && !filtered ? (
         <EmptyState icon={areaTile(lib!, "lg")} title={`No documents in ${LIBS[lib]} yet`}
           action={write ? <button onClick={() => setImporting(true)}><Upload size={15} />Import documents</button> : undefined}>
@@ -93,7 +99,7 @@ export function Library() {
                 <td className="small nowrap">{d.claim_refs ? String(d.claim_refs).split(",").join(", ") : <span className="muted">—</span>}</td>
               </tr>
             ))}
-            {docs && !docs.length && <tr><td colSpan={7} className="muted">No documents match these filters.{(f.from || f.to) && " Documents without a date are left out when you filter by date."} <button className="link" onClick={() => setF({})}>Clear filters</button></td></tr>}
+            {docs && !docs.length && <tr><td colSpan={7} className="muted">No documents match these filters. <button className="link" onClick={() => setF({})}>Clear filters</button></td></tr>}
             {!docs && !loadErr && <tr><td colSpan={7} className="muted">Loading…</td></tr>}
           </tbody>
         </table>
@@ -307,7 +313,7 @@ export function DocumentView() {
           <div className="row gap wrap doc-actions">
             {ai && write && doc.kind !== "image" && doc.kind !== "csv" && <button className="secondary" onClick={() => setAiOpen("details")}>Fill in details with AI</button>}
             {ai && write && doc.kind === "csv" && doc.transactions.length > 0 && <button className="secondary" onClick={() => setAiOpen("rows")}>Sort the rows with AI</button>}
-            <button disabled={!write} className={doc.important ? "" : "secondary"} aria-pressed={!!doc.important} onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important" : "Mark as important"}</button>
+            <button disabled={!write} className="secondary" aria-pressed={!!doc.important} onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important" : "Mark as important"}</button>
             <label className="inl">Review<Help>Track your own reading: Unreviewed, In review, or Reviewed. Home lists documents not yet reviewed.</Help>
               <select disabled={!write} value={doc.review_status} onChange={(e) => patch({ review_status: e.target.value })}>
                 <option value="unreviewed">Unreviewed</option><option value="in_review">In review</option><option value="reviewed">Reviewed</option>
