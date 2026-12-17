@@ -1,5 +1,5 @@
 import { areaTile } from "../areas";
-import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select, Avatar, useToast } from "../ui";
+import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select, Avatar, useToast, SkeletonLines } from "../ui";
 import { api, money, fmtDate, fmtDateTime, LIBS } from "../api";
 import React, { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -93,7 +93,7 @@ export function CaseList() {
         </Modal>
       )}
       {loadErr && <div className="error">{loadErr}</div>}
-      {!cases && !loadErr && <div className="muted">Loading cases…</div>}
+      {!cases && !loadErr && <SkeletonLines lines={5} label="Loading cases" />}
       {cases && cases.length > 0 && (
         <>
           <div className="toolbar"><SearchInput placeholder="Search by title, reference or party" value={q} onChange={setQ} label="Search cases" /></div>
@@ -268,7 +268,7 @@ export function CaseHome() {
           {!empty && (
             <div className="card">
               <div className="h3">Recent activity</div>
-              {!activity ? <div className="muted small">Loading…</div> : (
+              {!activity ? <SkeletonLines lines={4} /> : (
                 <ul className="activity">
                   {grouped.slice(0, allActivity ? 30 : 5).map((a) => (
                     <li key={a.id} className="act2"><span><b>{a.name || "Someone"}</b> {a.n > 1 ? (MANY[a.action]?.(a.n) ?? `${ACTION[a.action] || a.action.replace(".", " ")} ${a.n} times`) : <>{ACTION[a.action] || a.action.replace(".", " ")}{subject(a)}</>}</span><span className="muted small">{when(a.at)}</span></li>
@@ -416,7 +416,7 @@ function Timeline({ kase }: { kase: any }) {
     <div className="card">
       <div className="sectionhead"><div className="h3 nomb">Chronology</div><span className="row gap">{ai && <button className="secondary sm" onClick={() => setFinding(true)}>Find events with AI</button>}{list.length > 8 && <button className="link" onClick={() => setAll(!all)}>{all ? "Show recent" : `Show all ${list.length}`}</button>}</span></div>
       {finding && <EventsAi caseId={kase.id} onClose={() => setFinding(false)} onDone={() => { setFinding(false); reload(); }} />}
-      {!items ? <div className="muted small">Loading…</div> : !list.length ? <div className="muted small">Dated documents and milestones appear here as you import and work on the case.</div> : (
+      {!items ? <SkeletonLines lines={4} /> : !list.length ? <div className="muted small">Dated documents and milestones appear here as you import and work on the case.</div> : (
         <ol className="timeline">
           {shown.flatMap((e, i) => {
             const t = TL[e.type]; const y = String(e.date || "").slice(0, 4); const out: React.ReactNode[] = [];

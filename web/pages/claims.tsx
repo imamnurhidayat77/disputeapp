@@ -1,5 +1,5 @@
 import { areaTile } from "../areas";
-import { Help } from "../ui";
+import { Help, PageSkeleton, SkeletonLines, SkeletonRows } from "../ui";
 import { useConfirm, Modal, Button, Field, Input, Select, Textarea, useToast, DateInput } from "../ui";
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -59,7 +59,7 @@ export function Claims() {
             </tr>
           ))}
           {claims && claims.length > 0 && <tr className="total"><td colSpan={3}>Total claimed</td><td className="num">{money(total)}</td><td colSpan={3} className="muted small">Claims that overlap or are a fallback are not counted twice.</td></tr>}
-          {!claims && !loadErr && <tr><td colSpan={7} className="muted">Loading…</td></tr>}
+          {!claims && !loadErr && <SkeletonRows cols={7} />}
           </tbody>
         </table>
       )}
@@ -106,7 +106,7 @@ export function ClaimBuilder() {
   const [calcing, setCalcing] = useState(() => wants("calc"));
   useEffect(() => { setTab(startTab()); setCalcing(wants("calc")); setFinding(wants("find")); }, [id]);
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
-  if (!c) return <div className="pad muted">Loading…</div>;
+  if (!c) return <PageSkeleton kind="detail" />;
   const refresh = () => { reload(); reloadCase(); };
   const write = canWrite(kase.role);
   const amountRep = c.reports.find((r: any) => r.id === c.amount_report_id);
@@ -472,7 +472,7 @@ function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
     <Modal title={`Calculate the amount for ${c.ref}`} description="Uses the entries in your imported spreadsheet. The calculation is saved, so the dispute pack can show how the figure was worked out." busy={busy} onClose={onClose} onSubmit={save}
       footer={data?.categories.length ? <><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy} disabled={!ready}>Use {money(preview)}{f?.interest && f.kind === "unpaid" ? " + interest" : ""} for {c.ref}</Button></> : undefined}>
       <ErrorBox msg={err || loadErr || ""} />
-      {!data && !loadErr && <div className="muted">Loading…</div>}
+      {!data && !loadErr && <SkeletonLines lines={5} />}
       {data && !data.categories.length && <div className="empty small">No amounts to work from yet. Import a spreadsheet (CSV) of invoices and payments into <Link to={`/cases/${caseId}/library/financial?import=1`}>Financial ledger</Link> first.</div>}
       {f && data.categories.length > 0 && <>
         <div className="templates" role="radiogroup" aria-label="What to calculate">
@@ -527,7 +527,7 @@ function LinkEvidenceModal({ c, caseId, onClose, onDone }: { c: any; caseId: num
     <Modal title={`Link evidence to ${c.ref}`} description="Pick evidence already marked in this case. To mark a new passage, open the document instead." size="lg" busy={busy} onClose={onClose} onSubmit={save}
       footer={<><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy}>Link {pick.length || ""} {pick.length === 1 ? "item" : "items"}</Button></>}>
       <ErrorBox msg={err} />
-      {!all ? <div className="muted">Loading…</div> : !free.length ? <div className="empty small">Every evidence item in this case is already linked to {c.ref}.</div> : (
+      {!all ? <SkeletonLines lines={4} /> : !free.length ? <div className="empty small">Every evidence item in this case is already linked to {c.ref}.</div> : (
         <fieldset className="pick-list"><legend>Evidence in this case</legend>
           {free.map((e) => (
             <label key={e.id} className="chk"><input type="checkbox" checked={pick.includes(e.id)} onChange={() => setPick(pick.includes(e.id) ? pick.filter((x) => x !== e.id) : [...pick, e.id])} />

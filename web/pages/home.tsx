@@ -4,7 +4,7 @@ import { api, money } from "../api";
 import { areaTile } from "../areas";
 import { useLoad, MeCtx, PageHead, ErrorBox, useAction } from "../shared";
 import { ACTION, when } from "./cases";
-import { EmptyState } from "../ui";
+import { EmptyState, SkeletonCards } from "../ui";
 import { TodoList } from "../todo";
 import { Briefcase, Check, Plus, Sparkle } from "../icons";
 
@@ -30,7 +30,7 @@ export function HomePage() {
         <Link className="btn secondary" to="/cases"><Briefcase size={15} />All cases</Link>
       </PageHead>
       <ErrorBox msg={err || sampleErr || ""} />
-      {!d && !err && <div className="muted">Loading…</div>}
+      {!d && !err && <SkeletonCards count={4} />}
       {d && d.cases === 0 && (
         <EmptyState icon={<Briefcase size={20} />} title="You are not on any case yet"
           action={<><Link className="btn" to="/cases?new=1"><Plus size={15} />New case</Link><button className="secondary" disabled={!!busy} onClick={trySample}><Sparkle size={15} />Try a sample case</button></>}>

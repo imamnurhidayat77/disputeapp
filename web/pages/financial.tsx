@@ -6,7 +6,7 @@ import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, useTrash } f
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { Citation } from "./library";
 import { Plus, X, ArrowLeft, Alert } from "../icons";
-import { DateInput, Help } from "../ui";
+import { DateInput, Help, PageSkeleton, SkeletonLines } from "../ui";
 
 // Starting points for common calculations; ledger categories are guessed from their names and can be changed.
 export const guess = (cats: string[], ...words: string[]) => words.map((w) => cats.find((c) => c.toLowerCase().includes(w))).find(Boolean) || "";
@@ -42,7 +42,7 @@ export function Financial() {
   const trash = useTrash();
   const del = async (s: any) => { if (await trash(`/scenarios/${s.id}`, `the scenario "${s.name}"`, <>Its saved reports{s.reports.length ? ` (${s.reports.length})` : ""} and any evidence taken from them go too. You can restore it from the Trash of this case.</>)) { reload(); reloadCase(); } };
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
-  if (!data) return <div className="pad muted">Loading…</div>;
+  if (!data) return <PageSkeleton kind="cards" />;
   const runIt = async (id: number) => { setBusy(id); await run(async () => { await api(`/scenarios/${id}/run`, { method: "POST" }); reload(); reloadCase(); }); setBusy(0); };
   const toggleCmp = (id: number) => setCmp(cmp.includes(id) ? cmp.filter((x) => x !== id) : [...cmp, id].slice(-2));
   const total = data.categories.reduce((n: number, c: any) => n + c.n, 0);
@@ -170,7 +170,7 @@ export function ScenarioPage() {
       <PageHead icon={areaTile("scenarios")} title={scenarioId ? `Edit scenario${found ? `: ${found.name}` : ""}` : "New scenario"}
         lead={scenarioId ? "Changes apply to the next run. Existing report versions stay exactly as they were." : "Choose which amounts from your records count, what to subtract (such as payments already received) and any interest. Save it, then run it to get the result."} />
       <ErrorBox msg={loadErr || ""} />
-      {!data && !loadErr && <div className="muted">Loading…</div>}
+      {!data && !loadErr && <SkeletonLines lines={6} />}
       {data && scenarioId && !found && <div className="error">This scenario no longer exists.</div>}
       {data && !scenarioId && (
         <div className="templates" role="radiogroup" aria-label="Start from a template">
@@ -274,7 +274,7 @@ export function ReportView() {
   const { busy, err, run } = useAction();
   const [saved, setSaved] = useState("");
   const write = canWrite(kase.role);
-  if (!r) return <div className="pad muted">Loading…</div>;
+  if (!r) return <PageSkeleton kind="detail" />;
   const s = r.snapshot;
   const save = () => run(async () => {
     const ev = await api(`/cases/${kase.id}/evidence`, { body: { report_id: r.id, scope: extract!.scope, key: extract!.key, table: "calculation", explanation, links: links.filter((l) => l.claim_id) } });
