@@ -1145,3 +1145,6 @@ button.secondary.del { color: var(--bad); } button.secondary.del:hover:not(:disa
 .sk-page .pt-main { min-width: 0; flex: 1; }
 .sk-detail .row { flex-wrap: wrap; }
 .sk-page .pagetitle .skeleton, .sk-detail > .row .skeleton { background-image: linear-gradient(90deg, #e6e7ec 25%, #dcdde3 37%, #e6e7ec 63%); }
+/* A fieldset is min-content wide by default, so a long suggestion pushed it past the dialog edge. */
+fieldset { min-width: 0; max-width: 100%; }
+.chk > :not(input) { min-width: 0; overflow-wrap: anywhere; }
