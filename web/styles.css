@@ -1071,3 +1071,13 @@ button:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.templ
     background-color: #ffb300; border-color: #d9a000; color: #1f1700; box-shadow: 0 4px 10px -3px rgba(150, 100, 0, .4), inset 0 1px 0 rgba(255,255,255,.35);
   }
 }
+
+/* ================================================================== one notch smaller, every size in step (rem-based) */
+:root { font-size: 15px; }
+/* tabular figures widen Inter's hyphen ("C - 01"): use them only where numbers line up in columns */
+:root { font-variant-numeric: normal; }
+.num, td.num, .stat .val, .bar-amt, .money, .amount, input[type=number], .hero-side .val { font-variant-numeric: tabular-nums; }
+/* number cards: less height for one figure */
+.stat { padding: .75rem 1rem; gap: .05rem; }
+.stat .val, .overview .stat .val { font-size: 1.6rem; line-height: 1.15; }
+.overview .stats { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: .6rem; }

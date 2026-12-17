@@ -13,6 +13,12 @@ export const ACTION: Record<string, string> = {
   "ai.draft": "drafted a claim", "claim.approve": "approved a claim", "pack.issue": "issued a dispute pack", "note.create": "added a strategy note", "note.delete": "deleted a strategy note",
   "scenario.create": "created a financial scenario", "claim.create": "created a claim", "claim.update": "edited a claim", "note.update": "edited a strategy note", "scenario.update": "edited a financial scenario",
 };
+// The same action repeated, said once with its count ("extracted 7 evidence items").
+const MANY: Record<string, (n: number) => string> = {
+  "evidence.create": (n) => `extracted ${n} evidence items`, "document.import": (n) => `imported ${n} documents`,
+  "document.update": (n) => `made ${n} document updates`, "claim.update": (n) => `made ${n} edits to claims`,
+  "note.create": (n) => `added ${n} strategy notes`, "claim.create": (n) => `created ${n} claims`, "report.run": (n) => `ran ${n} financial scenarios`,
+};
 export const when = (s: string | null) => (s ? new Date(s.replace(" ", "T") + "Z").toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 const ROLE_HINT: Record<string, string> = {
   editor: "Can import, review, extract evidence and draft claims.", viewer: "Can read everything but change nothing.", owner: "Full access, including managing who is on the case.",
@@ -155,6 +161,7 @@ function CaseSteps({ kase }: { kase: any }) {
 
 export function CaseHome() {
   const { kase, reload } = useCase();
+  const [allActivity, setAllActivity] = useState(false);
   const [activity] = useLoad<any[]>(() => api(`/cases/${kase.id}/audit`), [kase.id]);
   const [editing, setEditing] = useState(false);
   const [f, setF] = useState(blankCase);
@@ -172,7 +179,8 @@ export function CaseHome() {
   const subject = (a: any) => {
     let d: any = null; try { d = JSON.parse(a.detail || "null"); } catch { /* plain text */ }
     const ref = d?.claim && kase.claims.find((c: any) => c.id === Number(d.claim))?.ref;
-    return ref ? <> {ref}</> : d?.ref ? <> {d.ref}</> : null;
+    const r = ref || d?.ref;
+    return r ? <> <span className="nowrap">{r}</span></> : null;
   };
   // The same person doing the same thing in a row (e.g. saving 7 evidence items) reads as one line.
   const grouped = (activity || []).reduce((out: any[], a) => {
@@ -239,11 +247,12 @@ export function CaseHome() {
               <div className="h3">Recent activity</div>
               {!activity ? <div className="muted small">Loading…</div> : (
                 <ul className="activity">
-                  {grouped.slice(0, 6).map((a) => (
-                    <li key={a.id} className="act2"><span><b>{a.name || "Someone"}</b> {ACTION[a.action] || a.action.replace(".", " ")}{a.n > 1 ? <span className="muted"> · {a.n} times</span> : subject(a)}</span><span className="muted small">{when(a.at)}</span></li>
+                  {grouped.slice(0, allActivity ? 30 : 5).map((a) => (
+                    <li key={a.id} className="act2"><span><b>{a.name || "Someone"}</b> {a.n > 1 ? (MANY[a.action]?.(a.n) ?? `${ACTION[a.action] || a.action.replace(".", " ")} ${a.n} times`) : <>{ACTION[a.action] || a.action.replace(".", " ")}{subject(a)}</>}</span><span className="muted small">{when(a.at)}</span></li>
                   ))}
                 </ul>
               )}
+              {activity && grouped.length > 5 && <button className="link small mt" onClick={() => setAllActivity(!allActivity)}>{allActivity ? "Show less" : "See all activity"}</button>}
             </div>
           )}
         </aside>
