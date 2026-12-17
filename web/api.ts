@@ -31,9 +31,9 @@ export const fmtDateTime = (s?: string | null) => {
 export const LABEL: Record<string, string> = {
   unreviewed: "Unreviewed", in_review: "In review", reviewed: "Reviewed",
   draft: "Draft", approved: "Approved",
-  provisional: "Provisional", confirmed: "Confirmed",
-  financial: "Financial", non_financial: "Non-financial", both: "Financial + non-financial",
-  independent: "Independent", overlaps: "Overlaps", alternative: "Alternative",
+  provisional: "Estimate", confirmed: "Final",
+  financial: "Money", non_financial: "Other than money", both: "Money + other",
+  independent: "Stands alone", overlaps: "Overlaps another", alternative: "Fallback",
   supports: "Supports", contradicts: "Contradicts", context: "Context",
   passage: "Passage", image: "Image", report: "Report", table: "Table", figure: "Figure", transaction: "Transaction",
   email: "Email", pdf: "PDF", text: "Text", csv: "CSV",

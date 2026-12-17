@@ -24,7 +24,7 @@ export function Packs() {
   };
   return (
     <div className="pad">
-      <PageHead icon={areaTile("packs")} title="Dispute pack" lead="Generates the Word (for review) and PDF (for issue) pack from approved claim versions and the evidence they cite. Strategy notes are never included. Every issue is kept as a dated version." />
+      <PageHead icon={areaTile("packs")} title="Dispute pack" lead="The finished document you send: your approved claims and the evidence behind them, as a Word file to check and a PDF to send. Your private notes are never included. Every pack you issue is kept." />
       <div className="grid2 top">
         <div className="card">
           <div className="h3">Next pack: version {next}</div>
@@ -32,7 +32,7 @@ export function Packs() {
             <ul className="plain checklist">
               {approved.map((c) => <li key={c.id}><Check size={14} className="okc" /><span><Link to={`/cases/${kase.id}/claims/${c.id}`}>{c.ref} {c.title}</Link> <span className="muted small">approved v{c.approved_version} · {c.amount != null ? money(c.amount) : "non-financial"}{c.relation_type !== "independent" ? ` · ${label(c.relation_type).toLowerCase()}, not added to total` : ""}</span></span></li>)}
             </ul>
-            <div className="packtotal"><span className="muted small">Total claimed (independent claims)</span><b>{money(total)}</b></div>
+            <div className="packtotal"><span className="muted small">Total claimed</span>{total > 0 || !approved.some((c) => c.amount) ? <b>{money(total)}</b> : <span className="small muted">Not added up yet: the approved claims overlap another claim, so their amounts only count once that claim is approved.</span>}</div>
           </>}
           {claims && !approved.length && <div className="empty small">No approved claims yet. Approve at least one claim in <Link to={`/cases/${kase.id}/claims`}>Claims</Link> to issue a pack.</div>}
           {pending.length > 0 && <div className="notice small">Not included because they are not approved: {pending.map((c, i) => <React.Fragment key={c.id}>{i ? ", " : ""}<Link to={`/cases/${kase.id}/claims/${c.id}`}>{c.ref}</Link></React.Fragment>)}</div>}

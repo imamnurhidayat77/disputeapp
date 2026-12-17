@@ -37,3 +37,15 @@ export function useAction() {
   return { busy, err, setErr, run };
 }
 export const ErrorBox = ({ msg }: { msg: string }) => (msg ? <div className="error" role="alert">{msg}</div> : null);
+
+/* The claim the user left to gather material for, so documents and scenarios can lead them back to it. */
+export type ClaimTask = { caseId: number; claimId: number; ref: string; title: string };
+const TASK_KEY = "claimTask";
+export const startClaimTask = (t: ClaimTask) => sessionStorage.setItem(TASK_KEY, JSON.stringify(t));
+export const endClaimTask = () => sessionStorage.removeItem(TASK_KEY);
+export function claimTask(caseId: number): ClaimTask | null {
+  try {
+    const t = JSON.parse(sessionStorage.getItem(TASK_KEY) || "null");
+    return t && t.caseId === caseId ? t : null;
+  } catch { return null; }
+}

@@ -3,7 +3,7 @@ import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Butto
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask } from "../shared";
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Highlighter } from "../icons";
 
@@ -12,7 +12,7 @@ const LEAD: Record<string, string> = {
   contracts: "Agreements, schedules and amendments. Import an amendment as a new version of the original.",
   legal: "Legislation, regulations, decisions, rules and guidance.",
   reports: "Expert and site reports, meeting records and photos.",
-  financial: "Ledgers (CSV), statements and invoices. CSV rows feed the financial scenarios.",
+  financial: "Invoices, statements and spreadsheets of amounts (CSV). The rows of a CSV file are what Financial scenarios add up.",
 };
 const ACCEPT: Record<string, string> = {
   correspondence: ".eml,.pdf,.txt", contracts: ".pdf,.txt", legal: ".pdf,.txt", reports: ".pdf,.txt,.png,.jpg,.jpeg", financial: ".csv,.pdf,.txt",
@@ -168,6 +168,9 @@ export function DocumentView() {
     const page = doc.pages.find((p: any) => p.n === Number(a.dataset.page));
     setErr("");
     setSel({ page: page.n, start, end, extract: page.text.slice(start, end), page_label: page.label });
+    // Arriving from a claim: that claim is already chosen in the link list.
+    const task = claimTask(kase.id);
+    if (task && !links.length) setLinks([{ claim_id: task.claimId, point: "", relation: "supports" }]);
     setClause("");
   };
 
@@ -214,10 +217,10 @@ export function DocumentView() {
             </select>
           </label>
         </div>
-        {write && doc.kind !== "image" && doc.kind !== "csv" && !sel && (
+        {write && doc.kind !== "image" && doc.kind !== "csv" && !sel && !claimTask(kase.id) && (
           <div className="howto" role="note">
             <Highlighter size={18} />
-            <div><b>To save evidence, select the passage with your mouse.</b> A panel opens on the right where you explain what it shows and link it to a claim.</div>
+            <div><b>To save evidence, select the passage with your mouse</b>, or use <b>Find passages automatically</b> in the panel to let the AI point them out for a claim.</div>
           </div>
         )}
 
@@ -274,13 +277,15 @@ export function DocumentView() {
           </div>
         )}
         <ErrorBox msg={err} />
+        {write && !sel && doc.kind !== "image" && doc.kind !== "csv" && kase.claims.length > 0 && <FindPassages doc={doc} claims={kase.claims} caseId={kase.id}
+          onUse={(p) => { setSel({ page: p.page, start: p.start, end: p.end, extract: p.extract, page_label: doc.pages.find((x: any) => x.n === p.page)?.label ?? `Page ${p.page}` }); setExplanation(p.why); setLinks([{ claim_id: p.claim_id, point: p.why, relation: p.relation as any }]); setClause(""); setSaved(""); }} />}
         <div className="h3 panehead">Evidence from this document <span className="count">{doc.evidence.length}</span></div>
         {doc.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={reload} />)}
         {!doc.evidence.length && !sel && (write && doc.kind !== "csv" && doc.kind !== "image" ? (
           <ol className="howto-steps">
-            <li><b>Select</b> the words in the document that prove a point.</li>
-            <li><b>Explain</b> what the passage shows, in one sentence.</li>
-            <li><b>Link</b> it to the claim it supports or contradicts, then save.</li>
+            <li><span><b>Select</b> the words in the document that prove a point.</span></li>
+            <li><span><b>Explain</b> what the passage shows, in one sentence.</span></li>
+            <li><span><b>Link</b> it to the claim it supports or contradicts, then save.</span></li>
           </ol>
         ) : <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : "Use Extract this image as evidence below the image.") : "Nothing has been extracted from this document yet."}</div>)}
       </aside>
@@ -349,4 +354,46 @@ export function Citation({ e }: { e: any }) {
   const { kase } = useCase();
   const to = e.report_id ? `/cases/${kase.id}/reports/${e.report_id}?key=${e.location.key || ""}` : `/cases/${kase.id}/documents/${e.document_id}?ev=${e.id}`;
   return <Link to={to} className="cite" title="Open the original at this location"><b>{e.ref}</b> <span className="small">{e.citation.replace(/^EV-\d+: /, "")}</span></Link>;
+}
+
+/** Lets the AI (or, offline, a word match) point out passages for a claim, so the user does not have to read the whole document. */
+function FindPassages({ doc, claims, caseId, onUse }: { doc: any; claims: any[]; caseId: number; onUse: (p: any) => void }) {
+  const task = claimTask(caseId);
+  const [claimId, setClaimId] = useState<number>(task?.claimId ?? claims[0].id);
+  const [res, setRes] = useState<{ claim_id: number; engine: string; passages: any[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const taken = (p: any) => doc.evidence.some((e: any) => e.location.page === p.page && e.location.start < p.end && e.location.end > p.start);
+  const find = async () => {
+    setBusy(true); setErr("");
+    try { const r = await api(`/documents/${doc.id}/suggest`, { body: { claim_id: claimId } }); setRes({ ...r, claim_id: claimId }); }
+    catch (x: any) { setErr(x.message); }
+    setBusy(false);
+  };
+  const ref = claims.find((c) => c.id === claimId)?.ref;
+  return (
+    <div className="card finder">
+      <div className="h3 nomb">Find passages automatically</div>
+      <p className="small muted nomt">The AI reads this document and points out the parts about a claim. You check each one before saving.</p>
+      <label>For which claim?
+        <select value={claimId} onChange={(e) => { setClaimId(Number(e.target.value)); setRes(null); }}>{claims.map((c) => <option key={c.id} value={c.id}>{c.ref} · {c.title}</option>)}</select>
+      </label>
+      <button disabled={busy} onClick={find}>{busy ? "Reading the document…" : "Find passages"}</button>
+      <ErrorBox msg={err} />
+      {res && (res.passages.length ? (
+        <ol className="finds">
+          {res.passages.map((p, i) => (
+            <li key={i}>
+              <blockquote>{p.extract.length > 320 ? p.extract.slice(0, 320) + "…" : p.extract}</blockquote>
+              <div className="small">{p.why}</div>
+              <div className="row between gap mt-s"><span className="small muted">Page {p.page} · <span className={`rel ${p.relation}`}>{label(p.relation)}</span></span>
+                {taken(p) ? <span className="small muted">Already saved</span> : <button className="secondary sm" onClick={() => { onUse({ ...p, claim_id: res.claim_id }); document.querySelector(`[data-page="${p.page}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }}>Use this</button>}
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : <div className="small muted mt">Nothing in this document seems to be about {ref}. Try another document, or select a passage yourself.</div>)}
+      {res && res.engine === "offline-template" && res.passages.length > 0 && <div className="small muted mt">Found by matching words, because AI is not set up. Check each one carefully.</div>}
+    </div>
+  );
 }
