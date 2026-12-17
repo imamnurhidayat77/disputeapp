@@ -21,7 +21,7 @@ async function ask(system: string, instruction: string, materials: string, schem
 type Doc = { id: number; title: string; library: string; doc_date: string | null; pages: Page[] };
 /** Latest version of every readable document in the case, oldest first. */
 export function caseDocs(caseId: number): Doc[] {
-  return all(`SELECT id, title, library, doc_date, pages FROM documents d WHERE case_id=? AND kind NOT IN ('image','csv')
+  return all(`SELECT id, title, library, doc_date, pages FROM documents d WHERE case_id=? AND deleted_at IS NULL AND kind NOT IN ('image','csv')
     AND version_no=(SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group) ORDER BY COALESCE(doc_date, created_at), id LIMIT 30`, caseId)
     .map((d) => ({ ...d, pages: J(d.pages, []).filter((p: Page) => p.text?.trim()) }));
 }
@@ -36,7 +36,7 @@ function docsBlock(docs: Doc[], budget = 170_000) {
   return out.join("\n");
 }
 function claimsBlock(caseId: number) {
-  return all("SELECT ref, title, remedy_type, amount, summary FROM claims WHERE case_id=? ORDER BY sort_order, id", caseId)
+  return all("SELECT ref, title, remedy_type, amount, summary FROM claims WHERE case_id=? AND deleted_at IS NULL ORDER BY sort_order, id", caseId)
     .map((c) => `<claim ref="${c.ref}" title="${attr(c.title)}" amount="${c.amount ?? ""}">${c.summary ?? ""}</claim>`).join("\n") || "<claims>none</claims>";
 }
 /** Ties an AI quote back to exact text in one of the documents; quotes that are not found are dropped. */
@@ -66,7 +66,7 @@ export async function suggestNotes(caseId: number, kase: any) {
     "Suggest up to 8 strategy notes: our strongest arguments (argument), the replies the other side is likely to make and where our case is weak (counterargument), and facts we still need to check (question). Each has a short title, a body of 2-4 plain sentences that names the document it comes from, and the refs of the claims it concerns (empty for the whole dispute). Do not repeat a note the team already has.",
     `<case title="${attr(kase.title)}">${kase.description ?? ""}</case>\n${claimsBlock(caseId)}\n<existing_notes>${notes || "none"}</existing_notes>\n${docsBlock(docs)}`,
     obj({ notes: arr(obj({ title: str, body: str, note_type: { type: "string", enum: ["argument", "counterargument", "question"] }, claim_refs: arr(str) })) }));
-  const claims = all("SELECT id, ref FROM claims WHERE case_id=?", caseId);
+  const claims = all("SELECT id, ref FROM claims WHERE case_id=? AND deleted_at IS NULL", caseId);
   return { engine: MODEL, notes: (out.notes ?? []).slice(0, 8).map((n: any) => ({ ...n, claim_ids: claims.filter((c) => n.claim_refs?.includes(c.ref)).map((c) => c.id) })) };
 }
 
@@ -74,7 +74,7 @@ export async function suggestNotes(caseId: number, kase: any) {
 export async function suggestCategories(caseId: number, documentId: number) {
   const rows = all("SELECT id, tx_date, reference, description, category, amount FROM transactions WHERE document_id=? ORDER BY row_no LIMIT 500", documentId);
   if (!rows.length) fail(400, "This file has no ledger rows to sort.");
-  const cats = all("SELECT DISTINCT category FROM transactions WHERE case_id=?", caseId).map((r) => r.category).filter((c) => c !== "uncategorised");
+  const cats = all("SELECT DISTINCT category FROM transactions WHERE case_id=? AND document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)", caseId).map((r) => r.category).filter((c) => c !== "uncategorised");
   const out = await ask("You sort the rows of a construction dispute ledger.",
     `Give each row the type of amount it is, as a short lower-case label with underscores, such as progress_claim, payment, variation, retention, delay_cost, interest, credit. Reuse these existing labels where they fit: ${cats.join(", ") || "none yet"}. Return only rows whose current category is missing, "uncategorised" or clearly wrong.`,
     `<rows>\n${rows.map((r) => `${r.id} | ${r.tx_date} | ${r.reference} | ${r.description} | ${r.amount} | current: ${r.category}`).join("\n")}\n</rows>`,
@@ -105,7 +105,7 @@ export async function suggestEvents(caseId: number) {
 export async function checkPack(caseId: number) {
   const claims = all("SELECT id, ref, title, status, amount, amount_status, remedy_text, summary, detail, relation_type, relation_claim_id FROM claims WHERE case_id=? AND status='approved'", caseId);
   if (!claims.length) fail(400, "Approve at least one claim first.");
-  const ev = all(`SELECT e.ref, k.ref claim, l.point FROM evidence_links l JOIN evidence e ON e.id=l.evidence_id JOIN claims k ON k.id=l.claim_id WHERE e.case_id=? AND k.status='approved'`, caseId);
+  const ev = all(`SELECT e.ref, k.ref claim, l.point FROM evidence_links l JOIN evidence e ON e.id=l.evidence_id JOIN claims k ON k.id=l.claim_id WHERE e.case_id=? AND e.deleted_at IS NULL AND k.status='approved'`, caseId);
   const out = await ask("You check a dispute pack before it is sent.",
     "Read the approved claims and flag anything a careful reviewer would fix before sending: amounts that do not match the text, the same loss claimed twice without being marked as an overlap or fallback, facts stated without evidence, evidence cited that is not attached, contradictions between claims, missing remedies. Each finding has a level (problem = should fix, check = worth a look), the claim refs it concerns, and one or two plain sentences. Return an empty list if nothing needs attention.",
     `${claims.map((c) => `<claim ref="${c.ref}" title="${attr(c.title)}" amount="${c.amount ?? ""}" amount_is="${c.amount_status}" relation="${c.relation_type}">\nRemedy: ${c.remedy_text ?? ""}\nSummary: ${c.summary ?? ""}\nDetail: ${c.detail ?? ""}\n</claim>`).join("\n")}\n<evidence_links>\n${ev.map((e) => `${e.ref} -> ${e.claim}: ${e.point}`).join("\n")}\n</evidence_links>`,

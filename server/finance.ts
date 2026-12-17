@@ -20,7 +20,7 @@ export function runScenario(scenarioId: number, userId: number) {
   const cfg: ScenarioConfig = J(sc.config);
   const srcIds = cfg.source_document_ids?.length
     ? cfg.source_document_ids
-    : all("SELECT DISTINCT document_id FROM transactions WHERE case_id=?", sc.case_id).map((r) => r.document_id);
+    : all("SELECT DISTINCT document_id FROM transactions WHERE case_id=? AND document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)", sc.case_id).map((r) => r.document_id);
   const sources = srcIds.map((id) => {
     const d = get("SELECT id, title, version_no, version_label, sha256 FROM documents WHERE id=?", id);
     return { document_id: d.id, title: d.title, version: d.version_label, sha256: d.sha256 };

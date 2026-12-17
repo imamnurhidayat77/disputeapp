@@ -2,7 +2,7 @@ import { areaTile } from "../areas";
 import React, { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, money, fmtDate, fmtDateTime, label } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, useTrash } from "../shared";
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { Citation } from "./library";
 import { Plus, X, ArrowLeft, Alert } from "../icons";
@@ -39,6 +39,8 @@ export function Financial() {
   const [busy, setBusy] = useState(0);
   const { err, run } = useAction();
   const write = canWrite(kase.role);
+  const trash = useTrash();
+  const del = async (s: any) => { if (await trash(`/scenarios/${s.id}`, `the scenario "${s.name}"`, <>Its saved reports{s.reports.length ? ` (${s.reports.length})` : ""} and any evidence taken from them go too. You can restore it from the Trash of this case.</>)) { reload(); reloadCase(); } };
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
   if (!data) return <div className="pad muted">Loading…</div>;
   const runIt = async (id: number) => { setBusy(id); await run(async () => { await api(`/scenarios/${id}/run`, { method: "POST" }); reload(); reloadCase(); }); setBusy(0); };
@@ -76,7 +78,7 @@ export function Financial() {
         <div className="evgrid">
           {data.scenarios.map((s: any) => (
             <div key={s.id} className="card">
-              <div className="row between gap"><span className="h3 nomb">{s.name}</span>{write && <span className="row gap"><Link className="btn secondary sm" to={`/cases/${kase.id}/scenarios/${s.id}/edit`}>Edit</Link><button className="sm" disabled={busy === s.id} onClick={() => runIt(s.id)}>{busy === s.id ? "Running…" : s.reports.length ? "Run again" : "Run"}</button></span>}</div>
+              <div className="row between gap"><span className="h3 nomb">{s.name}</span>{write && <span className="row gap"><button className="link small danger" aria-label={`Delete scenario ${s.name}`} onClick={() => del(s)}>Delete</button><Link className="btn secondary sm" to={`/cases/${kase.id}/scenarios/${s.id}/edit`}>Edit</Link><button className="sm" disabled={busy === s.id} onClick={() => runIt(s.id)}>{busy === s.id ? "Running…" : s.reports.length ? "Run again" : "Run"}</button></span>}</div>
               {s.description && <div className="small muted">{s.description}</div>}
               <div className="small mt">{fmtDate(s.config.period.from)} to {fmtDate(s.config.period.to)} · {s.config.lines.map((l: any) => cat(l.category)).filter(Boolean).join(", ")}{s.config.less?.length ? ` minus ${s.config.less.map((l: any) => cat(l.category).toLowerCase()).join(", ")}` : ""}{s.config.interest?.rate_pa ? ` · interest ${s.config.interest.rate_pa}% p.a.` : ""}</div>
               <table className="tbl compact mt">

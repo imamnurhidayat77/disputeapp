@@ -14,6 +14,7 @@ import { Strategy, NotePage } from "./pages/strategy";
 import { Financial, ReportView, ScenarioPage } from "./pages/financial";
 import { Claims, ClaimBuilder } from "./pages/claims";
 import { Packs } from "./pages/packs";
+import { TrashPage } from "./pages/trash";
 import { Gallery } from "./pages/gallery";
 import { HomePage } from "./pages/home";
 import { DialogProvider, ToastProvider, Avatar } from "./ui";
@@ -21,7 +22,7 @@ import { areaIcon } from "./areas";
 
 const PAGE: Record<string, string> = {
   library: "Library", documents: "Document", evidence: "Evidence register", strategy: "Strategy & Ideas", scenarios: "Financial scenarios",
-  reports: "Financial scenarios", claims: "Claims", packs: "Dispute pack", members: "Access & permissions",
+  reports: "Financial scenarios", claims: "Claims", packs: "Dispute pack", members: "Access & permissions", trash: "Trash",
 };
 const LIB_ICON: Record<string, React.ComponentType<any>> = { correspondence: Mail, contracts: FileText, legal: Scale, reports: Clipboard, financial: Coins };
 
@@ -88,6 +89,7 @@ function CaseNav({ kase }: { kase: any }) {
       <span className="navhint">The final document you send</span>
       <div className="navsep" />
       <NavLink to={`/cases/${cid}/members`}>{areaIcon("members")}Access</NavLink>
+      <NavLink to={`/cases/${cid}/trash`}>{areaIcon("trash")}Trash</NavLink>
     </nav>
   );
 }
@@ -287,6 +289,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="claims/:id" element={<ClaimBuilder />} />
           <Route path="packs" element={<Packs />} />
           <Route path="members" element={<Members />} />
+          <Route path="trash" element={<TrashPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/home" replace />} />
       </Route>

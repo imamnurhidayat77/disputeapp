@@ -155,6 +155,14 @@ CREATE TABLE IF NOT EXISTS audit (
 
 // Additive upgrade: the edited executive summary for the next dispute pack.
 if (!(db.prepare("PRAGMA table_info(cases)").all() as any[]).some((c) => c.name === "exec_summary")) db.exec("ALTER TABLE cases ADD COLUMN exec_summary TEXT");
+// Additive upgrade: Trash. A deleted case, document, evidence item, claim or scenario keeps its row with deleted_at set,
+// so references from history stay valid and it can be restored; rows that only join things are kept in trash.extra.
+for (const t of ["cases", "documents", "evidence", "claims", "scenarios"])
+  if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((c) => c.name === "deleted_at")) db.exec(`ALTER TABLE ${t} ADD COLUMN deleted_at TEXT`);
+db.exec(`CREATE TABLE IF NOT EXISTS trash (
+  id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL, kind TEXT NOT NULL, item_id INTEGER NOT NULL, label TEXT NOT NULL,
+  extra TEXT NOT NULL DEFAULT '{}', deleted_by INTEGER, deleted_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
 
 export function all<T = any>(sql: string, ...p: any[]): T[] {
   return db.prepare(sql).all(...p) as T[];

@@ -4,7 +4,7 @@ import { useConfirm, Modal, Button, Field, Input, Select, Textarea, useToast, Da
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, money, label, fmtDate, fmtDateTime } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, startClaimTask } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, startClaimTask, useTrash } from "../shared";
 import { EvidenceCard, Citation } from "./library";
 import { guess, cat } from "./financial";
 import { useAiOn } from "../assist";
@@ -95,6 +95,8 @@ export function ClaimBuilder() {
   const { id } = useParams();
   const { kase, reload: reloadCase } = useCase();
   const [c, reload, loadErr] = useLoad<any>(() => api(`/claims/${id}`), [id]);
+  const trash = useTrash();
+  const del = async () => { if (await trash(`/claims/${c.id}`, `claim ${c.ref}`, `${c.ref} leaves the claims list, the To check list and the next dispute pack. Its evidence stays in the register. You can restore it from the Trash of this case.`)) { reloadCase(); nav(`/cases/${kase.id}/claims`); } };
   // ?tab=ai: coming back from gathering material lands on the AI drafting tab.
   const startTab = () => (new URLSearchParams(location.search).get("tab") === "ai" ? "ai" : "claim");
   const [tab, setTab] = useState(startTab);
@@ -148,6 +150,8 @@ export function ClaimBuilder() {
             {c.versions.length > 0 && <span>· approved version {c.versions[0].version_no}</span>}
           </p>
         </div>
+        {/* An approved claim keeps its record: only claims never approved can go to the Trash (the server enforces this). */}
+        {write && !c.versions.length && <button className="secondary del" onClick={del}>Delete</button>}
       </div>
       <ol className="stepper" aria-label="Claim progress">
         {steps.map(([t, done]) => <li key={t} className={done ? "done" : ""}>{done && <Check size={13} />}{t}</li>)}

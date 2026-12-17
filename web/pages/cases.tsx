@@ -1,9 +1,9 @@
 import { areaTile } from "../areas";
-import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select, Avatar } from "../ui";
-import { api, money, fmtDate, LIBS } from "../api";
+import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select, Avatar, useToast } from "../ui";
+import { api, money, fmtDate, fmtDateTime, LIBS } from "../api";
 import React, { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { useLoad, useCase, MeCtx, canWrite, PageHead } from "../shared";
+import { useLoad, useCase, MeCtx, canWrite, PageHead, useTrash } from "../shared";
 import { useAiOn, EventsAi } from "../assist";
 import { AddDocuments } from "./library";
 import { PrepareCase } from "../prepare";
@@ -51,7 +51,13 @@ const toBody = (f: typeof blankCase) => ({
 });
 
 export function CaseList() {
-  const [cases, , loadErr] = useLoad<any[]>(() => api("/cases"), []);
+  const [cases, reloadCases, loadErr] = useLoad<any[]>(() => api("/cases"), []);
+  const [deleted, reloadDeleted] = useLoad<any[]>(() => api("/trash/cases"), []);
+  const toast = useToast();
+  const restoreCase = async (t: any) => {
+    try { await api(`/trash/${t.id}/restore`, { method: "POST" }); toast(<>“{t.label}” restored.</>); reloadDeleted(); reloadCases(); }
+    catch (e: any) { toast(e.message, "bad"); }
+  };
   const [params, setParams] = useSearchParams();
   const [creating, setCreatingRaw] = useState(params.get("new") === "1");
   const setCreating = (v: boolean) => { setCreatingRaw(v); if (!v && params.get("new")) setParams({}, { replace: true }); };
@@ -100,6 +106,13 @@ export function CaseList() {
       {cases && !cases.length && !creating && (
         <div className="empty">You are not a member of any case yet. Create one with <b>New case</b>, or ask a case owner to add you.</div>
       )}
+      {deleted && deleted.length > 0 && <section className="card deleted-cases" aria-label="Deleted cases">
+        <div className="h3">Deleted cases</div>
+        <p className="small muted">Only their owners see these. Nobody can open a deleted case until it is restored.</p>
+        <ul className="plainlist">{deleted.map((t) => <li key={t.id} className="row between gap">
+          <span><b>{t.label}</b> <span className="small muted">deleted by {t.deleted_by ?? "someone"}, {fmtDateTime(t.deleted_at)}</span></span>
+          <button className="secondary sm" onClick={() => restoreCase(t)}>Restore</button></li>)}</ul>
+      </section>}
     </div>
   );
 }
@@ -166,6 +179,9 @@ export function CaseHome() {
   // ?add=1 (from a "next step" or Home) opens Add documents straight away.
   useEffect(() => { if (url.get("add") === "1") { if (write) setAdding(true); setUrl({}, { replace: true }); } }, [url]);
   const changed = () => { reload(); reloadTodo(); };
+  const trash = useTrash();
+  const navTo = useNavigate();
+  const delCase = async () => { if (await trash(`/cases/${kase.id}`, "this case", "Nobody can open it until you restore it from Deleted cases on the Cases page. A case with approved claims or an issued dispute pack cannot be deleted.")) navTo("/cases"); };
   const [allActivity, setAllActivity] = useState(false);
   const [activity] = useLoad<any[]>(() => api(`/cases/${kase.id}/audit`), [kase.id, kase.stats.evidence, kase.stats.claims, kase.stats.approved, kase.stats.packs, JSON.stringify(kase.counts)]);
   const [editing, setEditing] = useState(false);
@@ -209,7 +225,7 @@ export function CaseHome() {
           onSubmit={async () => {
             try { await api(`/cases/${kase.id}`, { method: "PATCH", body: toBody(f) }); setEditing(false); reload(); } catch (x: any) { setErr(x.message); }
           }}
-          footer={<><Button type="button" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button><Button>Save details</Button></>}>
+          footer={<>{kase.role === "owner" && <button type="button" className="secondary del push-left" onClick={delCase}>Delete case</button>}<Button type="button" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button><Button>Save details</Button></>}>
           {err && <div className="error" role="alert">{err}</div>}
           <CaseFields f={f} set={setF} />
         </Modal>

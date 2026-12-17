@@ -3,7 +3,7 @@ import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Butto
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask, useTrash } from "../shared";
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
@@ -246,6 +246,13 @@ export function DocumentView() {
   const [err, setErr] = useState("");
   const write = canWrite(kase.role);
   const ai = useAiOn() && write;
+  const nav = useNavigate();
+  const trash = useTrash();
+  const del = async () => {
+    const n = doc.evidence.length;
+    const body = <>All {doc.versions.length > 1 ? `${doc.versions.length} versions` : "versions"} and attachments go too{n ? <>, with the {n} evidence {n === 1 ? "item" : "items"} taken from it</> : null}. You can restore it from the Trash of this case.</>;
+    if (await trash(`/documents/${doc.id}`, "this document", body)) { reloadCase(); nav(`/cases/${kase.id}/library/${doc.library}`); }
+  };
   const [aiOpen, setAiOpen] = useState<"" | "details" | "rows">("");
   const viewer = useRef<HTMLDivElement>(null);
 
@@ -307,6 +314,7 @@ export function DocumentView() {
               </select>
             </label>
             <a className="btn secondary" href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer"><External size={14} />Open original</a>
+            {write && <button className="secondary del" onClick={del}>Delete</button>}
           </div>
         </div>
         {latest.id !== doc.id && <div className="notice small"><Alert size={14} /> You are viewing an older version. <Link to={`/cases/${kase.id}/documents/${latest.id}`}>Open the latest version ({latest.version_label})</Link></div>}
@@ -415,7 +423,7 @@ function PageText({ page, evidence }: { page: any; evidence: any[] }) {
 }
 
 export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () => void; compact?: boolean }) {
-  const { kase } = useCase();
+  const { kase, reload: reloadCase } = useCase();
   const [adding, setAdding] = useState<LinkDraft[]>([]);
   const { busy, err, run } = useAction();
   const write = canWrite(kase.role);
@@ -423,6 +431,8 @@ export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () =>
   const delLink = async (l: any) => { if (await confirm({ title: `Remove the link from ${e.ref} to ${l.claim_ref}?`, body: "The evidence item stays in the register; only this link is removed.", confirmLabel: "Remove link", tone: "danger" })) run(async () => { await api(`/links/${l.id}`, { method: "DELETE" }); onChange(); }); };
   const setRel = (id: number, relation: string) => run(async () => { await api(`/links/${id}`, { method: "PATCH", body: { relation } }); onChange(); });
   const ready = adding.filter((x) => x.claim_id);
+  const trash = useTrash();
+  const del = async () => { if (await trash(`/evidence/${e.id}`, `evidence ${e.ref}`, `${e.ref} and its links to claims leave the register and the claims. You can restore it from the Trash of this case.`)) { onChange(); reloadCase(); } };
   return (
     <div className="card ev" id={compact ? undefined : `card-ev-${e.id}`}>
       <div className="row between gap"><Citation e={e} /><span className="kind">{label(e.kind)}</span></div>
@@ -452,7 +462,7 @@ export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () =>
             <button className="secondary" onClick={() => setAdding([])}>Cancel</button>
           </div>
         </div>
-      ) : kase.claims.length > 0 && <button className="link small addbtn" onClick={() => setAdding([{ claim_id: 0, point: "", relation: "supports" }])}><Plus size={13} />Link to a claim</button>)}
+      ) : <div className="row between ev-foot">{kase.claims.length > 0 ? <button className="link small addbtn" onClick={() => setAdding([{ claim_id: 0, point: "", relation: "supports" }])}><Plus size={13} />Link to a claim</button> : <span />}<button className="link small danger" aria-label={`Delete evidence ${e.ref}`} onClick={del}>Delete</button></div>)}
     </div>
   );
 }

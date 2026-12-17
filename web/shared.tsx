@@ -1,4 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { api } from "./api";
+import { useConfirm, useToast } from "./ui";
 
 /** Load data with a reload function. */
 export function useLoad<T>(fn: () => Promise<T>, deps: any[]): [T | null, () => void, string | null] {
@@ -48,4 +50,16 @@ export function claimTask(caseId: number): ClaimTask | null {
     const t = JSON.parse(sessionStorage.getItem(TASK_KEY) || "null");
     return t && t.caseId === caseId ? t : null;
   } catch { return null; }
+}
+
+/** Move something to the Trash after a confirmation. The server refuses what an approved claim or issued pack relies on;
+ *  that message is shown as it is. Resolves true when the item was moved. */
+export function useTrash() {
+  const confirm = useConfirm();
+  const toast = useToast();
+  return async (path: string, what: string, body?: React.ReactNode) => {
+    if (!(await confirm({ title: `Move ${what} to the Trash?`, body: body ?? "You can restore it from the Trash of this case.", confirmLabel: "Move to Trash", tone: "danger" }))) return false;
+    try { await api(path, { method: "DELETE" }); toast(<>{what[0].toUpperCase() + what.slice(1)} moved to the Trash.</>); return true; }
+    catch (e: any) { toast(e.message, "bad"); return false; }
+  };
 }
