@@ -19,6 +19,7 @@ export function Packs() {
   const pending = claims?.filter((c) => c.status !== "approved") || [];
   const total = approved.filter((c) => c.relation_type === "independent").reduce((n, c) => n + (c.amount || 0), 0);
   const next = (packs?.[0]?.version_no || 0) + 1;
+  const notCounted = totalGaps(approved, claims || []);
   const ai = useAiOn();
   const issue = async () => {
     if (!(await confirm({ title: `Issue dispute pack version ${next}?`, body: `It will include ${approved.length} approved ${approved.length === 1 ? "claim" : "claims"}. A Word file for review and a PDF for issue are generated and kept as a dated version.`, confirmLabel: `Issue version ${next}` }))) return;
@@ -32,9 +33,10 @@ export function Packs() {
           <div className="h3">Next pack: version {next}</div>
           {claims && approved.length > 0 && <>
             <ul className="plain checklist">
-              {approved.map((c) => <li key={c.id}><Check size={14} className="okc" /><span><Link to={`/cases/${kase.id}/claims/${c.id}`}>{c.ref} {c.title}</Link> <span className="muted small">approved v{c.approved_version} · {c.amount != null ? money(c.amount) : "non-financial"}{c.relation_type !== "independent" ? ` · ${label(c.relation_type).toLowerCase()}, not added to total` : ""}</span></span></li>)}
+              {approved.map((c) => <li key={c.id}><Check size={14} className="okc" /><span><Link to={`/cases/${kase.id}/claims/${c.id}`}>{c.ref} {c.title}</Link> <span className="muted small">approved v{c.approved_version} · {c.amount != null ? money(c.amount) : c.remedy_type === "non_financial" ? "non-financial" : "no amount yet"}{c.relation_type !== "independent" ? ` · ${label(c.relation_type).toLowerCase()}, not added to total` : ""}</span></span></li>)}
             </ul>
-            <div className="packtotal"><span className="muted small">Total claimed</span>{total > 0 || !approved.some((c) => c.amount) ? <b>{money(total)}</b> : <span className="small muted">Not added up yet: the approved claims overlap another claim, so their amounts only count once that claim is approved.</span>}</div>
+            <div className="packtotal"><span className="muted small">Total claimed</span>{total > 0 ? <b>{money(total)}</b> : <span className="small muted">{notCounted.length ? "Nothing added up yet." : "Nothing to add up: the approved claims are not about money."}</span>}</div>
+            {notCounted.length > 0 && <ul className="plain small muted packtotal-why" aria-label="Why some amounts are not in the total">{notCounted.map((t) => <li key={t}>{t}</li>)}</ul>}
           </>}
           {claims && !approved.length && <div className="empty small">No approved claims yet. Approve at least one claim in <Link to={`/cases/${kase.id}/claims`}>Claims</Link> to issue a pack.</div>}
           {ai && approved.length > 0 && <PackCheck caseId={kase.id} claims={claims!} />}
@@ -66,4 +68,17 @@ export function Packs() {
       )}
     </div>
   );
+}
+
+/** Why approved claims are left out of the total, one line per real cause. */
+function totalGaps(approved: any[], all: any[]): string[] {
+  const out: string[] = [];
+  const noAmount = approved.filter((c) => c.remedy_type !== "non_financial" && c.amount == null).map((c) => c.ref);
+  if (noAmount.length) out.push(`${noAmount.join(", ")} ${noAmount.length === 1 ? "is a money claim with" : "are money claims with"} no amount yet, so ${noAmount.length === 1 ? "it adds" : "they add"} $0.00. Enter the amount and approve again.`);
+  for (const c of approved.filter((c) => c.relation_type !== "independent" && c.amount != null)) {
+    const rel = all.find((x) => x.id === c.relation_claim_id);
+    const how = c.relation_type === "alternative" ? "is a fallback to" : "overlaps";
+    out.push(`${c.ref} ${how} ${rel?.ref ?? "another claim"}, so its ${money(c.amount)} is not added${rel && rel.status !== "approved" ? ` (${rel.ref} is not approved yet, so neither is counted)` : ""}.`);
+  }
+  return out;
 }

@@ -23,7 +23,7 @@ const anchor = (ref: string) => "x_" + ref.replace(/[^A-Za-z0-9]/g, "_");
 
 export function buildPackModel(caseId: number, versionNo: number) {
   const kase = get("SELECT * FROM cases WHERE id=?", caseId);
-  const claims = all("SELECT * FROM claims WHERE case_id=? AND status='approved' ORDER BY sort_order, id", caseId).map((c) => {
+  const claims = all("SELECT * FROM claims WHERE case_id=? AND status='approved' AND deleted_at IS NULL ORDER BY sort_order, id", caseId).map((c) => {
     const v = get("SELECT * FROM claim_versions WHERE claim_id=? ORDER BY version_no DESC LIMIT 1", c.id);
     return { ...c, version: v, content: J(v.content), inputs: J(v.inputs) };
   });
@@ -105,7 +105,8 @@ const fmtDate = (s: unknown) => {
   return Number.isNaN(d.getTime()) ? String(s ?? "") : d.toLocaleDateString("en-NZ", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 };
 const cap = (s: string | null | undefined) => (s ? s[0].toUpperCase() + s.slice(1) : "");
-const amountText = (k: any) => (k.amount != null ? `${money(k.amount)} (${k.amount_status})` : "Non-monetary relief");
+// Older approved versions of a money claim may carry no amount; say so instead of calling it non-monetary.
+const amountText = (c: any) => (c.content.amount != null ? `${money(c.content.amount)} (${c.content.amount_status})` : c.remedy_type === "non_financial" ? "Non-monetary relief" : "Amount not yet stated");
 const sourceText = (e: any) => (e.source?.type === "report" ? `Financial report ${e.source.ref} (${e.source.scenario})` : `${e.source?.title} (${e.source?.version_label})`);
 const citedIn = (m: Model, ref: string) => m.claims.filter((c) => JSON.stringify(c.content).includes(ref)).map((c) => c.ref).join(", ");
 const SCHEDULE_NOTE = "Claims advanced in the alternative, and claims that overlap another claim, are set out for completeness and are not added to the total.";
@@ -124,7 +125,7 @@ function coverFacts(m: Model, versionNo: number): [string, string][] {
 function claimFacts(m: Model, c: Model["claims"][number]): [string, string][] {
   const k = c.content;
   return [
-    ["Amount claimed", amountText(k)],
+    ["Amount claimed", amountText(c)],
     ...(k.remedy_text ? [["Relief sought", k.remedy_text] as [string, string]] : []),
     ...(c.relation_type !== "independent" ? [["Relationship to other claims", m.schedule.find((s) => s.ref === c.ref)!.relation] as [string, string]] : []),
     ["Approved", `Version ${c.version.version_no}, ${fmtDate(c.version.approved_at)}`],
