@@ -1,5 +1,5 @@
 import { areaTile } from "../areas";
-import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, Help } from "../ui";
+import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, Help, PageSkeleton, SkeletonRows } from "../ui";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
@@ -100,7 +100,7 @@ export function Library() {
               </tr>
             ))}
             {docs && !docs.length && <tr><td colSpan={7} className="muted">No documents match these filters. <button className="link" onClick={() => setF({})}>Clear filters</button></td></tr>}
-            {!docs && !loadErr && <tr><td colSpan={7} className="muted">Loading…</td></tr>}
+            {!docs && !loadErr && <SkeletonRows cols={7} />}
           </tbody>
         </table>
       )}
@@ -299,7 +299,7 @@ export function DocumentView() {
     try { await api(`/documents/${doc.id}`, { method: "PATCH", body: b }); reload(); } catch (e: any) { setErr(e.message); }
   };
 
-  if (!doc) return <div className="pad muted">Loading…</div>;
+  if (!doc) return <PageSkeleton kind="doc" />;
   const latest = doc.versions[doc.versions.length - 1];
   return (
     <div className="docview">

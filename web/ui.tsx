@@ -553,3 +553,51 @@ export const AvatarStack = ({ names, max = 5 }: { names: string[]; max?: number 
     {names.length > max && <span className="av more">+{names.length - max}</span>}
   </span>
 );
+
+/* ------------------------------------------------------------------ loading skeletons */
+// Grey placeholders shaped like the content that is coming, so the page does not jump when it arrives.
+// Screen readers hear one "Loading" instead of the shapes.
+
+/** One placeholder bar. */
+export const Bone = ({ w = "70%", h = ".8rem", className = "" }: { w?: string; h?: string; className?: string }) =>
+  <span className={`skeleton ${className}`} style={{ width: w, height: h }} />;
+
+/** A few lines of text, the last one shorter. */
+export function SkeletonLines({ lines = 3, label = "Loading" }: { lines?: number; label?: string }) {
+  return <div className="sk-lines" role="status" aria-busy="true"><span className="sr-only">{label}</span>
+    {Array.from({ length: lines }, (_, i) => <Bone key={i} w={i === lines - 1 ? "45%" : i % 2 ? "85%" : "95%"} />)}</div>;
+}
+
+/** Table body rows for a table whose header is already on screen. */
+export function SkeletonRows({ cols, rows = 4 }: { cols: number; rows?: number }) {
+  return <>{Array.from({ length: rows }, (_, i) => (
+    <tr key={i} className="skeleton-row" aria-hidden="true">{Array.from({ length: cols }, (_, j) => <td key={j}><Bone w={j === 0 ? "80%" : j % 2 ? "45%" : "60%"} /></td>)}</tr>
+  ))}<tr className="sr-only"><td role="status">Loading</td></tr></>;
+}
+
+/** Cards in a grid, such as evidence or scenarios. */
+export function SkeletonCards({ count = 4, className = "sk-cards" }: { count?: number; className?: string }) {
+  return <div className={className} role="status" aria-busy="true"><span className="sr-only">Loading</span>
+    {Array.from({ length: count }, (_, i) => <div key={i} className="card sk-card" aria-hidden="true"><Bone w="35%" /><Bone w="95%" /><Bone w="80%" /><Bone w="55%" /></div>)}</div>;
+}
+
+/** A whole page while its data loads: the header, then a table, cards, a two-pane document or a detail form. */
+export function PageSkeleton({ kind = "table" }: { kind?: "table" | "cards" | "doc" | "detail" }) {
+  const head = <div className="pagetitle" aria-hidden="true"><div className="pt-main"><span className="skeleton sk-tile" /><div className="sk-head"><Bone w="14rem" h="1.4rem" /><Bone w="26rem" /></div></div><Bone w="8rem" h="2.25rem" className="sk-btn" /></div>;
+  return (
+    <div className={kind === "doc" ? "docview sk-page" : "pad sk-page"} role="status" aria-busy="true">
+      <span className="sr-only">Loading</span>
+      {kind === "doc" ? <>
+        <div className="docpane" aria-hidden="true">{head}<div className="card sk-body">{Array.from({ length: 12 }, (_, i) => <Bone key={i} w={["96%", "88%", "92%", "60%"][i % 4]} />)}</div></div>
+        <aside className="sk-side" aria-hidden="true"><SkeletonCards count={3} className="sk-stack" /></aside>
+      </> : <>
+        {head}
+        {kind === "table" && <div className="card sk-table" aria-hidden="true">{Array.from({ length: 6 }, (_, i) => <div key={i} className="sk-trow"><Bone w="40%" /><Bone w="18%" /><Bone w="12%" /></div>)}</div>}
+        {kind === "cards" && <SkeletonCards count={6} />}
+        {kind === "detail" && <div className="sk-detail" aria-hidden="true"><div className="row gap">{[1, 2, 3, 4].map((i) => <Bone key={i} w="7rem" h="1.9rem" />)}</div>
+          <div className="card sk-body"><Bone w="30%" h="1rem" /><Bone w="95%" /><Bone w="90%" /><Bone w="70%" /></div>
+          <div className="card sk-body"><Bone w="25%" h="1rem" /><Bone w="92%" /><Bone w="55%" /></div></div>}
+      </>}
+    </div>
+  );
+}

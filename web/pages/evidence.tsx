@@ -1,5 +1,5 @@
 import { areaTile } from "../areas";
-import { SearchInput } from "../ui";
+import { SearchInput, SkeletonCards } from "../ui";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, LIBS } from "../api";
@@ -58,7 +58,7 @@ export function EvidenceRegister() {
       </div>
       <ErrorBox msg={loadErr || ""} />
       {rows && (rows.length > 0 || filtered) && <div className="resultcount">{rows.length} {rows.length === 1 ? "item" : "items"}{filtered ? " match the filters" : ""}</div>}
-      {!rows && !loadErr && <div className="muted">Loading…</div>}
+      {!rows && !loadErr && <SkeletonCards count={6} />}
       <div className="evgrid">
         {rows?.map((e) => <EvidenceCard key={e.id} e={e} onChange={reload} />)}
       </div>

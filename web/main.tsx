@@ -17,7 +17,7 @@ import { Packs } from "./pages/packs";
 import { TrashPage } from "./pages/trash";
 import { Gallery } from "./pages/gallery";
 import { HomePage } from "./pages/home";
-import { DialogProvider, ToastProvider, Avatar } from "./ui";
+import { DialogProvider, ToastProvider, Avatar, PageSkeleton } from "./ui";
 import { areaIcon } from "./areas";
 
 const PAGE: Record<string, string> = {
@@ -38,7 +38,7 @@ function Shell() {
     window.addEventListener("signed-out", out);
     return () => window.removeEventListener("signed-out", out);
   }, [refresh]);
-  if (!s) return <div className="pad muted">Loading…</div>;
+  if (!s) return <PageSkeleton />;
   if (s.setupNeeded) return <Setup onDone={refresh} />;
   if (!s.me) return <SignIn onDone={refresh} />;
   return <MeCtx.Provider value={s.me}><Outlet /></MeCtx.Provider>;
@@ -212,7 +212,7 @@ function Start() {
   const [cases, , err] = useLoad<any[]>(() => (last ? Promise.resolve([]) : api("/cases")), [last]);
   if (last) return <Navigate to={`/cases/${last}`} replace />;
   if (err) return <Navigate to="/home" replace />;
-  if (!cases) return <div className="pad muted">Loading…</div>;
+  if (!cases) return <PageSkeleton />;
   return <Navigate to={cases.length === 1 ? `/cases/${cases[0].id}` : "/home"} replace />;
 }
 
@@ -245,7 +245,7 @@ function CaseLayout() {
     else if (err && lastCase() === Number(cid)) localStorage.removeItem(LAST_CASE);
   }, [kase?.id, err]);
   if (err) return <Frame crumbs={["Case"]} title="Case"><div className="pad"><div className="error">{err}</div><Link to="/cases">See all your cases</Link></div></Frame>;
-  if (!kase) return <Frame crumbs={["Case"]} title="Case"><div className="pad muted">Loading…</div></Frame>;
+  if (!kase) return <Frame crumbs={["Case"]} title="Case"><PageSkeleton kind="detail" /></Frame>;
   const seg = pathname.split("/")[3];
   const lib = seg === "library" ? pathname.split("/")[4] : null;
   const caseLink = <Link to={`/cases/${cid}`}>{kase.title}</Link>;

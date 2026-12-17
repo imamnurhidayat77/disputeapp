@@ -1,5 +1,5 @@
 import { areaTile } from "../areas";
-import { useConfirm } from "../ui";
+import { useConfirm, SkeletonLines, SkeletonCards } from "../ui";
 import React, { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, fmtDateTime } from "../api";
@@ -35,7 +35,7 @@ export function Strategy() {
         {filtered && <button className="link" onClick={() => setF({ status: "", claim: "" })}>Clear filters</button>}
       </div>
       <ErrorBox msg={err || loadErr || ""} />
-      {!notes && !loadErr && <div className="muted">Loading…</div>}
+      {!notes && !loadErr && <SkeletonCards count={4} />}
       <div className="evgrid">
         {notes?.map((n) => (
           <div key={n.id} className={`card note ${n.status}`}>
@@ -80,7 +80,7 @@ export function NotePage() {
       <Link to={back} className="backlink"><ArrowLeft size={14} />Strategy &amp; Ideas</Link>
       <PageHead icon={areaTile("strategy")} title={noteId ? "Edit note" : "New note"} lead={noteId && found ? `Saving creates version ${found.version_no + 1}; approved claim drafts keep citing the version they used.` : "Notes are private to the case team and never exported in the dispute pack."} />
       {noteId && notes && !found && <div className="error">This note no longer exists.</div>}
-      {(!evidence || (noteId && !notes)) && <div className="muted">Loading…</div>}
+      {(!evidence || (noteId && !notes)) && <SkeletonLines lines={6} />}
       {note && evidence && <NoteForm note={note} evidence={evidence} onDone={(changed) => { if (changed) reloadCase(); nav(back); }} />}
     </div>
   );
