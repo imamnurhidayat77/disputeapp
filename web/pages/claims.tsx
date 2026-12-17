@@ -134,6 +134,7 @@ export function ClaimBuilder() {
     : !c.evidence.length ? (hasDocs
       ? { text: `No evidence for ${c.ref} yet. Let the AI read your documents and point out the parts that prove it; you tick the ones to keep.`, cta: "Find evidence with AI", go: () => { goTo("ai", "Material"); setFinding(true); } }
       : { text: `No documents yet. Import the contract or correspondence first, then the AI can find the evidence for ${c.ref}.`, cta: "Import documents", go: () => nav(`/cases/${kase.id}/library/${firstLib}?import=1`) })
+    : c.remedy_type !== "non_financial" && !c.reports.length && !(c.amount > 0) && !summarised ? { text: `${c.ref} is a money claim with no amount yet. Calculate it from the financial ledger first, so the AI summary can cite the figure.`, cta: "Calculate the amount", go: () => { goTo("ai", "Material"); setCalcing(true); } }
     : !summarised && !c.summary ? { text: `${c.ref} has evidence. Let the AI write the draft for you to check, or write the sections yourself on the Claim tab.`, cta: "Write the draft with AI", go: () => { goTo("ai", "Step 1"); start("summarise"); } }
     : summarised && !c.confirm_run ? { text: "Check what the AI summarised and confirm which evidence, notes and report the draft may use.", cta: "Confirm the inputs", go: () => goTo("ai", "Step 2") }
     : c.confirm_run && !c.draft_run ? { text: "Inputs are confirmed. Let AI draft the four sections.", cta: "Draft the claim", go: () => { goTo("ai", "Step 3"); start("draft"); } }
@@ -319,11 +320,11 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
 /** What the AI will read for this claim, with a way to add each kind. Summarise needs at least one evidence item. */
 /** What the AI will read for this claim. Linking evidence and writing a note happen here in a modal;
  *  marking a new passage and running a calculation need their own pages, so those buttons say where they go. */
-function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding, setFinding, calcing, setCalcing }: { calcing: boolean; setCalcing: (v: boolean) => void; c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean; onChange: () => void; finding: boolean; setFinding: (v: boolean) => void }) {
+function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding, setFinding, calcing, setCalcing, noting, setNoting }: { noting: boolean; setNoting: (v: boolean) => void; calcing: boolean; setCalcing: (v: boolean) => void; c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean; onChange: () => void; finding: boolean; setFinding: (v: boolean) => void }) {
   const [opened, setOpen] = useState<"" | "evidence" | "note" | "find" | "calc">("");
   // The Next step button can open the finder from outside this box.
-  const open = finding ? "find" : calcing ? "calc" : opened;
-  const close = () => { setOpen(""); setFinding(false); setCalcing(false); };
+  const open = finding ? "find" : calcing ? "calc" : noting ? "note" : opened;
+  const close = () => { setOpen(""); setFinding(false); setCalcing(false); setNoting(false); };
   const financial = c.remedy_type !== "non_financial";
   const canLink = caseEvidence > c.evidence.length;
   const task = () => startClaimTask({ caseId, claimId: c.id, ref: c.ref, title: c.title });
@@ -628,6 +629,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
     setBusy("");
   };
   const ai = useAiOn();
+  const [noting, setNoting] = useState(false);
   const draft = async () => { if (!(c.summary || c.detail) || (await confirm({ title: "Replace the current claim text?", body: "Drafting replaces the amount, summary, detail and attached evidence on the Claim tab. Approved versions are not affected.", confirmLabel: "Draft again" }))) go("draft"); };
   // The next-step button runs the step it names, not only scrolls to it.
   useEffect(() => {
@@ -655,30 +657,46 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
     document.querySelectorAll<HTMLTextAreaElement>("#step-confirm textarea").forEach((t) => { t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight + 2, 384)}px`; });
   }, [conf]);
   if (!conf) return null;
+  const financial = c.remedy_type !== "non_financial";
+  // A money claim with no report and no amount: the summary would only say "no figure", so offer the calculation first.
+  const calcFirst = financial && !c.reports.length && !(c.amount > 0);
   const rep = c.reports.find((r: any) => r.id === Number(conf.amount_report_id));
   const d = c.draft_run;
+  // Each gap the AI found gets the one action that can close it, picked from its wording.
+  const gapAct = (g: string) => {
+    if (!write) return null;
+    if (/strategy note|instruction/i.test(g)) return <button type="button" className="secondary sm" onClick={() => setNoting(true)}>Write a note</button>;
+    if (financial && /financial report|calculation (line|sheet)/i.test(g)) return <button type="button" className="secondary sm" onClick={() => setCalcing(true)}>Calculate the amount</button>;
+    if (/\bno evidence|evidence (of|that)|extract/i.test(g)) return <button type="button" className="secondary sm" onClick={() => setFinding(true)}>Find evidence</button>;
+    if (/in the materials|not (supplied|provided)|is supplied|are supplied|partial|full text|correspondence|notice|schedule|payment claim|invoice|letter/i.test(g)) return <Link className="btn secondary sm" to={`/cases/${caseId}/library/${firstLib}?import=1`}>Add documents</Link>;
+    if (financial && /amount|figure|payment record|part-payment/i.test(g)) return <button type="button" className="secondary sm" onClick={() => setCalcing(true)}>Calculate the amount</button>;
+    return null;
+  };
   return (
     <div className="flow">
       <ErrorBox msg={err} />
       <p className="muted">Gather the material, then go through Summarise, Confirm and Draft. The AI uses only the material you confirm, cites every fact and flags what it cannot prove. You read and approve the result on the Claim tab.</p>
-      <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} />
+      <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} noting={noting} setNoting={setNoting} />
       <section className={`card ${c.evidence.length ? "" : "disabled"}`}>
-        <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button className={summarised ? "secondary" : undefined} disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Summarise with AI"}</button>}</div>
+        <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button className={summarised || calcFirst ? "secondary" : undefined} disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Summarise with AI"}</button>}</div>
         <div className="small muted">Reads the strategy notes tagged to {c.ref} (and whole-dispute notes) and the evidence linked to it.</div>
         {busy === "summarise" && <Working text={`AI is reading ${plural(c.evidence.length, "evidence item")}${c.notes.length ? ` and ${plural(c.notes.length, "note")}` : ""}, usually under a minute.`} />}
+        {busy !== "summarise" && calcFirst && write && c.evidence.length > 0 && <div className="row between gap wrap ai-find"><span className="small"><b>This is a money claim with no amount yet.</b> Calculate it from the financial ledger first, so the summary can cite the figure instead of flagging it as missing.</span>
+          <button type="button" className="sm" onClick={() => setCalcing(true)}>Calculate the amount</button></div>}
         {busy !== "summarise" && s && !summarised && <div className="notice small mt"><Alert /> This summary was made without evidence, so it has nothing to cite. {c.evidence.length ? "Summarise again to use the evidence now linked." : "Link evidence above, then summarise again."}</div>}
-        {busy !== "summarise" && summarised && <>
-          <div className="small muted mt">Generated {fmtDateTime(c.summary_run.created_at)} using {label(c.summary_run.engine)}</div>
-          <div className="h4">Proposed position</div><CitedText text={s.proposed_position} evidence={c.evidence} reports={c.reports} />
+        {busy !== "summarise" && summarised && <div className="ai-summary">
+          <div className="small muted">Generated {fmtDateTime(c.summary_run.created_at)} using {label(c.summary_run.engine)}</div>
+          <section><div className="h4">Proposed position</div><div className="prose"><CitedText text={s.proposed_position} evidence={c.evidence} reports={c.reports} /></div></section>
           <div className="grid2">
-            <div><div className="h4">Supporting evidence</div><ul>{s.supporting.map((x: any, i: number) => <li key={i}><b>{x.ref}</b> {x.point}</li>)}</ul>{!s.supporting.length && <div className="muted small">None identified.</div>}</div>
-            <div><div className="h4">Conflicting evidence</div><ul>{s.conflicting.map((x: any, i: number) => <li key={i}><b>{x.ref}</b> {x.point}</li>)}</ul>{!s.conflicting.length && <div className="muted small">None identified.</div>}</div>
-            <div><div className="h4">Possible counterarguments</div><ul>{s.counterarguments.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul></div>
-            <div><div className="h4">Gaps</div><ul>{s.gaps.map((x: string, i: number) => <li key={i} className="warn-text">{x}</li>)}</ul>{!s.gaps.length && <div className="muted small">None identified.</div>}</div>
+            <section><div className="h4">Supporting evidence</div><ul>{s.supporting.map((x: any, i: number) => <li key={i}><b>{x.ref}</b> {x.point}</li>)}</ul>{!s.supporting.length && <div className="muted small">None identified.</div>}</section>
+            <section><div className="h4">Conflicting evidence</div><ul>{s.conflicting.map((x: any, i: number) => <li key={i}><b>{x.ref}</b> {x.point}</li>)}</ul>{!s.conflicting.length && <div className="muted small">None identified.</div>}</section>
           </div>
-          <div className="h4">Proposed calculation or remedy</div>
-          <div>{s.proposed_calculation.amount != null && <b>{money(s.proposed_calculation.amount)} </b>}{s.proposed_calculation.report_ref && <span className="small">({s.proposed_calculation.report_ref}: {s.proposed_calculation.result_key}) </span>}{s.proposed_calculation.explanation} {s.proposed_calculation.remedy}</div>
-        </>}
+          <section><div className="h4">Possible counterarguments</div><ul className="prose">{s.counterarguments.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul>{!s.counterarguments.length && <div className="muted small">None identified.</div>}</section>
+          <section><div className="h4">Gaps <span className="muted small">· what the material does not prove yet</span></div>
+            {s.gaps.length ? <ul className="gap-list">{s.gaps.map((x: string, i: number) => <li key={i}><Alert size={16} aria-hidden="true" /><span>{x}</span>{gapAct(x)}</li>)}</ul> : <div className="muted small">None identified.</div>}</section>
+          <section><div className="h4">Proposed calculation or remedy</div>
+          <div className="prose">{s.proposed_calculation.amount != null && <b>{money(s.proposed_calculation.amount)} </b>}{s.proposed_calculation.report_ref && <span className="small">({s.proposed_calculation.report_ref}: {s.proposed_calculation.result_key}) </span>}{s.proposed_calculation.explanation} {s.proposed_calculation.remedy}</div></section>
+        </div>}
       </section>
 
       <section id="step-confirm" className={`card ${summarised && busy !== "summarise" ? "" : "disabled"}`} inert={busy === "summarise" ? true : undefined} aria-busy={busy === "summarise" || undefined}>

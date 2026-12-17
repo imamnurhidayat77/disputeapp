@@ -1281,3 +1281,24 @@ button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):n
 .card .grid3, .card .grid2 { margin-top: 1.5rem; }
 .card > button.mt, .card > .mt-actions { margin-top: 1.5rem; }
 .flow .ai-find { margin-top: 1rem; }
+/* Step 2: 16px between the last text box and the three choice groups below it. */
+#step-confirm .grid3 { margin-top: 16px; }
+/* The AI summary reads like a short brief: one readable line length and clear space between its parts. */
+.ai-summary { display: grid; gap: 1.5rem; margin-top: 1rem; }
+.ai-summary > .small { margin: 0; }
+.ai-summary section > .h4:first-child { margin-top: 0; margin-bottom: .5rem; }
+.ai-summary .grid2 { gap: 1.5rem 2.5rem; }
+.ai-summary .prose, .ai-summary .grid2 ul { max-width: 75ch; line-height: 1.6; }
+.ai-summary ul { margin: 0; padding-left: 1.2rem; }
+.ai-summary li + li { margin-top: .4rem; }
+/* Gaps: a plain list with a warning mark and, where one exists, the action that closes the gap. */
+.ai-summary ul.gap-list { list-style: none; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.gap-list li { display: grid; grid-template-columns: 16px minmax(0, 75ch) auto; align-items: start; gap: .65rem; padding: .7rem .85rem; margin: 0; line-height: 1.5; }
+.ai-summary .gap-list li + li { margin-top: 0; border-top: 1px solid var(--line); }
+.gap-list li > svg { color: #b45309; margin-top: .2rem; }
+.gap-list li > :last-child:not(span) { justify-self: end; white-space: nowrap; }
+@media (max-width: 640px) {
+  .gap-list li { grid-template-columns: 16px minmax(0, 1fr); }
+  .gap-list li > :last-child:not(span) { grid-column: 2; justify-self: start; }
+}
+.ai-summary .prose > p, .ai-summary .prose p:last-child { margin-bottom: 0; } .ai-summary .prose p:first-child { margin-top: 0; }
