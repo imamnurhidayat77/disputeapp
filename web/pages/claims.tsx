@@ -1,11 +1,12 @@
 import { areaTile } from "../areas";
 import { Help } from "../ui";
-import { useConfirm, Modal, Button, Field, Input, Select, Textarea, useToast } from "../ui";
+import { useConfirm, Modal, Button, Field, Input, Select, Textarea, useToast, DateInput } from "../ui";
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, money, label, fmtDateTime } from "../api";
+import { api, money, label, fmtDate, fmtDateTime } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, startClaimTask } from "../shared";
 import { EvidenceCard, Citation } from "./library";
+import { guess, cat } from "./financial";
 import { Alert, Plus, ArrowLeft, Check, ChevronRight } from "../icons";
 
 export function Claims() {
@@ -295,7 +296,7 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
 /** What the AI will read for this claim. Linking evidence and writing a note happen here in a modal;
  *  marking a new passage and running a calculation need their own pages, so those buttons say where they go. */
 function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding, setFinding }: { c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean; onChange: () => void; finding: boolean; setFinding: (v: boolean) => void }) {
-  const [opened, setOpen] = useState<"" | "evidence" | "note" | "find">("");
+  const [opened, setOpen] = useState<"" | "evidence" | "note" | "find" | "calc">("");
   // The Next step button can open the finder from outside this box.
   const open = finding ? "find" : opened;
   const close = () => { setOpen(""); setFinding(false); };
@@ -309,8 +310,8 @@ function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding
       hint: canLink ? undefined : "Opens the documents: select a passage there and link it to " + c.ref + "." },
     { n: c.notes.length, label: "strategy notes", need: false, act: <button className="secondary sm" onClick={() => setOpen("note")}><Plus size={14} />Write a note</button> },
     ...(financial ? [{ n: c.reports.length, label: "financial reports", need: false,
-      act: <Link className="btn secondary sm" onClick={task} to={`/cases/${caseId}/scenarios`}>Calculate the amount<ChevronRight size={14} /></Link>,
-      hint: "Opens Financial scenarios: run one, then link its result as evidence." }] : []),
+      act: <button className="secondary sm" onClick={() => setOpen("calc")}><Plus size={14} />Calculate the amount</button>,
+      hint: "Works out the amount from your imported spreadsheet and puts it on the claim." }] : []),
   ];
   const done = () => { close(); onChange(); };
   return (
@@ -331,6 +332,7 @@ function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding
       </ul>
       {open === "evidence" && <LinkEvidenceModal c={c} caseId={caseId} onClose={close} onDone={done} />}
       {open === "find" && <FindEvidenceModal c={c} caseId={caseId} onClose={close} onDone={done} />}
+      {open === "calc" && <CalcModal c={c} caseId={caseId} onClose={close} onDone={done} />}
       {open === "note" && <NoteModal c={c} caseId={caseId} onClose={close} onDone={done} />}
     </section>
   );
@@ -379,6 +381,73 @@ function FindEvidenceModal({ c, caseId, onClose, onDone }: { c: any; caseId: num
         </fieldset>
       ))}
       {res?.engine === "offline-template" && total > 0 && <div className="small muted">Found by matching words, because AI is not set up. Check each one carefully.</div>}
+    </Modal>
+  );
+}
+
+/** Works out the claim amount from the case ledger in one step: saves a calculation, runs it, cites its result as evidence and puts it on the claim. */
+function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [data, , loadErr] = useLoad<any>(() => api(`/cases/${caseId}/financial`), [caseId]);
+  const [f, setF] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const cats: string[] = data?.categories.map((x: any) => x.category) ?? [];
+  const dates: string[] = data?.transactions.map((t: any) => t.tx_date).sort() ?? [];
+  useEffect(() => {
+    if (!data || f) return;
+    setF({ kind: "unpaid", add: guess(cats, "claim", "invoice", "certif"), less: guess(cats, "payment", "paid", "receipt"), delay: guess(cats, "delay", "prolong"), days: 1,
+      interest: false, rate: 10, from: dates[dates.length - 1] ?? "", to: new Date().toISOString().slice(0, 10) });
+  }, [data]);
+  const sum = (k: string) => data?.categories.find((x: any) => x.category === k)?.total ?? 0;
+  const preview = !f ? 0 : f.kind === "delay" ? sum(f.delay) * (Number(f.days) || 0) : sum(f.add) - (f.less ? sum(f.less) : 0);
+  const save = async () => {
+    setBusy(true); setErr("");
+    try {
+      const lines = f.kind === "delay" ? [{ key: "delay", label: "Delay costs", category: f.delay, multiplier: Number(f.days) || 1 }] : [{ key: "charged", label: `${cat(f.add)} (charged)`, category: f.add, multiplier: 1 }];
+      const less = f.kind === "unpaid" && f.less ? [{ key: "paid", label: `${cat(f.less)} (already paid)`, category: f.less }] : [];
+      const interest = f.kind === "unpaid" && f.interest ? { rate_pa: Number(f.rate), from: f.from, to: f.to, basis: "" } : null;
+      const config = { period: { from: dates[0], to: dates[dates.length - 1] }, lines, less, adjustments: [], interest, assumptions: [] };
+      const sc = await api(`/cases/${caseId}/scenarios`, { body: { name: `${c.ref}: ${f.kind === "delay" ? "delay costs" : "unpaid amount"}`, description: `Calculated from the claim page for ${c.ref}.`, config } });
+      const rep = await api(`/scenarios/${sc.id}/run`, { method: "POST" });
+      await api(`/cases/${caseId}/evidence`, { body: { report_id: rep.id, scope: "result", key: "result", explanation: `The amount claimed in ${c.ref}.`, links: [{ claim_id: c.id, point: "The amount claimed", relation: "supports" }] } });
+      await api(`/claims/${c.id}`, { method: "PATCH", body: { amount: rep.result, amount_report_id: rep.id, amount_result_key: "result" } });
+      toast(`${money(rep.result)} calculated (${rep.ref}) and set as the amount for ${c.ref}.`); onDone();
+    } catch (x: any) { setErr(x.message); setBusy(false); }
+  };
+  const opts = cats.map((k) => ({ value: k, label: `${cat(k)} (${money(sum(k))})` }));
+  const ready = f && (f.kind === "delay" ? f.delay && Number(f.days) > 0 : f.add) && dates.length;
+  return (
+    <Modal title={`Calculate the amount for ${c.ref}`} description="Uses the entries in your imported spreadsheet. The calculation is saved, so the dispute pack can show how the figure was worked out." busy={busy} onClose={onClose} onSubmit={save}
+      footer={data?.categories.length ? <><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy} disabled={!ready}>Use {money(preview)}{f?.interest && f.kind === "unpaid" ? " + interest" : ""} for {c.ref}</Button></> : undefined}>
+      <ErrorBox msg={err || loadErr || ""} />
+      {!data && !loadErr && <div className="muted">Loading…</div>}
+      {data && !data.categories.length && <div className="empty small">No amounts to work from yet. Import a spreadsheet (CSV) of invoices and payments into <Link to={`/cases/${caseId}/library/financial?import=1`}>Financial ledger</Link> first.</div>}
+      {f && data.categories.length > 0 && <>
+        <div className="templates" role="radiogroup" aria-label="What to calculate">
+          {[["unpaid", "Unpaid money", "What was charged, minus what was already paid."], ["delay", "Delay costs", "A daily cost times the number of days of delay."]].map(([k, t, b]) => (
+            <button key={k} type="button" role="radio" aria-checked={f.kind === k} className={`template ${f.kind === k ? "on" : ""}`} onClick={() => setF({ ...f, kind: k })}><span className="tpl-title">{t}</span><span className="tpl-body">{b}</span></button>
+          ))}
+        </div>
+        {f.kind === "unpaid" ? <>
+          <Field label="What was charged?"><Select value={f.add} onChange={(e) => setF({ ...f, add: e.target.value })} placeholder="Choose…" options={opts} /></Field>
+          <Field label="What was already paid?" optional><Select value={f.less} onChange={(e) => setF({ ...f, less: e.target.value })} placeholder="Nothing paid" options={opts} /></Field>
+          <label className="chk"><input type="checkbox" checked={f.interest} onChange={(e) => setF({ ...f, interest: e.target.checked })} /> Add interest on the unpaid amount</label>
+          {f.interest && <div className="grid3">
+            <Field label="Rate (% a year)"><Input type="number" min="0" step="0.01" value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value })} /></Field>
+            <Field label="From"><DateInput value={f.from} onChange={(v: string) => setF({ ...f, from: v })} /></Field>
+            <Field label="To"><DateInput value={f.to} onChange={(v: string) => setF({ ...f, to: v })} /></Field>
+          </div>}
+        </> : <>
+          <Field label="Daily delay cost"><Select value={f.delay} onChange={(e) => setF({ ...f, delay: e.target.value })} placeholder="Choose…" options={opts} /></Field>
+          <Field label="Number of days of delay"><Input type="number" min="1" step="1" value={f.days} onChange={(e) => setF({ ...f, days: e.target.value })} /></Field>
+        </>}
+        <div className="calc-preview">
+          {f.kind === "unpaid" ? <span>{money(sum(f.add))} charged{f.less ? <> − {money(sum(f.less))} paid</> : null}{f.interest ? " + interest" : ""}</span> : <span>{money(sum(f.delay))} × {Number(f.days) || 0} days</span>}
+          <b>= {money(preview)}{f.interest && f.kind === "unpaid" ? " + interest" : ""}</b>
+        </div>
+        <div className="small muted">Covers every entry from {fmtDate(dates[0])} to {fmtDate(dates[dates.length - 1])}. For anything more detailed, use <Link to={`/cases/${caseId}/scenarios`}>Financial scenarios</Link>.</div>
+      </>}
     </Modal>
   );
 }

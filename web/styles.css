@@ -872,3 +872,5 @@ a.tl-title:hover { text-decoration: underline; }
 .finder-row { display: grid; gap: .5rem; }
 .finder-row select, .finder-row button { width: 100%; }
 .howto-steps li { align-items: flex-start; line-height: 1.45; }
+.calc-preview { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding: .75rem .9rem; margin: .75rem 0 .5rem; border-radius: 10px; background: var(--panel); font-size: .9375rem; }
+.calc-preview b { color: var(--heading); }

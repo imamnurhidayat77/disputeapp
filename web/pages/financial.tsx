@@ -9,7 +9,7 @@ import { Plus, X, ArrowLeft, Alert } from "../icons";
 import { DateInput, Help } from "../ui";
 
 // Starting points for common calculations; ledger categories are guessed from their names and can be changed.
-const guess = (cats: string[], ...words: string[]) => words.map((w) => cats.find((c) => c.toLowerCase().includes(w))).find(Boolean) || "";
+export const guess = (cats: string[], ...words: string[]) => words.map((w) => cats.find((c) => c.toLowerCase().includes(w))).find(Boolean) || "";
 const TEMPLATES: { key: string; title: string; body: string; make: (cats: string[]) => any }[] = [
   { key: "payment", title: "Unpaid amounts", body: "Amounts claimed less payments received.",
     make: (cats) => ({ ...blank(), name: "Unpaid amounts", config: { ...blank().config,
@@ -25,7 +25,7 @@ const TEMPLATES: { key: string; title: string; body: string; make: (cats: string
 ];
 
 /** Ledger categories come from the user's CSV ("progress_claim"); show them as words ("Progress claim"). */
-const cat = (c?: string) => (c ? c.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase()) : "");
+export const cat = (c?: string) => (c ? c.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase()) : "");
 
 const blank = () => ({
   name: "", description: "",
