@@ -1,7 +1,7 @@
 import React, { useCallback, useContext, useEffect, useState } from "react";
 import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Inbox, Plus, ChevronsUpDown, ChevronDown } from "./icons";
 import { SignIn, Setup, Account, Users as UsersPage } from "./pages/account";
-import { useLoad, MeCtx, CaseCtx, type Me } from "./shared";
+import { useLoad, MeCtx, CaseCtx, claimTask, endClaimTask, type Me } from "./shared";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Routes, Route, NavLink, Link, Outlet, Navigate, useNavigate, useParams, useLocation } from "react-router-dom";
 import { api, LIBS } from "./api";
@@ -208,6 +208,25 @@ function Start() {
   return <Navigate to={cases.length === 1 ? `/cases/${cases[0].id}` : "/home"} replace />;
 }
 
+/** Shown on documents and scenarios while the user is gathering material for a claim: says why they are here and leads back. */
+function ClaimTaskBar({ caseId, seg }: { caseId: number; seg?: string }) {
+  const nav = useNavigate();
+  const task = claimTask(caseId);
+  // Back on a claim page (or anywhere unrelated), the errand is over.
+  useEffect(() => { if (task && seg === "claims") endClaimTask(); }, [task, seg]);
+  if (!task || !["library", "documents", "scenarios", "reports", "evidence"].includes(seg || "")) return null;
+  const what = seg === "scenarios" || seg === "reports"
+    ? "Run a calculation, then use its result for this claim."
+    : seg === "evidence" ? "Use \u201cLink to a claim\u201d on the items that prove it."
+    : "Open a document and select the passage that proves it.";
+  return (
+    <div className="taskbar" role="status">
+      <span><b>Gathering material for {task.ref} · {task.title}.</b> {what}</span>
+      <button type="button" className="secondary sm" onClick={() => nav(`/cases/${caseId}/claims/${task.claimId}?tab=ai`)}>Back to {task.ref}</button>
+    </div>
+  );
+}
+
 function CaseLayout() {
   const { cid } = useParams();
   const { pathname } = useLocation();
@@ -227,7 +246,7 @@ function CaseLayout() {
   return (
     <CaseCtx.Provider value={{ kase, reload }}>
       <Frame kase={kase} crumbs={crumbs} title={`${seg ? (lib ? LIBS[lib] : PAGE[seg] || seg) + " · " : ""}${kase.title}`}
-        note={kase.role === "viewer" ? <><Eye size={14} />Read-only access</> : undefined}><Outlet /></Frame>
+        note={kase.role === "viewer" ? <><Eye size={14} />Read-only access</> : undefined}><ClaimTaskBar caseId={kase.id} seg={seg} /><Outlet /></Frame>
     </CaseCtx.Provider>
   );
 }

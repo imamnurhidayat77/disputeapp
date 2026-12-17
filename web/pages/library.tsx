@@ -3,7 +3,7 @@ import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Butto
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask } from "../shared";
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Highlighter } from "../icons";
 
@@ -168,6 +168,9 @@ export function DocumentView() {
     const page = doc.pages.find((p: any) => p.n === Number(a.dataset.page));
     setErr("");
     setSel({ page: page.n, start, end, extract: page.text.slice(start, end), page_label: page.label });
+    // Arriving from a claim: that claim is already chosen in the link list.
+    const task = claimTask(kase.id);
+    if (task && !links.length) setLinks([{ claim_id: task.claimId, point: "", relation: "supports" }]);
     setClause("");
   };
 

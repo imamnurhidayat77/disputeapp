@@ -844,3 +844,8 @@ a.tl-title:hover { text-decoration: underline; }
 .pick-list .chk input { margin-top: .2rem; }
 .pick-extract { display: block; margin-top: .2rem; font-size: .8125rem; color: var(--muted); }
 .pad .h3 { scroll-margin-top: 84px; } /* goTo() scrolls headings into view below the sticky top bar */
+
+/* Errand bar: gathering material for a claim */
+.taskbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 1rem 2rem -.75rem; padding: .6rem .85rem; border-radius: 10px; background: #fffbea; border: 1px solid #fde68a; color: #713f12; font-size: .875rem; }
+.taskbar b { color: #451a03; }
+@media (max-width: 800px) { .taskbar { margin: .75rem 1rem -.25rem; } }
