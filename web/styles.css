@@ -837,3 +837,10 @@ a.tl-title:hover { text-decoration: underline; }
 .mat-list li.need .mat-n { background: #fff4cc; color: #8a6200; }
 .mat-l { font-size: .875rem; color: var(--heading); font-weight: 500; }
 .mat-req { color: #8a6200; font-weight: 600; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; }
+.mat-act { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: flex-start; gap: .35rem; }
+.pick-list { display: grid; gap: .15rem; max-height: 320px; overflow: auto; margin-bottom: 1rem; }
+.pick-list .chk { display: flex; gap: .55rem; align-items: flex-start; padding: .45rem .3rem; border-radius: 8px; }
+.pick-list .chk:hover { background: var(--panel); }
+.pick-list .chk input { margin-top: .2rem; }
+.pick-extract { display: block; margin-top: .2rem; font-size: .8125rem; color: var(--muted); }
+.pad .h3 { scroll-margin-top: 84px; } /* goTo() scrolls headings into view below the sticky top bar */

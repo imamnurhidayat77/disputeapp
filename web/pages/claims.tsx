@@ -1,12 +1,12 @@
 import { areaTile } from "../areas";
 import { Help } from "../ui";
-import { useConfirm, Modal, Button, Field, Input, Select, useToast } from "../ui";
+import { useConfirm, Modal, Button, Field, Input, Select, Textarea, useToast } from "../ui";
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, money, label, fmtDateTime } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
 import { EvidenceCard, Citation } from "./library";
-import { Alert, Plus, ArrowLeft, Check } from "../icons";
+import { Alert, Plus, ArrowLeft, Check, ChevronRight } from "../icons";
 
 export function Claims() {
   const { kase, reload: reloadCase } = useCase();
@@ -115,7 +115,7 @@ export function ClaimBuilder() {
   const next = c.status === "approved" && !stale ? null
     : stale ? { text: "Sources changed since approval. Review the changes, redraft if needed, then approve again.", cta: "Review in AI drafting", go: () => goTo("ai", "Step 1") }
     : !c.evidence.length ? (caseEvidence
-      ? { text: `No evidence is linked to ${c.ref} yet. The case has ${caseEvidence} evidence ${caseEvidence === 1 ? "item" : "items"}: link the ones that support this claim.`, cta: "Link evidence", go: () => nav(`/cases/${kase.id}/evidence`) }
+      ? { text: `No evidence is linked to ${c.ref} yet. The case has ${caseEvidence} evidence ${caseEvidence === 1 ? "item" : "items"}: link the ones that support this claim.`, cta: "Link evidence", go: () => goTo("ai", "Material") }
       : { text: `No evidence yet. Open a document, select the passage that proves a point, and link it to ${c.ref}.`, cta: "Open the documents", go: () => nav(`/cases/${kase.id}/library/${firstLib}`) })
     : !summarised && !c.summary ? { text: "Start by letting AI summarise the evidence and notes linked to this claim, or write the sections yourself on the Claim tab.", cta: "Summarise with AI", go: () => goTo("ai", "Step 1") }
     : summarised && !c.confirm_run ? { text: "Check what the AI summarised and confirm which evidence, notes and report the draft may use.", cta: "Confirm the inputs", go: () => goTo("ai", "Step 2") }
@@ -288,13 +288,23 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
 }
 
 /** What the AI will read for this claim, with a way to add each kind. Summarise needs at least one evidence item. */
-function Materials({ c, caseId, firstLib, caseEvidence, write }: { c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean }) {
+/** What the AI will read for this claim. Linking evidence and writing a note happen here in a modal;
+ *  marking a new passage and running a calculation need their own pages, so those buttons say where they go. */
+function Materials({ c, caseId, firstLib, caseEvidence, write, onChange }: { c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean; onChange: () => void }) {
+  const [open, setOpen] = useState<"" | "evidence" | "note">("");
   const financial = c.remedy_type !== "non_financial";
-  const items = [
-    { n: c.evidence.length, label: "evidence", need: true, add: caseEvidence > c.evidence.length ? { to: `/cases/${caseId}/evidence`, text: "Link evidence" } : { to: `/cases/${caseId}/library/${firstLib}`, text: "Mark evidence in a document" } },
-    { n: c.notes.length, label: "strategy notes", need: false, add: { to: `/cases/${caseId}/strategy/new`, text: "Write a note" } },
-    ...(financial ? [{ n: c.reports.length, label: "financial reports", need: false, add: { to: `/cases/${caseId}/scenarios`, text: "Calculate the amount" } }] : []),
+  const canLink = caseEvidence > c.evidence.length;
+  const items: { n: number; label: string; need: boolean; act: React.ReactNode; hint?: string }[] = [
+    { n: c.evidence.length, label: "evidence", need: true,
+      act: canLink ? <button className="secondary sm" onClick={() => setOpen("evidence")}><Plus size={14} />Link evidence</button>
+        : <Link className="btn secondary sm" to={`/cases/${caseId}/library/${firstLib}`}>Mark evidence in a document<ChevronRight size={14} /></Link>,
+      hint: canLink ? undefined : "Opens the documents: select a passage there and link it to " + c.ref + "." },
+    { n: c.notes.length, label: "strategy notes", need: false, act: <button className="secondary sm" onClick={() => setOpen("note")}><Plus size={14} />Write a note</button> },
+    ...(financial ? [{ n: c.reports.length, label: "financial reports", need: false,
+      act: <Link className="btn secondary sm" to={`/cases/${caseId}/scenarios`}>Calculate the amount<ChevronRight size={14} /></Link>,
+      hint: "Opens Financial scenarios: run one, then link its result as evidence." }] : []),
   ];
+  const done = () => { setOpen(""); onChange(); };
   return (
     <section className={`card materials ${c.evidence.length ? "" : "missing"}`}>
       <div className="h3 nomb">Material for {c.ref}</div>
@@ -303,11 +313,80 @@ function Materials({ c, caseId, firstLib, caseEvidence, write }: { c: any; caseI
         {items.map((m) => (
           <li key={m.label} className={m.n ? "has" : m.need ? "need" : ""}>
             <span className="mat-n">{m.n}</span><span className="mat-l">{m.label}{m.need && !m.n ? <span className="mat-req"> required</span> : !m.need && !m.n ? <span className="muted"> optional</span> : null}</span>
-            {write && <Link className="btn secondary sm" to={m.add.to}><Plus size={14} />{m.add.text}</Link>}
+            {write && <div className="mat-act">{m.act}{m.hint && <span className="muted small">{m.hint}</span>}</div>}
           </li>
         ))}
       </ul>
+      {open === "evidence" && <LinkEvidenceModal c={c} caseId={caseId} onClose={() => setOpen("")} onDone={done} />}
+      {open === "note" && <NoteModal c={c} caseId={caseId} onClose={() => setOpen("")} onDone={done} />}
     </section>
+  );
+}
+
+/** Link evidence already in the case to this claim, without leaving the claim. */
+function LinkEvidenceModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [all] = useLoad<any[]>(() => api(`/cases/${caseId}/evidence`), [caseId]);
+  const [pick, setPick] = useState<number[]>([]);
+  const [point, setPoint] = useState("");
+  const [relation, setRelation] = useState("supports");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const linked = new Set(c.evidence.map((e: any) => e.id));
+  const free = (all || []).filter((e) => !linked.has(e.id));
+  const save = async () => {
+    if (!pick.length) return setErr("Tick at least one evidence item.");
+    if (!point.trim()) return setErr("Say which point of the claim this evidence addresses.");
+    setBusy(true); setErr("");
+    try {
+      for (const id of pick) await api(`/evidence/${id}/links`, { method: "POST", body: { claim_id: c.id, point, relation } });
+      toast(`${pick.length} evidence ${pick.length === 1 ? "item" : "items"} linked to ${c.ref}.`); onDone();
+    } catch (x: any) { setErr(x.message); setBusy(false); }
+  };
+  return (
+    <Modal title={`Link evidence to ${c.ref}`} description="Pick evidence already marked in this case. To mark a new passage, open the document instead." size="lg" busy={busy} onClose={onClose} onSubmit={save}
+      footer={<><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy}>Link {pick.length || ""} {pick.length === 1 ? "item" : "items"}</Button></>}>
+      <ErrorBox msg={err} />
+      {!all ? <div className="muted">Loading…</div> : !free.length ? <div className="empty small">Every evidence item in this case is already linked to {c.ref}.</div> : (
+        <fieldset className="pick-list"><legend>Evidence in this case</legend>
+          {free.map((e) => (
+            <label key={e.id} className="chk"><input type="checkbox" checked={pick.includes(e.id)} onChange={() => setPick(pick.includes(e.id) ? pick.filter((x) => x !== e.id) : [...pick, e.id])} />
+              <span><b>{e.ref}</b> <span className="muted">{e.citation.replace(/^EV-\d+: /, "")}</span>{e.extract && <span className="pick-extract">"{e.extract.slice(0, 220)}{e.extract.length > 220 ? "…" : ""}"</span>}</span></label>
+          ))}
+        </fieldset>
+      )}
+      <Field label="Point it addresses" hint={`The part of ${c.ref} this evidence proves or answers, e.g. "Payment claim 7 was served on 3 May".`} required>
+        <Input value={point} maxLength={1000} onChange={(e) => setPoint(e.target.value)} />
+      </Field>
+      <Field label="Relation">
+        <Select value={relation} onChange={(e) => setRelation(e.target.value)} options={[{ value: "supports", label: "Supports the claim" }, { value: "contradicts", label: "Contradicts the claim" }, { value: "context", label: "Context only" }]} />
+      </Field>
+    </Modal>
+  );
+}
+
+/** A strategy note tagged to this claim, written without leaving the claim. */
+function NoteModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [f, setF] = useState({ title: "", body: "", note_type: "argument" });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const save = async () => {
+    if (!f.title.trim()) return setErr("Give the note a title.");
+    setBusy(true); setErr("");
+    try { await api(`/cases/${caseId}/notes`, { method: "POST", body: { ...f, claim_ids: [c.id] } }); toast(`Note added to ${c.ref}.`); onDone(); }
+    catch (x: any) { setErr(x.message); setBusy(false); }
+  };
+  return (
+    <Modal title={`Strategy note for ${c.ref}`} description="Your argument, a counterargument to answer or an open question. The AI reads it when it summarises." busy={busy} onClose={onClose} onSubmit={save}
+      footer={<><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy}>Add note</Button></>}>
+      <ErrorBox msg={err} />
+      <Field label="Type">
+        <Select value={f.note_type} onChange={(e) => setF({ ...f, note_type: e.target.value })} options={[{ value: "argument", label: "Argument" }, { value: "counterargument", label: "Counterargument" }, { value: "question", label: "Question" }, { value: "note", label: "Note" }]} />
+      </Field>
+      <Field label="Title" required><Input value={f.title} maxLength={500} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
+      <Field label="Note"><Textarea rows={5} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} /></Field>
+    </Modal>
   );
 }
 
@@ -346,7 +425,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence }: { c: a
     <div className="flow">
       <ErrorBox msg={err} />
       <p className="muted">Three steps. The AI only uses what you confirm in step 2, cites every factual statement and flags anything it cannot support. You review and approve the result on the Claim tab.</p>
-      <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} />
+      <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} />
       <section className={`card ${c.evidence.length ? "" : "disabled"}`}>
         <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => go("summarise")}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Generate notes-and-evidence summary"}</button>}</div>
         <div className="small muted">Reads the strategy notes tagged to {c.ref} (and whole-dispute notes) and the evidence linked to it.</div>
