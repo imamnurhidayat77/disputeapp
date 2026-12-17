@@ -301,6 +301,12 @@ export function locate(pages: Page[], page: number, quote: string): Omit<Suggest
     const i = p.text.indexOf(q);
     if (i >= 0) return { page: p.n, start: i, end: i + q.length, extract: q };
   }
+  // The AI writes a quote on one line; the page may break it across lines (PDF line wraps).
+  const loose = new RegExp(q.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"));
+  for (const p of pages) {
+    const m = loose.exec(p.text);
+    if (m) return { page: p.n, start: m.index, end: m.index + m[0].length, extract: m[0] };
+  }
   return null;
 }
 

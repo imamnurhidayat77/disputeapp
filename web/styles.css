@@ -1081,3 +1081,14 @@ button:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.templ
 .stat { padding: .75rem 1rem; gap: .05rem; }
 .stat .val, .overview .stat .val { font-size: 1.6rem; line-height: 1.15; }
 .overview .stats { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: .6rem; }
+
+/* document page: controls in the title row, pages as wide as their text, link notes under the link */
+.doc-actions { align-items: center; justify-content: flex-end; }
+.doc-actions label.inl { display: inline-flex; align-items: center; gap: .35rem; font-size: .8125rem; color: var(--muted); }
+.doc-actions select { min-height: 36px; }
+.pagetitle h1 .missing-tag { vertical-align: middle; font-family: inherit; letter-spacing: 0; }
+.docpane .page { max-width: 760px; }
+.lnk-note { margin: -.1rem 0 .35rem; color: var(--text); line-height: 1.45; }
+.missing-tag { white-space: nowrap; }
+.docpane .pagetitle { flex-wrap: wrap; row-gap: .5rem; }
+.docpane .pagetitle > div:first-child { flex: 1 1 260px; min-width: 0; }

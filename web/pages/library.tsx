@@ -222,8 +222,21 @@ export function DocumentView() {
       <div className="docpane">
         <Link className="backlink" to={`/cases/${kase.id}/library/${doc.library}`}><ArrowLeft size={14} />{LIBS[doc.library]}</Link>
         <div className="pagetitle">
-          <div><h1>{doc.title}</h1><p className="muted">{label(doc.kind)}{doc.parent_id ? " attachment" : ""} · {doc.version_label}{doc.versions.length > 1 ? ` of ${doc.versions.length} versions` : ""}</p></div>
-          <a className="btn secondary" href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer"><External size={14} />Open original</a>
+          <div>
+            <h1>{doc.title}{missingDetails(doc) && <span className="missing-tag">Details missing</span>}</h1>
+            <p className="muted">{label(doc.kind)}{doc.parent_id ? " attachment" : ""} · {doc.version_label}{doc.versions.length > 1 ? ` of ${doc.versions.length} versions` : ""}</p>
+          </div>
+          <div className="row gap wrap doc-actions">
+            {ai && write && doc.kind !== "image" && doc.kind !== "csv" && <button className="secondary" onClick={() => setAiOpen("details")}>Fill in details with AI</button>}
+            {ai && write && doc.kind === "csv" && doc.transactions.length > 0 && <button className="secondary" onClick={() => setAiOpen("rows")}>Sort the rows with AI</button>}
+            <button disabled={!write} className={doc.important ? "" : "secondary"} aria-pressed={!!doc.important} onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important" : "Mark as important"}</button>
+            <label className="inl">Review<Help>Track your own reading: Unreviewed, In review, or Reviewed. Home lists documents not yet reviewed.</Help>
+              <select disabled={!write} value={doc.review_status} onChange={(e) => patch({ review_status: e.target.value })}>
+                <option value="unreviewed">Unreviewed</option><option value="in_review">In review</option><option value="reviewed">Reviewed</option>
+              </select>
+            </label>
+            <a className="btn secondary" href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer"><External size={14} />Open original</a>
+          </div>
         </div>
         {latest.id !== doc.id && <div className="notice small"><Alert size={14} /> You are viewing an older version. <Link to={`/cases/${kase.id}/documents/${latest.id}`}>Open the latest version ({latest.version_label})</Link></div>}
         <dl className="dl meta">
@@ -235,22 +248,9 @@ export function DocumentView() {
           {doc.attachments.length > 0 && <><dt>Attachments</dt><dd className="stack">{doc.attachments.map((a: any) => <Link key={a.id} to={`/cases/${kase.id}/documents/${a.id}`}>{a.title}</Link>)}</dd></>}
         </dl>
 
-        {ai && doc.kind !== "image" && <div className="row gap wrap aitools">
-          {doc.kind !== "csv" && <button className="secondary sm" onClick={() => setAiOpen("details")}>Fill in details with AI</button>}
-          {doc.kind === "csv" && doc.transactions.length > 0 && <button className="secondary sm" onClick={() => setAiOpen("rows")}>Sort the rows with AI</button>}
-        </div>}
         {aiOpen === "details" && <DocDetailsAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
         {aiOpen === "rows" && <CategoriesAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
-        {/* Marking important and review status are separate controls */}
-        <div className="actions">
-          <button disabled={!write} className={doc.important ? "" : "secondary"} aria-pressed={!!doc.important} onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important" : "Mark as important"}</button>
-          <label className="inl">Review status<Help>Track your own reading: Unreviewed, In review, or Reviewed. Home lists documents not yet reviewed.</Help>
-            <select disabled={!write} value={doc.review_status} onChange={(e) => patch({ review_status: e.target.value })}>
-              <option value="unreviewed">Unreviewed</option><option value="in_review">In review</option><option value="reviewed">Reviewed</option>
-            </select>
-          </label>
-        </div>
-        {write && doc.kind !== "image" && doc.kind !== "csv" && !sel && !claimTask(kase.id) && (
+        {write && doc.kind !== "image" && doc.kind !== "csv" && !sel && !claimTask(kase.id) && !doc.evidence.length && (
           <div className="howto" role="note">
             <Highlighter size={18} />
             <div><b>To save evidence, select the passage with your mouse</b>, or use <b>Find passages automatically</b> in the panel to let the AI point them out for a claim.</div>
@@ -363,10 +363,14 @@ export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () =>
           <div key={l.id} className="lnk">
             <Link to={`/cases/${kase.id}/claims/${l.claim_id}`} className="strong">{l.claim_ref}</Link>
             {write ? <select aria-label={`Relation to ${l.claim_ref}`} className={`rel ${l.relation}`} value={l.relation} onChange={(x) => setRel(l.id, x.target.value)}><option value="supports">Supports</option><option value="contradicts">Contradicts</option><option value="context">Context</option></select> : <span className={`rel ${l.relation}`}>{label(l.relation)}</span>}
-            <span className="grow">{l.point}</span>
+            <span className="grow" />
             {write && <button className="iconbtn sm" onClick={() => delLink(l)} title="Remove link" aria-label={`Remove link to ${l.claim_ref}`}><X size={14} /></button>}
           </div>
-        ))}
+        )).flatMap((row: any, i: number) => {
+          // The link's note is shown only when it says something the explanation above does not.
+          const l = e.links[i], note = (l.point || "").trim();
+          return note && note !== (e.explanation || "").trim() ? [row, <div key={`n${l.id}`} className="lnk-note small">{note}</div>] : [row];
+        })}
       </div>}
       <ErrorBox msg={err} />
       {write && (adding.length ? (
