@@ -577,11 +577,11 @@ label.block > .dateinput, label.block > .inputwrap { display: flex; width: 100%;
 .steptitle { font-weight: 500; color: var(--heading); text-decoration: none; font-size: .875rem; }
 .steptitle:hover { text-decoration: underline; }
 .steplist li.done .steptitle { color: var(--muted); }
-.howto { display: flex; gap: .65rem; align-items: flex-start; margin: .75rem 0 0; padding: .7rem .85rem; border-radius: 10px; background: #fffbea; border: 1px solid #fde68a; color: #713f12; font-size: .875rem; line-height: 1.45; }
-.howto svg { flex: none; margin-top: .1rem; color: #b45309; }
-.howto b { color: #451a03; }
+.howto { display: flex; gap: .65rem; align-items: flex-start; margin: 0 0 1rem; padding: .7rem .85rem; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); color: var(--text); font-size: .875rem; line-height: 1.45; }
+.howto svg { flex: none; margin-top: .1rem; color: var(--muted); }
+.howto b { color: var(--heading); }
 .howto-steps { margin: .5rem 0 0; padding: 0; list-style: none; counter-reset: hs; display: grid; gap: .5rem; }
-.howto-steps li { counter-increment: hs; display: flex; gap: .6rem; font-size: .875rem; color: var(--text); padding: .55rem .65rem; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--surface); }
+.howto-steps li { counter-increment: hs; display: flex; gap: .6rem; font-size: .875rem; color: var(--text); padding: .15rem 0; }
 .howto-steps li::before { content: counter(hs); flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--brand); color: #111; font-size: .75rem; font-weight: 700; }
 .help { position: relative; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: .3rem; border-radius: 50%; border: 1px solid var(--line-strong); color: var(--muted); font-size: .6875rem; font-weight: 600; cursor: help; vertical-align: 1px; background: var(--surface); line-height: 1; }
 .help:hover, .help:focus-visible { color: var(--heading); border-color: #a1a1aa; outline: none; }
@@ -846,13 +846,14 @@ a.tl-title:hover { text-decoration: underline; }
 .pad .h3 { scroll-margin-top: 84px; } /* goTo() scrolls headings into view below the sticky top bar */
 
 /* Errand bar: gathering material for a claim */
-.taskbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 1rem 2rem -.75rem; padding: .6rem .85rem; border-radius: 10px; background: #fffbea; border: 1px solid #fde68a; color: #713f12; font-size: .875rem; }
+.taskbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 0; padding: .55rem 2rem; background: #fffbea; border-bottom: 1px solid #fde68a; color: #713f12; font-size: .875rem; }
 .taskbar b { color: #451a03; }
-@media (max-width: 800px) { .taskbar { margin: .75rem 1rem -.25rem; } }
+@media (max-width: 800px) { .taskbar { padding: .55rem 1rem; } }
 
 /* document: passage finder */
 .finder { margin-bottom: 1rem; display: grid; gap: .55rem; }
-.finder select { flex: 1 1 160px; min-width: 0; }
+.finder select, .finder > button { width: 100%; justify-content: center; }
+.finder label { display: grid; gap: .3rem; font-size: .8125rem; color: var(--muted); }
 .finds { list-style: none; margin: .25rem 0 0; padding: 0; display: grid; gap: .6rem; }
 .finds li { border: 1px solid var(--line); border-radius: 10px; padding: .65rem .75rem; background: var(--surface); }
 .finds blockquote { margin: 0 0 .35rem; font-size: .8125rem; line-height: 1.45; border-left: 3px solid #e5a800; padding-left: .6rem; color: var(--heading); }
@@ -867,10 +868,6 @@ a.tl-title:hover { text-decoration: underline; }
 .materials .mat-list { padding-left: 0; margin-left: 0; }
 
 /* document page tidy-up: task bar stays out of the evidence panel, finder stacks */
-.taskbar:has(+ .docview) { margin-bottom: 0; border-radius: 10px; }
-.taskbar + .docview { margin-top: 1rem; border-top: 1px solid var(--line); }
-.finder-row { display: grid; gap: .5rem; }
-.finder-row select, .finder-row button { width: 100%; }
 .howto-steps li { align-items: flex-start; line-height: 1.45; }
 .calc-preview { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding: .75rem .9rem; margin: .75rem 0 .5rem; border-radius: 10px; background: var(--panel); font-size: .9375rem; }
 .calc-preview b { color: var(--heading); }

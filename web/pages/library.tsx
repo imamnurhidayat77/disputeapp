@@ -375,10 +375,10 @@ function FindPassages({ doc, claims, caseId, onUse }: { doc: any; claims: any[];
     <div className="card finder">
       <div className="h3 nomb">Find passages automatically</div>
       <p className="small muted nomt">The AI reads this document and points out the parts about a claim. You check each one before saving.</p>
-      <div className="finder-row">
-        <select aria-label="Claim" value={claimId} onChange={(e) => { setClaimId(Number(e.target.value)); setRes(null); }}>{claims.map((c) => <option key={c.id} value={c.id}>{c.ref} {c.title}</option>)}</select>
-        <button className="sm" disabled={busy} onClick={find}>{busy ? "Reading the document…" : `Find passages for ${ref}`}</button>
-      </div>
+      <label>For which claim?
+        <select value={claimId} onChange={(e) => { setClaimId(Number(e.target.value)); setRes(null); }}>{claims.map((c) => <option key={c.id} value={c.id}>{c.ref} · {c.title}</option>)}</select>
+      </label>
+      <button disabled={busy} onClick={find}>{busy ? "Reading the document…" : "Find passages"}</button>
       <ErrorBox msg={err} />
       {res && (res.passages.length ? (
         <ol className="finds">
