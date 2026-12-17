@@ -8,6 +8,8 @@ import { EmptyState, Badge } from "../ui";
 import { Briefcase, FileText, PenLine, Alert, Package, Check, Plus } from "../icons";
 
 const ITEM: Record<string, { icon: React.ComponentType<any>; text: (t: any) => React.ReactNode; to: (t: any) => string; action: string }> = {
+  start: { icon: FileText, text: () => <>No documents yet: import correspondence, contracts and the ledger to start</>, to: (t) => `/cases/${t.case_id}/${t.to}`, action: "Import" },
+  noclaims: { icon: PenLine, text: () => <>No claims listed yet: create one claim for each thing you are asking for</>, to: (t) => `/cases/${t.case_id}/${t.to}`, action: "Add claims" },
   review: { icon: FileText, text: (t) => <>{t.n} {t.n === 1 ? "document has" : "documents have"} not been reviewed yet</>, to: (t) => `/cases/${t.case_id}/${t.to}`, action: "Review" },
   claim: { icon: PenLine, text: (t) => <><b>{t.ref}</b> {t.title} is not approved yet <Badge tone={t.status === "in_review" ? "info" : "neutral"}>{label(t.status)}</Badge></>, to: (t) => `/cases/${t.case_id}/claims/${t.claim_id}`, action: "Open claim" },
   stale: { icon: Alert, text: (t) => <><b>{t.ref}</b> was approved, but {t.n === 1 ? "a source it relies on has" : `${t.n} sources it relies on have`} changed since</>, to: (t) => `/cases/${t.case_id}/claims/${t.claim_id}`, action: "Check changes" },

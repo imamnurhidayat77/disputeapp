@@ -191,6 +191,9 @@ app.get("/api/home", (req: Req, res) => {
   for (const k of cases) {
     const libs = all("SELECT library, COUNT(*) n FROM documents WHERE case_id=? AND review_status!='reviewed' GROUP BY library ORDER BY n DESC", k.id);
     const unreviewed = libs.reduce((n, l) => n + l.n, 0);
+    const nDocs = get("SELECT COUNT(*) n FROM documents WHERE case_id=?", k.id).n, nClaims = get("SELECT COUNT(*) n FROM claims WHERE case_id=?", k.id).n;
+    if (!nDocs) todo.push({ kind: "start", case_id: k.id, case_title: k.title, to: "library/correspondence" });
+    else if (!nClaims) todo.push({ kind: "noclaims", case_id: k.id, case_title: k.title, to: "claims" });
     if (unreviewed) todo.push({ kind: "review", case_id: k.id, case_title: k.title, n: unreviewed, to: `library/${libs[0].library}` });
     for (const cl of all("SELECT id, ref, title, status FROM claims WHERE case_id=? ORDER BY sort_order", k.id)) {
       if (cl.status !== "approved") { todo.push({ kind: "claim", case_id: k.id, case_title: k.title, claim_id: cl.id, ref: cl.ref, title: cl.title, status: cl.status }); continue; }
