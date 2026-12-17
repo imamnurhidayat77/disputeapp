@@ -3,6 +3,7 @@
 // cite must stay intact (corrections go through a new version instead).
 import { all, get, run, tx, audit, J } from "./db.ts";
 import { fail } from "./errors.ts";
+import { deleteBlob } from "./storage.ts";
 
 export type TrashKind = "case" | "document" | "evidence" | "claim" | "scenario";
 const inList = (ids: number[]) => ids.map(() => "?").join(",") || "NULL";
@@ -123,6 +124,23 @@ export function restore(trashId: number, userId: number) {
     audit(t.case_id, userId, `${t.kind}.restore`, { id: t.item_id, label: t.label });
   });
   return { kind: t.kind as TrashKind, item_id: t.item_id, case_id: t.case_id };
+}
+
+/** Delete forever: the stored files of a trashed document or case are removed through storage.ts, with the document text,
+ *  and the item can no longer be restored. The rows stay (hidden) so the audit log and links keep their ids. */
+export async function purge(trashId: number, userId: number) {
+  const t = get("SELECT * FROM trash WHERE id=?", trashId);
+  if (!t) fail(404, "That item is no longer in the Trash.");
+  const x = J(t.extra, {});
+  const docIds: number[] = t.kind === "case" ? all("SELECT id FROM documents WHERE case_id=?", t.case_id).map((d) => d.id) : t.kind === "document" ? x.documents || [] : [];
+  const docs = docIds.length ? all(`SELECT id, file_path FROM documents WHERE id IN (${inList(docIds)})`, ...docIds) : [];
+  // Files first: a failure leaves the item in the Trash, and a retry is safe because a missing file is not an error.
+  for (const d of docs) if (d.file_path) await deleteBlob(d.file_path);
+  tx(() => {
+    if (docs.length) run(`UPDATE documents SET file_path=NULL, pages='[]' WHERE id IN (${inList(docs.map((d) => d.id))})`, ...docs.map((d) => d.id));
+    run("DELETE FROM trash WHERE id=?", trashId);
+    audit(t.case_id, userId, `${t.kind}.purge`, { id: t.item_id, label: t.label, files: docs.filter((d) => d.file_path).length });
+  });
 }
 
 export const trashCaseOf = (trashId: number) => get("SELECT case_id, kind FROM trash WHERE id=?", trashId);

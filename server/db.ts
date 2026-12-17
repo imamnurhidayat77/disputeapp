@@ -4,13 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const DATA_DIR = process.env.DATA_DIR || path.resolve("data");
-export const FILES_DIR = path.join(DATA_DIR, "files");
-export const PACKS_DIR = path.join(DATA_DIR, "packs");
-fs.mkdirSync(FILES_DIR, { recursive: true });
-fs.mkdirSync(PACKS_DIR, { recursive: true });
+fs.mkdirSync(DATA_DIR, { recursive: true });
 
 export const db = new DatabaseSync(path.join(DATA_DIR, "platform.db"));
-db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
+// busy_timeout lets writes wait out the brief locks Litestream takes while it copies the WAL (Cloudflare deploy).
+db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (

@@ -54,6 +54,12 @@ export function CaseList() {
   const [cases, reloadCases, loadErr] = useLoad<any[]>(() => api("/cases"), []);
   const [deleted, reloadDeleted] = useLoad<any[]>(() => api("/trash/cases"), []);
   const toast = useToast();
+  const confirmDel = useConfirm();
+  const purgeCase = async (t: any) => {
+    if (!(await confirmDel({ title: `Delete “${t.label}” forever?`, body: "All its stored files and document text are removed for good, and the case can no longer be restored. This cannot be undone.", confirmLabel: "Delete forever", tone: "danger" }))) return;
+    try { await api(`/trash/${t.id}`, { method: "DELETE" }); toast(<>“{t.label}” deleted forever.</>); reloadDeleted(); }
+    catch (e: any) { toast(e.message, "bad"); }
+  };
   const restoreCase = async (t: any) => {
     try { await api(`/trash/${t.id}/restore`, { method: "POST" }); toast(<>“{t.label}” restored.</>); reloadDeleted(); reloadCases(); }
     catch (e: any) { toast(e.message, "bad"); }
@@ -111,7 +117,7 @@ export function CaseList() {
         <p className="small muted">Only their owners see these. Nobody can open a deleted case until it is restored.</p>
         <ul className="plainlist">{deleted.map((t) => <li key={t.id} className="row between gap">
           <span><b>{t.label}</b> <span className="small muted">deleted by {t.deleted_by ?? "someone"}, {fmtDateTime(t.deleted_at)}</span></span>
-          <button className="secondary sm" onClick={() => restoreCase(t)}>Restore</button></li>)}</ul>
+          <span className="row gap nowrap"><button className="link small danger" onClick={() => purgeCase(t)}>Delete forever</button><button className="secondary sm" onClick={() => restoreCase(t)}>Restore</button></span></li>)}</ul>
       </section>}
     </div>
   );

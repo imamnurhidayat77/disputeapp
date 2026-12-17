@@ -1,24 +1,22 @@
 import "./pdftools.ts";
 import { HttpError } from "./errors.ts";
-import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { simpleParser } from "mailparser";
-import { FILES_DIR, run, get, J } from "./db.ts";
+import { run, get, J } from "./db.ts";
+import { saveBlob, localPath } from "./storage.ts";
 
 export type Page = { n: number; label: string; text: string; meta?: any };
 export type Library = "correspondence" | "contracts" | "legal" | "reports" | "financial";
 
 const sha = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
 
-function storeFile(caseId: number, name: string, buf: Buffer) {
-  const dir = path.join(FILES_DIR, String(caseId));
-  fs.mkdirSync(dir, { recursive: true });
+async function storeFile(caseId: number, name: string, buf: Buffer) {
   const safe = name.replace(/[^\w.\-]+/g, "_");
-  const fp = path.join(dir, `${Date.now()}_${crypto.randomBytes(3).toString("hex")}_${safe}`);
-  fs.writeFileSync(fp, buf);
-  return fp;
+  const key = `files/${caseId}/${Date.now()}_${crypto.randomBytes(3).toString("hex")}_${safe}`;
+  await saveBlob(key, buf);
+  return key;
 }
 
 export function pdfPages(file: string): Page[] {
@@ -90,7 +88,7 @@ const addrNames = (a: any): string[] =>
 
 export async function ingestFile(c: Common, originalName: string, buf: Buffer, mime: string): Promise<number> {
   const ext = path.extname(originalName).toLowerCase();
-  const fp = storeFile(c.caseId, originalName, buf);
+  const fp = await storeFile(c.caseId, originalName, buf);
   const base = { file_path: fp, mime, sha256: sha(buf) };
 
   if (ext === ".eml" || mime === "message/rfc822") {
@@ -117,7 +115,7 @@ export async function ingestFile(c: Common, originalName: string, buf: Buffer, m
     return id;
   }
   if (ext === ".pdf" || mime === "application/pdf") {
-    return insertDoc(c, { ...base, mime: "application/pdf", kind: "pdf", title: c.title || originalName, pages: pdfPages(fp) });
+    return insertDoc(c, { ...base, mime: "application/pdf", kind: "pdf", title: c.title || originalName, pages: pdfPages((await localPath(fp))!) });
   }
   if (ext === ".csv" || mime === "text/csv") {
     const rows = parseCsv(buf.toString("utf8"));
