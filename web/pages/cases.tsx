@@ -5,19 +5,23 @@ import React, { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useLoad, useCase, MeCtx, canWrite, PageHead } from "../shared";
 import { useAiOn, EventsAi } from "../assist";
-import { Plus, Pencil, Check } from "../icons";
+import { AddDocuments } from "./library";
+import { PrepareCase } from "../prepare";
+import { TodoList } from "../todo";
+import { Tour, tourSeen } from "../tour";
+import { Plus, Pencil, Check, Upload, Sparkle } from "../icons";
 
 export const ACTION: Record<string, string> = {
   "case.create": "created the case", "case.update": "edited case details", "member.set": "changed case access", "document.import": "imported a document",
-  "document.update": "updated a document", "evidence.create": "extracted evidence", "report.run": "ran a financial scenario", "ai.summarise": "summarised a claim", "ai.find_passages": "searched a document for evidence", "ai.suggest_claims": "asked the AI to suggest claims", "ai.document_details": "asked the AI for document details", "ai.suggest_notes": "asked the AI for strategy ideas", "ai.suggest_categories": "asked the AI to sort ledger rows", "transactions.categorise": "changed ledger row types", "ai.suggest_events": "asked the AI for chronology events", "event.create": "added chronology events", "event.delete": "removed a chronology event", "ai.pack_check": "asked the AI to check the pack", "ai.ask": "asked the AI a question", "ai.suggest_arguments": "asked the AI for arguments", "ai.exec_summary": "asked the AI for an executive summary",
-  "ai.draft": "drafted a claim", "claim.approve": "approved a claim", "pack.issue": "issued a dispute pack", "note.create": "added a strategy note", "note.delete": "deleted a strategy note",
-  "scenario.create": "created a financial scenario", "claim.create": "created a claim", "claim.update": "edited a claim", "note.update": "edited a strategy note", "scenario.update": "edited a financial scenario",
+  "document.update": "updated a document", "evidence.create": "extracted evidence", "report.run": "ran a calculation", "ai.summarise": "summarised a claim", "ai.find_passages": "searched a document for evidence", "ai.suggest_claims": "asked the AI to suggest claims", "ai.document_details": "asked the AI for document details", "ai.suggest_notes": "asked the AI for strategy ideas", "ai.suggest_categories": "asked the AI to sort ledger rows", "transactions.categorise": "changed ledger row types", "ai.suggest_events": "asked the AI for chronology events", "event.create": "added chronology events", "event.delete": "removed a chronology event", "ai.pack_check": "asked the AI to check the pack", "ai.ask": "asked the AI a question", "ai.suggest_arguments": "asked the AI for arguments", "ai.exec_summary": "asked the AI for an executive summary",
+  "ai.draft": "drafted a claim", "claim.approve": "approved a claim", "pack.issue": "issued a final document", "note.create": "added a strategy note", "note.delete": "deleted a strategy note",
+  "scenario.create": "created a calculation", "claim.create": "created a claim", "claim.update": "edited a claim", "note.update": "edited a strategy note", "scenario.update": "edited a calculation",
 };
 // The same action repeated, said once with its count ("extracted 7 evidence items").
 const MANY: Record<string, (n: number) => string> = {
   "evidence.create": (n) => `extracted ${n} evidence items`, "document.import": (n) => `imported ${n} documents`,
   "document.update": (n) => `made ${n} document updates`, "claim.update": (n) => `made ${n} edits to claims`,
-  "note.create": (n) => `added ${n} strategy notes`, "claim.create": (n) => `created ${n} claims`, "report.run": (n) => `ran ${n} financial scenarios`,
+  "note.create": (n) => `added ${n} strategy notes`, "claim.create": (n) => `created ${n} claims`, "report.run": (n) => `ran ${n} calculations`,
 };
 export const when = (s: string | null) => (s ? new Date(s.replace(" ", "T") + "Z").toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 const ROLE_HINT: Record<string, string> = {
@@ -106,7 +110,7 @@ function CaseSteps({ kase }: { kase: any }) {
   const docs = Object.entries(kase.counts).filter(([k]) => k !== "strategy").reduce((n, [, v]) => n + Number(v), 0);
   const firstLib = (["correspondence", "contracts", "legal", "reports", "financial"].find((l) => kase.counts[l])) || "correspondence";
   const steps: { done: boolean; optional?: boolean; title: string; body: string; to: string; cta: string; sub?: string }[] = [
-    { done: docs > 0, title: "Import documents", body: "Add emails, contracts, legal material, reports and the financial ledger to the libraries.", to: `library/${firstLib}`, cta: "Import documents" },
+    { done: docs > 0, title: "Add documents", body: "Add emails, contracts, legal material, reports and the financial ledger to the libraries.", to: docs > 0 ? `library/${firstLib}` : "?add=1", cta: "Add documents" },
     { done: st.claims > 0, title: "List the claims", body: "Create one claim for each thing you are asking for, e.g. unpaid amounts or an extension of time.", to: "claims", cta: "Create a claim" },
     { done: st.evidence > 0, title: "Mark the evidence", body: "Open a document and select the passage that proves a point, then link it to a claim.", to: `library/${firstLib}`, cta: "Open the documents" },
     (() => {
@@ -114,14 +118,14 @@ function CaseSteps({ kase }: { kase: any }) {
       const fc = kase.claims.find((c: any) => c.remedy_type !== "non_financial" && c.amount == null);
       const done = (st.claims > 0 && st.fin_claims === 0) || st.reports > 0 || (st.fin_claims > 0 && !fc);
       return { done, optional: st.claims > 0 && st.fin_claims === 0, title: "Calculate the amounts",
-        body: !st.transactions ? "Import the ledger (CSV) into the Financial library first: the amounts are worked out from it." : fc ? `Pick what was charged and what was paid; the app works out the amount for ${fc.ref} and puts it on the claim.` : "Set up a financial scenario on the ledger and run it to get a citable figure.",
+        body: !st.transactions ? "Import the ledger (CSV) into the Financial library first: the amounts are worked out from it." : fc ? `Pick what was charged and what was paid; the app works out the amount for ${fc.ref} and puts it on the claim.` : "Set up a calculation on the ledger and run it to get a citable figure.",
         to: !st.transactions ? "library/financial" : fc ? `claims/${fc.id}?tab=ai&calc=1` : "scenarios",
         cta: !st.transactions ? "Import the ledger" : fc ? `Calculate the amount for ${fc.ref}` : "Set up a scenario" };
     })(),
     { done: st.claims > 0 && st.approved === st.claims && !st.stale, title: st.stale ? "Recheck approved claims" : "Draft and approve each claim",
       body: st.stale ? `${st.stale} approved ${st.stale === 1 ? "claim relies" : "claims rely"} on evidence, notes or reports that changed since approval. Review and approve again.` : "Write each claim yourself or with AI, check it, then approve it.",
       to: "claims", cta: "Go to claims", sub: st.stale ? "" : st.claims ? `${st.approved} of ${st.claims} approved` : "" },
-    { done: st.packs > 0 && !st.pack_outdated, title: "Issue the dispute pack", body: st.packs ? "Claims changed since the last pack. Issue a new version." : "Generate the Word and PDF pack from the approved claims.", to: "packs", cta: "Issue the pack" },
+    { done: st.packs > 0 && !st.pack_outdated, title: "Issue the final document", body: st.packs ? "Claims changed since the last pack. Issue a new version." : "Generate the Word and PDF pack from the approved claims.", to: "packs", cta: "Issue the pack" },
   ];
   const next = steps.findIndex((s) => !s.done);
   const doneN = steps.filter((s) => s.done).length;
@@ -153,7 +157,7 @@ function CaseSteps({ kase }: { kase: any }) {
           {canWrite(kase.role) && <Link className="btn" to={`/cases/${cid}/${cur.to}`}>{cur.cta}</Link>}
         </div>
       ) : (
-        <div className="stepper-now done"><Check size={16} /><span>All steps complete. The latest dispute pack includes every approved claim.</span></div>
+        <div className="stepper-now done"><Check size={16} /><span>All steps complete. The latest final document includes every approved claim.</span></div>
       )}
     </section>
   );
@@ -161,8 +165,18 @@ function CaseSteps({ kase }: { kase: any }) {
 
 export function CaseHome() {
   const { kase, reload } = useCase();
+  const ai = useAiOn();
+  const write = canWrite(kase.role);
+  const [url, setUrl] = useSearchParams();
+  const [adding, setAdding] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [touring, setTouring] = useState(() => !tourSeen());
+  const [todo, reloadTodo] = useLoad<any[]>(() => api(`/cases/${kase.id}/todo`), [kase.id, kase.stats.evidence, kase.stats.claims, kase.stats.approved, kase.stats.packs]);
+  // ?add=1 (from a "next step" or Home) opens Add documents straight away.
+  useEffect(() => { if (url.get("add") === "1") { if (write) setAdding(true); setUrl({}, { replace: true }); } }, [url]);
+  const changed = () => { reload(); reloadTodo(); };
   const [allActivity, setAllActivity] = useState(false);
-  const [activity] = useLoad<any[]>(() => api(`/cases/${kase.id}/audit`), [kase.id]);
+  const [activity] = useLoad<any[]>(() => api(`/cases/${kase.id}/audit`), [kase.id, kase.stats.evidence, kase.stats.claims, kase.stats.approved, kase.stats.packs, JSON.stringify(kase.counts)]);
   const [editing, setEditing] = useState(false);
   const [f, setF] = useState(blankCase);
   const [err, setErr] = useState("");
@@ -173,7 +187,7 @@ export function CaseHome() {
     ["Evidence items", st.evidence, "Extracted and referenced", "evidence", "evidence", null],
     ["Claims", st.claims, st.claims ? `${st.approved} of ${st.claims} approved` : "None listed yet", "claims", "claims", st.claims ? st.approved / st.claims : null],
     ["Financial reports", st.reports, "Saved scenario runs", "scenarios", "scenarios", null],
-    ["Dispute packs", st.packs, st.pack_outdated ? "Newer approvals not in a pack" : st.packs ? "Up to date" : "None issued yet", "packs", "packs", null],
+    ["Final documents", st.packs, st.pack_outdated ? "Newer approvals not in a pack" : st.packs ? "Up to date" : "None issued yet", "packs", "packs", null],
   ];
   // Name the claim an activity concerns, when the audit detail records one.
   const subject = (a: any) => {
@@ -197,7 +211,15 @@ export function CaseHome() {
   };
   return (
     <div className="pad">
-      <CaseHero kase={kase} onEdit={canWrite(kase.role) ? startEdit : undefined} />
+      <CaseHero kase={kase} onEdit={write ? startEdit : undefined} />
+      {write && <div className="casebar">
+        <button className={empty ? "" : "secondary"} onClick={() => setAdding(true)}><Upload size={15} />Add documents</button>
+        {ai && !empty && <button className="secondary" onClick={() => setPreparing(true)}><Sparkle size={15} />Prepare the case with AI</button>}
+        <button className="link small" onClick={() => setTouring(true)}>How it works</button>
+      </div>}
+      {adding && <AddDocuments onClose={() => setAdding(false)} onDone={changed} />}
+      {preparing && <PrepareCase caseId={kase.id} onClose={() => setPreparing(false)} onDone={changed} />}
+      {touring && <Tour onClose={() => setTouring(false)} />}
       {editing && (
         <Modal title="Edit case details" onClose={() => setEditing(false)}
           onSubmit={async () => {
@@ -211,6 +233,10 @@ export function CaseHome() {
       <div className="overview">
         <div className="overview-main">
           <CaseSteps kase={kase} />
+          {!empty && todo && todo.length > 0 && <section className="card todo tocheck" aria-label="To check">
+            <div className="sectionhead"><div className="h3 nomb">To check</div><span className="muted small">{todo.length} {todo.length === 1 ? "thing needs" : "things need"} you</span></div>
+            <TodoList items={todo} limit={6} />
+          </section>}
           {empty ? <QuickStart kase={kase} /> : (
             <>
               <div className="stats">
@@ -355,7 +381,7 @@ function ClaimValues({ kase }: { kase: any }) {
   return (
     <div className="card">
       <div className="h3">Claim values</div>
-      {!rows.length ? <div className="muted small">No amounts yet. Set an amount on a claim, or calculate one in Financial scenarios.</div> : (
+      {!rows.length ? <div className="muted small">No amounts yet. Set an amount on a claim, or calculate one in Calculations.</div> : (
         <>
           <div className="bars">
             {rows.map((c: any) => (
@@ -376,7 +402,7 @@ const TL: Record<string, { tone: string; text: (e: any) => React.ReactNode; to?:
   document: { tone: "", text: (e) => e.title, to: (e, cid) => `/cases/${cid}/documents/${e.id}`, sub: (e) => LIBS[e.library] || e.library },
   report: { tone: "scenarios", text: (e) => <>Financial report {e.ref}</>, sub: (e) => (e.result != null ? `Result ${money(e.result)}` : "Scenario run") },
   approval: { tone: "claims", text: (e) => <>{e.ref} approved (version {e.version_no})</>, to: (e, cid) => `/cases/${cid}/claims/${e.claim_id}`, sub: () => "Claim" },
-  pack: { tone: "packs", text: (e) => <>Dispute pack v{e.version_no} issued</>, to: (_e, cid) => `/cases/${cid}/packs`, sub: () => "Pack" },
+  pack: { tone: "packs", text: (e) => <>Final document v{e.version_no} issued</>, to: (_e, cid) => `/cases/${cid}/packs`, sub: () => "Pack" },
   event: { tone: "evidence", text: (e) => e.title, to: (e, cid) => (e.document_id ? `/cases/${cid}/documents/${e.document_id}` : ""), sub: () => "Event" },
 };
 
@@ -425,8 +451,7 @@ const monogram = (t: string) => {
 function QuickStart({ kase }: { kase: any }) {
   const write = canWrite(kase.role);
   const items = [
-    { area: "correspondence", title: "Import correspondence", body: "Emails (.eml), letters and messages between the parties.", to: "library/correspondence?import=1" },
-    { area: "contracts", title: "Import the contract", body: "The signed contract, schedules and amendments (PDF or text).", to: "library/contracts?import=1" },
+    { area: "correspondence", title: "Add documents", body: "Drop every file at once: emails, the contract, reports and the ledger. The app sorts them for you.", to: "?add=1" },
     { area: "claims", title: "Add a claim", body: "One claim for each thing you are asking for. You can add evidence later.", to: "claims?new=1" },
   ];
   return (

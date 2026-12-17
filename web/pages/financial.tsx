@@ -46,7 +46,7 @@ export function Financial() {
   const total = data.categories.reduce((n: number, c: any) => n + c.n, 0);
   return (
     <div className="pad">
-      <PageHead icon={areaTile("scenarios")} title="Financial scenarios" lead="Work out how much is owed from your financial records. Each time you run a calculation, the result is saved as a report (FR-1, FR-2…) that never changes, so a claim can point to exactly the figures it used.">
+      <PageHead icon={areaTile("scenarios")} title="Calculations" lead="Work out how much is owed from your financial records. Each time you run a calculation, the result is saved as a report (FR-1, FR-2…) that never changes, so a claim can point to exactly the figures it used.">
         {write && data.categories.length > 0 && <Link className="btn" to={`/cases/${kase.id}/scenarios/new`}><Plus size={15} />New scenario</Link>}
       </PageHead>
       <ErrorBox msg={err} />
@@ -151,7 +151,7 @@ const ADJ_COLS: Col[] = [
 ];
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 30);
 
-/** New or edited financial scenario: a full page, because the line grid needs room. */
+/** New or edited calculation: a full page, because the line grid needs room. */
 export function ScenarioPage() {
   const { kase, reload: reloadCase } = useCase();
   const { scenarioId } = useParams();
@@ -164,7 +164,7 @@ export function ScenarioPage() {
   const [tpl, setTpl] = useState(TEMPLATES.some((t) => t.key === qs.get("template")) ? qs.get("template")! : "payment");
   return (
     <div className="pad">
-      <Link to={back} className="backlink"><ArrowLeft size={14} />Financial scenarios</Link>
+      <Link to={back} className="backlink"><ArrowLeft size={14} />Calculations</Link>
       <PageHead icon={areaTile("scenarios")} title={scenarioId ? `Edit scenario${found ? `: ${found.name}` : ""}` : "New scenario"}
         lead={scenarioId ? "Changes apply to the next run. Existing report versions stay exactly as they were." : "Choose which amounts from your records count, what to subtract (such as payments already received) and any interest. Save it, then run it to get the result."} />
       <ErrorBox msg={loadErr || ""} />
@@ -281,7 +281,7 @@ export function ReportView() {
   const open = (x: { scope: string; key?: string; label: string }) => { setSaved(""); setExtract(x); };
   return (
     <div className="pad">
-      <Link className="backlink" to={`/cases/${kase.id}/scenarios`}><ArrowLeft size={14} />Financial scenarios</Link>
+      <Link className="backlink" to={`/cases/${kase.id}/scenarios`}><ArrowLeft size={14} />Calculations</Link>
       <PageHead icon={areaTile("scenarios")} title={`${r.ref}: ${s.scenario.name}`} lead={`Report version generated ${fmtDateTime(s.generated_at)}. This version never changes and can be cited.`} />
       {r.newer_version_available && <div className="notice small"><Alert size={14} /> A newer run exists ({r.latest_ref}). Claims citing this version keep this figure until their author switches.</div>}
       {saved && <div className="okmsg" role="status">{saved}</div>}

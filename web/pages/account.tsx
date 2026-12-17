@@ -24,7 +24,7 @@ function AuthCard({ title, lead, children }: { title: string; lead: string; chil
         <div className="brand"><span className="mark">DP</span>Dispute Platform</div>
         <div>
           <h2>Every claim, backed by the evidence behind it.</h2>
-          <p>Collect correspondence and contracts, mark the passages that matter, calculate the amounts and issue a dispute pack your team can stand behind.</p>
+          <p>Collect correspondence and contracts, mark the passages that matter, calculate the amounts and issue a final document your team can stand behind.</p>
           <ul className="auth-points">
             <li><span>1</span>Every passage links back to its source page</li>
             <li><span>2</span>Amounts recalculate when the ledger changes</li>

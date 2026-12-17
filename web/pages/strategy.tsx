@@ -25,7 +25,7 @@ export function Strategy() {
   const setStatus = (n: any, k: string) => run(async () => { await api(`/notes/${n.id}`, { method: "PATCH", body: { status: k } }); reload(); });
   return (
     <div className="pad">
-      <PageHead icon={areaTile("strategy")} title="Strategy & Ideas" lead="Your thinking: arguments, what the other side may say, open questions. Only your team sees these; they never go into the dispute pack. Mark a note approved for drafting so the AI uses it.">
+      <PageHead icon={areaTile("strategy")} title="Strategy & Ideas" lead="Your thinking: arguments, what the other side may say, open questions. Only your team sees these; they never go into the final document. Mark a note approved for drafting so the AI uses it.">
         {write && <span className="row gap">{ai && <button className="secondary" onClick={() => setSuggesting(true)}>Suggest ideas with AI</button>}<Link className="btn" to={`/cases/${kase.id}/strategy/new`}><Plus size={15} />New note</Link></span>}
       </PageHead>
       {suggesting && <NotesAi caseId={kase.id} onClose={() => setSuggesting(false)} onDone={() => { setSuggesting(false); reload(); reloadCase(); }} />}
@@ -78,7 +78,7 @@ export function NotePage() {
   return (
     <div className="pad">
       <Link to={back} className="backlink"><ArrowLeft size={14} />Strategy &amp; Ideas</Link>
-      <PageHead icon={areaTile("strategy")} title={noteId ? "Edit note" : "New note"} lead={noteId && found ? `Saving creates version ${found.version_no + 1}; approved claim drafts keep citing the version they used.` : "Notes are private to the case team and never exported in the dispute pack."} />
+      <PageHead icon={areaTile("strategy")} title={noteId ? "Edit note" : "New note"} lead={noteId && found ? `Saving creates version ${found.version_no + 1}; approved claim drafts keep citing the version they used.` : "Notes are private to the case team and never exported in the final document."} />
       {noteId && notes && !found && <div className="error">This note no longer exists.</div>}
       {(!evidence || (noteId && !notes)) && <div className="muted">Loading…</div>}
       {note && evidence && <NoteForm note={note} evidence={evidence} onDone={(changed) => { if (changed) reloadCase(); nav(back); }} />}

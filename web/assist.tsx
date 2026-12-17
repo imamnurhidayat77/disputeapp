@@ -70,10 +70,13 @@ export function DocDetailsAi({ doc, onClose, onDone }: { doc: any; onClose: () =
 export const missingDetails = (d: any) => d.kind !== "csv" && /\.[a-z0-9]{2,4}$/i.test(d.title) || !d.doc_date || (d.library !== "correspondence" && !d.parties?.length);
 
 /* a, for a whole library: the same suggestions for every document with missing details, ticked per field. */
-export function LibraryDetailsAi({ docs, onClose, onDone }: { docs: any[]; onClose: () => void; onDone: () => void }) {
+// fresh: documents just imported, so every one is read and the library is checked too.
+export function LibraryDetailsAi({ docs, onClose, onDone, fresh }: { docs: any[]; onClose: () => void; onDone: () => void; fresh?: boolean }) {
   type F = { doc: any; key: string; name: string; value: any; show: string };
-  const todo = docs.filter(missingDetails).slice(0, 10);
-  return <AiPick<F> title="Fill in missing details with AI" intro={`The AI reads ${todo.length === 1 ? "the document" : `the ${todo.length} documents`} with missing details and suggests a title, date and parties. Tick what to keep.`}
+  const todo = (fresh ? docs.filter((d) => d.kind !== "csv" && d.kind !== "image") : docs.filter(missingDetails)).slice(0, 10);
+  return <AiPick<F> title={fresh ? "Check what the AI found" : "Fill in missing details with AI"}
+    intro={fresh ? `The AI read ${todo.length === 1 ? "the new document" : `the ${todo.length} new documents`} and suggests where each belongs, its title, date and parties. Untick anything wrong, then keep the rest.`
+      : `The AI reads ${todo.length === 1 ? "the document" : `the ${todo.length} documents`} with missing details and suggests a title, date and parties. Tick what to keep.`}
     none="The AI found nothing to add: the details already look right."
     load={async () => {
       const out = await Promise.all(todo.map(async (doc) => {
@@ -82,8 +85,9 @@ export function LibraryDetailsAi({ docs, onClose, onDone }: { docs: any[]; onClo
           { doc, key: "title", name: "Title", value: r.title, show: r.title },
           { doc, key: "doc_date", name: "Date", value: r.doc_date, show: fmtDate(r.doc_date) },
           { doc, key: "parties", name: "Parties", value: r.parties, show: r.parties.join(", ") },
+          ...(fresh ? [{ doc, key: "library", name: "Belongs in", value: r.library, show: LIB[r.library] }] : []),
         ];
-        const cur: Record<string, any> = { title: doc.title, doc_date: doc.doc_date ?? "", parties: doc.parties };
+        const cur: Record<string, any> = { title: doc.title, doc_date: doc.doc_date ?? "", parties: doc.parties, library: doc.library };
         return f.filter((x) => x.show && JSON.stringify(x.value) !== JSON.stringify(cur[x.key]));
       }));
       return out.flat();
@@ -123,7 +127,7 @@ export function CategoriesAi({ doc, onClose, onDone }: { doc: any; onClose: () =
     addLabel={(n) => `Change ${n} ${n === 1 ? "row" : "rows"}`}
     save={async (keep) => {
       await api(`/documents/${doc.id}/categories`, { method: "PATCH", body: { changes: keep.map((r) => ({ id: r.id, category: r.suggested })) } });
-      return `${keep.length} ${keep.length === 1 ? "row" : "rows"} updated. Re-run any financial scenario to use the new types.`;
+      return `${keep.length} ${keep.length === 1 ? "row" : "rows"} updated. Re-run any calculation to use the new types.`;
     }}
     onClose={onClose} onDone={onDone} />;
 }

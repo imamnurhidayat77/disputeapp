@@ -10,6 +10,7 @@ import { runScenario } from "./finance.ts";
 import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary } from "./assist.ts";
 import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims, suggestArguments } from "./ai.ts";
 import { issuePack } from "./pack.ts";
+import { caseTodo } from "./todo.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
   passwordProblem, DUMMY_HASH, needsRehash, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
 
@@ -220,21 +221,10 @@ app.get("/api/home", (req: Req, res) => {
   const cases = all(`SELECT c.id, c.title, c.reference, m.role FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=?`, req.user.id);
   const todo: any[] = [];
   for (const k of cases) {
+    todo.push(...caseTodo(k.id).map((t) => ({ ...t, case_title: k.title })));
     const libs = all("SELECT library, COUNT(*) n FROM documents WHERE case_id=? AND review_status!='reviewed' GROUP BY library ORDER BY n DESC", k.id);
     const unreviewed = libs.reduce((n, l) => n + l.n, 0);
-    const nDocs = get("SELECT COUNT(*) n FROM documents WHERE case_id=?", k.id).n, nClaims = get("SELECT COUNT(*) n FROM claims WHERE case_id=?", k.id).n;
-    if (!nDocs) todo.push({ kind: "start", case_id: k.id, case_title: k.title, to: "library/correspondence" });
-    else if (!nClaims) todo.push({ kind: "noclaims", case_id: k.id, case_title: k.title, to: "claims" });
-    if (unreviewed) todo.push({ kind: "review", case_id: k.id, case_title: k.title, n: unreviewed, to: `library/${libs[0].library}` });
-    for (const cl of all("SELECT id, ref, title, status FROM claims WHERE case_id=? ORDER BY sort_order", k.id)) {
-      if (cl.status !== "approved") { todo.push({ kind: "claim", case_id: k.id, case_title: k.title, claim_id: cl.id, ref: cl.ref, title: cl.title, status: cl.status }); continue; }
-      const v = get("SELECT inputs FROM claim_versions WHERE claim_id=? ORDER BY version_no DESC LIMIT 1", cl.id);
-      const changes = v ? sourceChanges(J(v.inputs)) : [];
-      if (changes.length) todo.push({ kind: "stale", case_id: k.id, case_title: k.title, claim_id: cl.id, ref: cl.ref, title: cl.title, n: changes.length });
-    }
-    const lastApproval = get("SELECT MAX(v.approved_at) at FROM claim_versions v JOIN claims c ON c.id=v.claim_id WHERE c.case_id=?", k.id).at;
-    const lastPack = get("SELECT MAX(issued_at) at FROM packs WHERE case_id=?", k.id).at;
-    if (lastApproval && (!lastPack || lastApproval > lastPack)) todo.push({ kind: "pack", case_id: k.id, case_title: k.title, first: !lastPack });
+    if (unreviewed) todo.push({ kind: "review", case_id: k.id, case_title: k.title, n: unreviewed, library: libs[0].library });
   }
   const ids = cases.map((k) => k.id);
   const activity = ids.length ? all(`SELECT a.id, a.case_id, a.action, a.detail, a.at, u.name, c.title case_title FROM audit a LEFT JOIN users u ON u.id=a.user_id JOIN cases c ON c.id=a.case_id
@@ -262,6 +252,30 @@ app.post("/api/cases", (req: Req, res) => {
     return r.id;
   });
   audit(id, req.user.id, "case.create");
+  res.json({ id });
+});
+// What this case is waiting on from a person.
+app.get("/api/cases/:cid/todo", (req: Req, res) => {
+  need(req, cid(req));
+  res.json(caseTodo(cid(req)));
+});
+// A ready-made case to try the app on: the demo contract, email and ledger, owned by the person who asks.
+app.post("/api/sample-case", async (req: Req, res) => {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../demo");
+  const files = [["correspondence", "email.eml", "message/rfc822", {}], ["contracts", "contract.pdf", "application/pdf", { title: "Construction Contract - Rimu Bay Apartments Stage 2", docDate: "2025-03-03", parties: ["Rimu Bay Developments Ltd", "Totara Civil Ltd"] }],
+    ["financial", "ledger.csv", "text/csv", { title: "Project ledger: claims, schedules and receipts", docDate: "2025-09-30" }]] as const;
+  if (!files.every(([, f]) => fs.existsSync(path.join(dir, f)))) fail(404, "The sample files are not installed on this server.");
+  const id = tx(() => {
+    const r = run("INSERT INTO cases (title, reference, description, parties, outcome_sought) VALUES (?,?,?,?,?)", "Sample: Totara Civil Ltd v Rimu Bay Developments Ltd", "SAMPLE",
+      "A practice case: a builder says the owner has not paid for extra fire-stopping work (Variation VO-3) and caused a 21-day delay by delivering steel late. Try the app on it; nothing here is real.",
+      JSON.stringify([{ name: "Totara Civil Ltd", role: "Claimant / Contractor" }, { name: "Rimu Bay Developments Ltd", role: "Respondent / Principal" }]),
+      "Payment of the amounts due under the Contract with interest, and 21 more days to finish.");
+    run("INSERT INTO case_members (case_id, user_id, role) VALUES (?,?, 'owner')", r.id, req.user.id);
+    return r.id;
+  });
+  for (const [library, f, mime, o] of files)
+    await ingestFile({ caseId: id, library, userId: req.user.id, ...(o as any) }, f, fs.readFileSync(path.join(dir, f)), mime);
+  audit(id, req.user.id, "case.create", { sample: true });
   res.json({ id });
 });
 app.get("/api/cases/:cid", (req: Req, res) => {

@@ -14,7 +14,7 @@ const LEAD: Record<string, string> = {
   contracts: "Agreements, schedules and amendments. Import an amendment as a new version of the original.",
   legal: "Legislation, regulations, decisions, rules and guidance.",
   reports: "Expert and site reports, meeting records and photos.",
-  financial: "Invoices, statements and spreadsheets of amounts (CSV). The rows of a CSV file are what Financial scenarios add up.",
+  financial: "Invoices, statements and spreadsheets of amounts (CSV). The rows of a CSV file are what Calculations add up.",
 };
 const ACCEPT: Record<string, string> = {
   correspondence: ".eml,.pdf,.txt", contracts: ".pdf,.txt", legal: ".pdf,.txt", reports: ".pdf,.txt,.png,.jpg,.jpeg", financial: ".csv,.pdf,.txt",
@@ -102,7 +102,7 @@ export function Library() {
         <div className="nexthint">
           <span className="nextlabel">Next</span>
           {lib === "financial" && docs.some((d) => d.kind === "csv")
-            ? <span>Add up these rows in <Link to={`/cases/${kase.id}/scenarios`}>Financial scenarios</Link>, or open a claim and use "Calculate the amount".</span>
+            ? <span>Add up these rows in <Link to={`/cases/${kase.id}/scenarios`}>Calculations</Link>, or open a claim and use "Calculate the amount".</span>
             : noEvidence
             ? <span>Open <Link to={`/cases/${kase.id}/documents/${noEvidence.id}`}>{noEvidence.title}</Link> and select the passages that prove a point: each becomes an evidence item you can cite in a claim.</span>
             : kase.claims.length ? <span>The evidence is marked. <Link to={`/cases/${kase.id}/claims`}>Go to the claims</Link> to draft and approve them.</span>
@@ -147,6 +147,77 @@ function ImportForm({ lib, docs, onDone, onClose }: { lib: string; docs: any[]; 
           </select></label>}
         {one && docs.length > 0 && <label className="block">Version label <span className="opt">optional</span><input name="version_label" placeholder="e.g. Amendment 1" /></label>}
       </div>
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------------ add documents: one drop for every kind of file */
+
+// A first guess from the file itself; the person can change it, and the AI checks it after import.
+export function guessLibrary(f: File): string {
+  const n = f.name.toLowerCase(), ext = n.split(".").pop() || "";
+  if (ext === "eml") return "correspondence";
+  if (ext === "csv") return "financial";
+  if (["png", "jpg", "jpeg"].includes(ext)) return "reports";
+  if (/contract|agreement|schedule|amend|deed|subcontract|terms/.test(n)) return "contracts";
+  if (/invoice|statement|ledger|payment|receipt|claim_?\d/.test(n)) return "financial";
+  if (/report|minutes|survey|inspection|expert|photo|programme/.test(n)) return "reports";
+  if (/act|regulation|decision|judg|ruling|statute|code|guidance/.test(n)) return "legal";
+  return "correspondence";
+}
+const OK_EXT = /\.(eml|pdf|txt|csv|png|jpe?g)$/i;
+
+/** Drop any mix of files: each goes to the library it most likely belongs in; with AI on, the AI then checks the library, title, date and parties. */
+export function AddDocuments({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const { kase } = useCase();
+  const ai = useAiOn();
+  const toast = useToast();
+  const { busy, err, run } = useAction();
+  const [files, setFiles] = useState<{ f: File; lib: string }[]>([]);
+  const [fresh, setFresh] = useState<any[] | null>(null);
+  const bad = files.filter((x) => !OK_EXT.test(x.f.name));
+  const pick = (list: FileList | null) => setFiles([...(list || [])].map((f) => ({ f, lib: guessLibrary(f) })));
+  const submit = async () => {
+    const ids: number[] = [];
+    const ok = await run(async () => {
+      for (const lib of new Set(files.map((x) => x.lib))) {
+        const fd = new FormData(); fd.append("library", lib);
+        for (const x of files.filter((y) => y.lib === lib)) fd.append("files", x.f);
+        ids.push(...(await api(`/cases/${kase.id}/documents`, { body: fd })).ids);
+      }
+    });
+    if (!ok) { if (ids.length) onDone(); return; }
+    toast(`Imported ${ids.length} ${ids.length === 1 ? "document" : "documents"}.`);
+    onDone();
+    if (!ai) return onClose();
+    setFresh(await Promise.all(ids.map((id) => api(`/documents/${id}`))));
+  };
+  if (fresh) return <LibraryDetailsAi fresh docs={fresh} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;
+  return (
+    <Modal size="lg" title="Add documents" busy={!!busy} onClose={onClose}
+      description={<>Drop everything you have: emails (.eml), contracts and letters (PDF or text), reports and photos, and the ledger (CSV). Up to 50 MB per file.{ai && " After import the AI checks where each belongs and fills in the title, date and parties; you confirm."}</>}
+      onSubmit={(e) => { e.preventDefault(); submit(); }}
+      footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length || bad.length > 0}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
+      <ErrorBox msg={err} />
+      <label className={`dropzone ${files.length ? "has-files" : ""}`}>
+        <Upload size={20} />
+        <span className="dz-main">{files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} selected` : "Choose files or drop them here"}</span>
+        <span className="dz-sub">{files.length ? "Click to choose again" : "Any mix of files at once."}</span>
+        <input type="file" multiple accept=".eml,.pdf,.txt,.csv,.png,.jpg,.jpeg" onChange={(e) => pick(e.target.files)} />
+      </label>
+      {files.length > 0 && <ul className="droplist">
+        {files.map((x, i) => (
+          <li key={i}>
+            <span className="dl-name">{x.f.name}</span>
+            {OK_EXT.test(x.f.name)
+              ? <select aria-label={`Library for ${x.f.name}`} value={x.lib} onChange={(e) => setFiles(files.map((y, j) => j === i ? { ...y, lib: e.target.value } : y))}>
+                  {Object.entries(LIBS).filter(([k]) => k !== "strategy").map(([k, v]) => <option key={k} value={k}>{v as string}</option>)}
+                </select>
+              : <span className="warn-text small">This type cannot be read: save it as PDF.</span>}
+            <button type="button" className="iconbtn sm" aria-label={`Remove ${x.f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}><X size={14} /></button>
+          </li>
+        ))}
+      </ul>}
     </Modal>
   );
 }

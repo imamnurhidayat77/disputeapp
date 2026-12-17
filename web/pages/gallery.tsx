@@ -55,7 +55,7 @@ export function Gallery() {
       <section className="card">
         <div className="h3">Form fields</div>
         <div className="grid3">
-          <Field label="Case title" required hint="Shown on the dispute pack cover."><Input placeholder="e.g. Totara Civil Ltd v Rimu Bay" /></Field>
+          <Field label="Case title" required hint="Shown on the final document cover."><Input placeholder="e.g. Totara Civil Ltd v Rimu Bay" /></Field>
           <Field label="Email" error={/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? undefined : "Enter a valid email address."}><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
           <Field label="Reference" optional><Input placeholder="RB2-2025-01" /></Field>
           <Field label="Amount sought"><MoneyInput value={amount} onChange={setAmount} /></Field>

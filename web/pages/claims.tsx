@@ -25,7 +25,7 @@ export function Claims() {
   const total = (claims || []).filter((c) => c.relation_type === "independent").reduce((n, c) => n + (c.amount || 0), 0);
   return (
     <div className="pad">
-      <PageHead icon={areaTile("claims")} title="Claims" lead="A claim is one thing you ask for, such as unpaid invoices or more time. Fill in its four parts yourself or let AI draft them from your evidence, then approve it. Only approved claims go into the dispute pack.">
+      <PageHead icon={areaTile("claims")} title="Claims" lead="A claim is one thing you ask for, such as unpaid invoices or more time. Fill in its four parts yourself or let AI draft them from your evidence, then approve it. Only approved claims go into the final document.">
         {write && <span className="row gap">{hasDocs && <button className="secondary" onClick={() => setSuggesting(true)}>Suggest claims with AI</button>}<button onClick={() => setCreating(true)}><Plus size={15} />New claim</button></span>}
       </PageHead>
       {suggesting && <SuggestClaimsModal caseId={kase.id} onClose={() => setSuggesting(false)} onDone={() => { setSuggesting(false); reloadClaims(); reloadCase(); }} />}
@@ -98,11 +98,11 @@ export function ClaimBuilder() {
   // ?tab=ai: coming back from gathering material lands on the AI drafting tab.
   const startTab = () => (new URLSearchParams(location.search).get("tab") === "ai" ? "ai" : "claim");
   const [tab, setTab] = useState(startTab);
-  const [finding, setFinding] = useState(false);
-  // ?calc=1 (from the case overview's next step) opens "Calculate the amount" straight away.
-  const wantsCalc = () => new URLSearchParams(location.search).get("calc") === "1";
-  const [calcing, setCalcing] = useState(wantsCalc);
-  useEffect(() => { setTab(startTab()); setCalcing(wantsCalc()); }, [id]);
+  // ?calc=1 and ?find=1 (from the case overview) open "Calculate the amount" or "Find evidence" straight away.
+  const wants = (k: string) => new URLSearchParams(location.search).get(k) === "1";
+  const [finding, setFinding] = useState(() => wants("find"));
+  const [calcing, setCalcing] = useState(() => wants("calc"));
+  useEffect(() => { setTab(startTab()); setCalcing(wants("calc")); setFinding(wants("find")); }, [id]);
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
   if (!c) return <div className="pad muted">Loading…</div>;
   const refresh = () => { reload(); reloadCase(); };
@@ -228,7 +228,7 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
   const approve = async () => {
     if (!f.summary?.trim() || !f.detail?.trim()) { setMsg(""); setErr("Write the Summary and Detail sections before approving."); return; }
     const v = (c.versions[0]?.version_no || 0) + 1;
-    if (!(await confirm({ title: `Approve ${c.ref} as version ${v}?`, body: "The text and the exact versions of the evidence, notes and reports it relies on are recorded, and this version can be issued in the dispute pack.", confirmLabel: `Approve version ${v}` }))) return;
+    if (!(await confirm({ title: `Approve ${c.ref} as version ${v}?`, body: "The text and the exact versions of the evidence, notes and reports it relies on are recorded, and this version can be issued in the final document.", confirmLabel: `Approve version ${v}` }))) return;
     run(async () => {
       await api(`/claims/${c.id}`, { method: "PATCH", body: body() });
       const r = await api(`/claims/${c.id}/approve`, { body: { amount_status: f.amount_status } });
@@ -250,7 +250,7 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
           {fin && <label className="block">Where the amount comes from<Help>The calculation (financial report) that produced this figure. Linking it lets the pack show how the figure was worked out, and warns you if the calculation is run again.</Help><select disabled={!write} value={f.amount_report_id ?? ""} onChange={(e) => { const r = c.reports.find((x: any) => x.id === Number(e.target.value)); setF({ ...f, amount_report_id: e.target.value, amount_result_key: "result", amount: r ? r.result : f.amount }); setDirty(true); }}><option value="">Typed in by hand</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref} ({r.scenario})</option>)}</select></label>}
           {fin && rep && <label className="block">Report line<select disabled={!write} value={f.amount_result_key ?? "result"} onChange={(e) => { const l = rep.snapshot.calculation.find((x: any) => x.key === e.target.value); setF({ ...f, amount_result_key: e.target.value, amount: l ? l.value : f.amount }); setDirty(true); }}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.label}: {money(l.value)}</option>)}</select></label>}
         </div>
-        {fin && !c.reports.length && <div className="hint">Tip: run a <Link to={`/cases/${kase.id}/scenarios`}>financial scenario</Link> and link the amount to its report so the figure is traceable.</div>}
+        {fin && !c.reports.length && <div className="hint">Tip: run a <Link to={`/cases/${kase.id}/scenarios`}>calculation</Link> and link the amount to its report so the figure is traceable.</div>}
         {rep?.newer_version_available && <div className="small warn-text"><Alert size={13} /> This claim cites {rep.ref}; {rep.latest_ref} is available. The amount stays on {rep.ref} unless you select the newer version.</div>}
         {fin && <label className="block">How the amount was worked out<textarea disabled={!write} rows={2} value={f.amount_basis ?? ""} onChange={set("amount_basis")} /></label>}
         <label className="block">What you want the other side to do{f.remedy_type !== "financial" ? " (for example, give more time)" : " (for example, pay this amount by a date)"}<textarea disabled={!write} rows={2} value={f.remedy_text ?? ""} onChange={set("remedy_text")} /></label>
@@ -346,6 +346,21 @@ function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding
 }
 
 /** AI reads every document in the case for this claim; the user ticks the passages to keep and they are saved as evidence linked to the claim. */
+/** Summarise, confirm with all the claim's material, then draft: the draft is saved unapproved for a person to read and approve. */
+export async function autoDraft(c: any, step: (n: number) => void = () => {}) {
+  step(1);
+  const sum = (await api(`/claims/${c.id}/summarise`, { method: "POST" })).output;
+  step(2);
+  const calc = sum.proposed_calculation ?? {};
+  const repId = c.amount_report_id ?? c.reports.find((x: any) => x.ref === calc.report_ref)?.id ?? null;
+  await api(`/claims/${c.id}/confirm`, { body: {
+    summary: sum.proposed_position, principal: "", alternatives: [],
+    note_ids: c.notes.filter((n: any) => n.status !== "set_aside").map((n: any) => n.id), evidence_ids: c.evidence.map((e: any) => e.id), report_ids: c.reports.map((x: any) => x.id),
+    amount_report_id: repId, amount_result_key: repId ? (c.amount_result_key ?? calc.result_key ?? "result") : null } });
+  step(3);
+  await api(`/claims/${c.id}/draft`, { method: "POST" });
+}
+
 function FindEvidenceModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [res, setRes] = useState<any>(null);
@@ -463,7 +478,7 @@ function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
   const opts = cats.map((k) => ({ value: k, label: `${cat(k)} (${money(sum(k))})` }));
   const ready = f && (f.kind === "delay" ? f.delay && Number(f.days) > 0 : f.add) && dates.length;
   return (
-    <Modal title={`Calculate the amount for ${c.ref}`} description="Uses the entries in your imported spreadsheet. The calculation is saved, so the dispute pack can show how the figure was worked out." busy={busy} onClose={onClose} onSubmit={save}
+    <Modal title={`Calculate the amount for ${c.ref}`} description="Uses the entries in your imported spreadsheet. The calculation is saved, so the final document can show how the figure was worked out." busy={busy} onClose={onClose} onSubmit={save}
       footer={data?.categories.length ? <><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy} disabled={!ready}>Use {money(preview)}{f?.interest && f.kind === "unpaid" ? " + interest" : ""} for {c.ref}</Button></> : undefined}>
       <ErrorBox msg={err || loadErr || ""} />
       {!data && !loadErr && <div className="muted">Loading…</div>}
@@ -491,7 +506,7 @@ function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
           {f.kind === "unpaid" ? <span>{money(sum(f.add))} charged{f.less ? <> − {money(sum(f.less))} paid</> : null}{f.interest ? " + interest" : ""}</span> : <span>{money(sum(f.delay))} × {Number(f.days) || 0} days</span>}
           <b>= {money(preview)}{f.interest && f.kind === "unpaid" ? " + interest" : ""}</b>
         </div>
-        <div className="small muted">Covers every entry from {fmtDate(dates[0])} to {fmtDate(dates[dates.length - 1])}. For anything more detailed, use <Link to={`/cases/${caseId}/scenarios`}>Financial scenarios</Link>.</div>
+        <div className="small muted">Covers every entry from {fmtDate(dates[0])} to {fmtDate(dates[dates.length - 1])}. For anything more detailed, use <Link to={`/cases/${caseId}/scenarios`}>Calculations</Link>.</div>
       </>}
     </Modal>
   );
@@ -605,17 +620,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
     if ((c.summary || c.detail) && !(await confirm({ title: "Replace the current claim text?", body: "The AI writes a new amount, summary, detail and attached evidence on the Claim tab. Approved versions are not affected.", confirmLabel: "Write a new draft" }))) return;
     setErr("");
     try {
-      setBusy("auto:1");
-      const sum = (await api(`/claims/${c.id}/summarise`, { method: "POST" })).output;
-      setBusy("auto:2");
-      const calc = sum.proposed_calculation ?? {};
-      const repId = c.amount_report_id ?? c.reports.find((x: any) => x.ref === calc.report_ref)?.id ?? null;
-      await api(`/claims/${c.id}/confirm`, { body: {
-        summary: sum.proposed_position, principal: "", alternatives: [],
-        note_ids: c.notes.filter((n: any) => n.status !== "set_aside").map((n: any) => n.id), evidence_ids: c.evidence.map((e: any) => e.id), report_ids: c.reports.map((x: any) => x.id),
-        amount_report_id: repId, amount_result_key: repId ? (c.amount_result_key ?? calc.result_key ?? "result") : null } });
-      setBusy("auto:3");
-      await api(`/claims/${c.id}/draft`, { method: "POST" });
+      await autoDraft(c, (step) => setBusy(`auto:${step}`));
       setBusy(""); onChange(); goClaim();
     } catch (x: any) { setErr(x.message); setBusy(""); onChange(); }
   };
