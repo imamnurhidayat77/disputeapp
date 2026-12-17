@@ -350,7 +350,8 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence }: { c: a
       <section className={`card ${c.evidence.length ? "" : "disabled"}`}>
         <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => go("summarise")}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Generate notes-and-evidence summary"}</button>}</div>
         <div className="small muted">Reads the strategy notes tagged to {c.ref} (and whole-dispute notes) and the evidence linked to it.</div>
-        {s && <>
+        {s && !summarised && <div className="notice small mt"><Alert /> This summary was made without evidence, so it has nothing to cite. {c.evidence.length ? "Summarise again to use the evidence now linked." : "Link evidence above, then summarise again."}</div>}
+        {summarised && <>
           <div className="small muted mt">Generated {fmtDateTime(c.summary_run.created_at)} using {label(c.summary_run.engine)}</div>
           <div className="h4">Proposed position</div><CitedText text={s.proposed_position} evidence={c.evidence} reports={c.reports} />
           <div className="grid2">
