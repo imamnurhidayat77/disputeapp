@@ -114,11 +114,11 @@ export async function checkPack(caseId: number) {
 }
 
 /* f. questions about the case */
-export async function askCase(caseId: number, kase: any, question: string) {
+export async function askCase(caseId: number, kase: any, question: string, history: { q: string; a: string }[] = []) {
   const docs = caseDocs(caseId);
   if (!docs.length) fail(400, "Import some documents first, so the AI has something to read.");
   const out = await ask("You answer questions about one dispute from its documents.",
-    `Question: ${question}\nAnswer in 1-5 plain sentences. Back each fact with a source: the document id, page, and a quote copied EXACTLY from that page. If the documents do not answer it, say so plainly and return no sources.`,
+    `${history.length ? `Earlier in this conversation (context only; the documents remain the only source of facts):\n${history.map((t) => `<turn><q>${attr(t.q)}</q><a>${attr(t.a)}</a></turn>`).join("\n")}\n\n` : ""}Question: ${question}\nAnswer in 1-5 plain sentences. Back each fact with a source: the document id, page, and a quote copied EXACTLY from that page. If the documents do not answer it, say so plainly and return no sources.`,
     `<case title="${attr(kase.title)}">${kase.description ?? ""}</case>\n${claimsBlock(caseId)}\n${docsBlock(docs)}`,
     obj({ answer: str, sources: arr(obj({ document_id: { type: "integer" }, page: { type: "integer" }, quote: str })) }));
   const sources = (out.sources ?? []).map((s: any) => source(docs, s.document_id, s.page, s.quote)).filter(Boolean).slice(0, 6);

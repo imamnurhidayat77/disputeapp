@@ -1,10 +1,11 @@
 // Optional AI helpers. Every one proposes; the person ticks what to keep, and nothing is saved without that click.
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmtDate, money } from "./api";
 import { MeCtx, ErrorBox } from "./shared";
 import { Modal, Button, Field, Textarea, useToast } from "./ui";
 import { cat } from "./pages/financial";
+import { ArrowUp, Sparkle } from "./icons";
 
 export const useAiOn = () => !!useContext(MeCtx)?.ai.enabled;
 
@@ -171,25 +172,67 @@ export function PackCheck({ caseId, claims }: { caseId: number; claims: any[] })
 }
 
 /* f. questions about the case */
+type Turn = { q: string; a?: string; sources?: any[]; err?: string };
+const STARTERS = ["What is this case about?", "What does each side say about the amount?", "What are the key dates?"];
+
+/** Ask about the case as a chat: each answer cites the passages it comes from. Kept until the page reloads. */
 export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void }) {
+  const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState("");
-  const [res, setRes] = useState<any>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const go = async () => { setBusy(true); setErr(""); try { setRes(await api(`/cases/${caseId}/ask`, { body: { question: q } })); } catch (x: any) { setErr(x.message); } setBusy(false); };
+  const busy = turns.length > 0 && !turns[turns.length - 1].a && !turns[turns.length - 1].err;
+  const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [turns]);
+  useEffect(() => { box.current?.focus(); }, [busy]);
+  const send = async (question: string) => {
+    const text = question.trim();
+    if (!text || busy) return;
+    // The last few answered turns go along so a follow-up question makes sense.
+    const history = turns.filter((t) => t.a).slice(-4).map((t) => ({ q: t.q, a: t.a! }));
+    setTurns((ts) => [...ts, { q: text }]); setQ("");
+    try {
+      const r = await api(`/cases/${caseId}/ask`, { body: { question: text, history } });
+      setTurns((ts) => ts.map((t, i) => (i === ts.length - 1 ? { ...t, a: r.answer, sources: r.sources } : t)));
+    } catch (x: any) { setTurns((ts) => ts.map((t, i) => (i === ts.length - 1 ? { ...t, err: x.message } : t))); }
+  };
   return (
-    <Modal title="Ask about this case" description="The AI answers from your documents and shows where each fact comes from. Check the sources before you rely on an answer." size="lg" busy={busy} onClose={onClose} onSubmit={go}
-      footer={<><Button variant="secondary" type="button" onClick={onClose}>Close</Button><Button type="submit" loading={busy} disabled={!q.trim()}>{busy ? "Reading…" : "Ask"}</Button></>}>
-      <Field label="Your question"><Textarea rows={2} maxLength={1000} placeholder="e.g. When did the Engineer first reply about VO-3?" value={q} onChange={(e) => setQ(e.target.value)} /></Field>
-      <ErrorBox msg={err} />
-      {res && <div className="answer">
-        <p>{res.answer}</p>
-        {res.sources.length > 0 && <><div className="small muted">Sources</div><ol className="finds">
-          {res.sources.map((s: any, i: number) => (
-            <li key={i}><blockquote>“{s.extract}”</blockquote><Link className="small" to={`/cases/${caseId}/documents/${s.document_id}`} onClick={onClose}>{s.document} · page {s.page}</Link></li>
-          ))}
-        </ol></>}
-      </div>}
+    <Modal title="Ask about this case" description="Answers come from your documents, with the passage behind each fact. Check the sources before you rely on an answer." size="lg" busy={busy} onClose={onClose}
+      onSubmit={() => send(q)}
+      footer={<div className="chat-compose">
+        <textarea ref={box} rows={1} maxLength={1000} aria-label="Your question" placeholder={turns.length ? "Ask a follow-up question" : "Ask anything about the documents in this case"} value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(q); } }} />
+        <button type="submit" className="chat-send" disabled={busy || !q.trim()} aria-label="Send question"><ArrowUp size={16} /></button>
+      </div>}>
+      <div className="chat" aria-live="polite">
+        {!turns.length && <div className="chat-empty">
+          <span className="chat-avatar lg" aria-hidden="true"><Sparkle size={18} /></span>
+          <p>Ask a question and the AI answers from the documents in this case, quoting where each fact comes from.</p>
+          <div className="chat-starters">{STARTERS.map((s) => <button key={s} type="button" className="secondary sm" onClick={() => send(s)}>{s}</button>)}</div>
+        </div>}
+        {turns.map((t, i) => (
+          <React.Fragment key={i}>
+            <div className="msg me"><div className="bubble">{t.q}</div></div>
+            <div className="msg ai">
+              <span className="chat-avatar" aria-hidden="true"><Sparkle size={14} /></span>
+              <div className="bubble">
+                {t.err ? <span className="error-text">{t.err}</span>
+                  : !t.a ? <span className="typing" role="status" aria-label="The AI is reading the documents"><i /><i /><i /></span>
+                  : <>
+                    <p>{t.a}</p>
+                    {!!t.sources?.length && <details className="chat-sources">
+                      <summary>{t.sources.length} {t.sources.length === 1 ? "source" : "sources"}</summary>
+                      <ol>{t.sources.map((s: any, k: number) => (
+                        <li key={k}><q>{s.extract}</q><Link to={`/cases/${caseId}/documents/${s.document_id}`} onClick={onClose}>{s.document} · page {s.page}</Link></li>
+                      ))}</ol>
+                    </details>}
+                  </>}
+              </div>
+            </div>
+          </React.Fragment>
+        ))}
+        <div ref={end} />
+      </div>
     </Modal>
   );
 }

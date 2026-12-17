@@ -524,7 +524,15 @@ app.post("/api/cases/:cid/ask", async (req: Req, res) => {
   const q = req.body?.question;
   if (typeof q !== "string" || !q.trim()) fail(400, "Type a question.");
   text(q, 1000, "Question");
-  const r = await askCase(cid(req), get("SELECT title, description FROM cases WHERE id=?", cid(req)), q.trim());
+  // Earlier turns of the chat, so a follow-up like "and when was that?" makes sense. Only the last few, and checked like any input.
+  const h = req.body?.history ?? [];
+  if (!Array.isArray(h) || h.length > 6) fail(400, "The conversation is too long to send; start a new one.");
+  const history = h.map((t: any) => {
+    if (typeof t?.q !== "string" || typeof t?.a !== "string") fail(400, "The conversation could not be read; start a new one.");
+    text(t.q, 1000, "Question"); text(t.a, 4000, "Answer");
+    return { q: t.q, a: t.a };
+  });
+  const r = await askCase(cid(req), get("SELECT title, description FROM cases WHERE id=?", cid(req)), q.trim(), history);
   audit(cid(req), req.user.id, "ai.ask", { sources: r.sources.length });
   res.json(r);
 });
