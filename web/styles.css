@@ -821,8 +821,7 @@ a.tl-title:hover { text-decoration: underline; }
 .qs-card .itile { margin-bottom: .35rem; }
 .qs-title { font-weight: 600; color: var(--heading); }
 
-/* stats: no random coloured stripes, the colour lives in the icon */
-.stat::before { display: none; }
+/* stats: a soft wash of the area colour, no stripes */
 .overview .stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .overview .stat .val { font-size: 1.5rem; }
 
