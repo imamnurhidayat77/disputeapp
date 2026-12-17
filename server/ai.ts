@@ -1,3 +1,4 @@
+import { HttpError } from "./errors.ts";
 import crypto from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { all, get, J } from "./db.ts";
@@ -150,8 +151,8 @@ async function callClaude(instruction: string, materials: string, schema: any) {
     system: SYSTEM,
     messages: [{ role: "user", content: `${materials}\n\n${instruction}` }],
   } as any);
-  if (resp.stop_reason === "refusal") throw new Error("The model declined this request.");
-  if (resp.stop_reason === "max_tokens") throw new Error("The model response was cut off (max_tokens).");
+  if (resp.stop_reason === "refusal") throw new HttpError(502, "The model declined this request.");
+  if (resp.stop_reason === "max_tokens") throw new HttpError(502, "The model response was cut off. Try again, or shorten the inputs.");
   const text = resp.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
   return JSON.parse(text);
 }

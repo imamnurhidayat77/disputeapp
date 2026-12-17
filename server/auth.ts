@@ -31,6 +31,8 @@ export function verifyPassword(pw: string, stored: string | null | undefined) {
   const got = crypto.scryptSync(pw, Buffer.from(salt, "base64"), want.length);
   return crypto.timingSafeEqual(want, got);
 }
+/** Compared against when the email is unknown, so sign-in time does not reveal which emails exist. */
+export const DUMMY_HASH = hashPassword(crypto.randomBytes(12).toString("hex"));
 /** Returns an error message, or null when the password is acceptable. */
 export function passwordProblem(pw: unknown) {
   if (typeof pw !== "string" || pw.length < 10) return "Use at least 10 characters for the password.";
@@ -79,6 +81,7 @@ export function tooManyAttempts(key: string) {
   return !!a && a.until > Date.now() && a.n >= 8;
 }
 export function noteFailedAttempt(key: string) {
+  if (attempts.size > 10_000) for (const [k, v] of attempts) if (v.until < Date.now()) attempts.delete(k);
   const a = attempts.get(key);
   if (!a || a.until < Date.now()) attempts.set(key, { n: 1, until: Date.now() + 15 * 60_000 });
   else a.n++;

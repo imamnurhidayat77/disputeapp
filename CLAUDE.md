@@ -2,6 +2,22 @@
 
 Prototype: Node 22 + TypeScript (tsx), Express 5, SQLite (`node:sqlite`), React + Vite, `docx` + `pdfkit` for the pack, Claude API (`@anthropic-ai/sdk`, model `claude-opus-5-5`) for drafting with an offline template fallback.
 
+## Engineering standards
+
+Security, clean code, maintainability and the verification workflow are in AGENTS.md (one source, shared with other agents). Follow them on every change:
+
+@AGENTS.md
+
+Short version:
+- Every case route checks access with `need()`.
+- Validate every input on the server.
+- SQL is always parameterised.
+- Only `HttpError` messages reach the user.
+- Audit every change to case data.
+- No secrets or case data in code, logs or commits.
+- Reuse `ui.tsx` / `shared.tsx` before adding anything.
+- Typecheck, build, walkthrough and a browser check before saying it is done.
+
 ## Skills (in `.claude/skills/`)
 
 Taken from the eqindex project (Emil Kowalski skills, ponytail, design-taste-frontend) plus impeccable (pbakaus/impeccable), ui-ux-pro-max (nextlevelbuilder/ui-ux-pro-max-skill) and superpowers (obra/superpowers).

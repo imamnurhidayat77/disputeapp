@@ -1,3 +1,4 @@
+import { HttpError } from "./errors.ts";
 import express from "express";
 import multer from "multer";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { runScenario } from "./finance.ts";
 import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL } from "./ai.ts";
 import { issuePack } from "./pack.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
-  passwordProblem, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
+  passwordProblem, DUMMY_HASH, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -17,8 +18,7 @@ app.use(express.json({ limit: "5mb" }));
 app.use((req, _res, next) => { req.body ??= {}; next(); });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 
-class HttpError extends Error { constructor(public status: number, msg: string) { super(msg); } }
-const fail = (s: number, m: string): never => { throw new HttpError(s, m); };
+import { fail } from "./errors.ts";
 
 /* ------------------------------------------------------------------ security headers, same-origin writes */
 app.disable("x-powered-by");
@@ -27,6 +27,7 @@ app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  if (req.secure || process.env.NODE_ENV === "production") res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
   // Cookie auth: refuse state-changing requests that a browser sent from another site.
   if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
@@ -34,6 +35,8 @@ app.use((req, res, next) => {
     let host = "";
     try { host = origin ? new URL(origin).host : ""; } catch { /* "null" or malformed origin */ }
     if (origin && host !== req.header("host")) return res.status(403).json({ error: "Cross-site request refused." });
+    // Browsers that omit Origin still send Sec-Fetch-Site.
+    if (!origin && req.header("sec-fetch-site") === "cross-site") return res.status(403).json({ error: "Cross-site request refused." });
   }
   next();
 });
@@ -68,7 +71,9 @@ app.post("/api/auth/login", (req: Req, res) => {
   const email = normEmail(req.body.email), key = `${clientIp(req)}|${email}`;
   if (tooManyAttempts(key)) fail(429, "Too many attempts. Wait 15 minutes and try again.");
   const u = get("SELECT * FROM users WHERE email=?", email);
-  if (!u || u.disabled || !verifyPassword(String(req.body.password || ""), u.password_hash)) {
+  // Always run the hash check so an unknown email takes as long as a wrong password.
+  const ok = verifyPassword(String(req.body.password || ""), u?.password_hash ?? DUMMY_HASH);
+  if (!u || u.disabled || !ok) {
     noteFailedAttempt(key);
     fail(401, "Email or password is incorrect.");
   }
@@ -348,6 +353,8 @@ app.patch("/api/documents/:id", (req: Req, res) => {
   if (!d) fail(404, "Not found");
   need(req, d.case_id, true);
   const b = req.body;
+  if (b.review_status != null && !["unreviewed", "in_review", "reviewed"].includes(b.review_status)) fail(400, "Unknown review status.");
+  if (b.title != null && (typeof b.title !== "string" || !b.title.trim() || b.title.length > 500)) fail(400, "Enter a title of up to 500 characters.");
   run("UPDATE documents SET important=?, review_status=?, title=?, doc_date=?, parties=? WHERE id=?",
     b.important != null ? (b.important ? 1 : 0) : d.important, b.review_status ?? d.review_status, b.title ?? d.title, b.doc_date ?? d.doc_date, b.parties ? JSON.stringify(b.parties) : d.parties, d.id);
   audit(d.case_id, req.user.id, "document.update", { id: d.id, ...b });
@@ -713,9 +720,13 @@ app.get("/api/cases/:cid/audit", (req: Req, res) => {
 
 app.use("/api", (_req, _res, next) => next(new HttpError(404, "Not found")));
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  const status = err instanceof HttpError ? err.status : 500;
+  const status = err instanceof HttpError ? err.status
+    : err instanceof multer.MulterError ? (err.code === "LIMIT_FILE_SIZE" ? 413 : 400)
+    : err.status >= 400 && err.status < 500 ? err.status : 500;
   if (status === 500) console.error(err);
-  res.status(status).json({ error: err.message || "Server error" });
+  // Internal errors (SQL, file system...) are logged, never sent to the browser.
+  const known = err instanceof HttpError || err instanceof multer.MulterError || (status < 500 && err.expose);
+  res.status(status).json({ error: known ? err.message : "Something went wrong on the server. Try again, and tell an administrator if it keeps happening." });
 });
 
 const dist = path.resolve(here, "../dist");

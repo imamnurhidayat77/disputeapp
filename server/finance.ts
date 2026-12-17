@@ -1,3 +1,4 @@
+import { HttpError } from "./errors.ts";
 import { all, get, run, J } from "./db.ts";
 
 export type ScenarioConfig = {
@@ -15,7 +16,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 /** Run a scenario against the case's financial records and save the result as a new immutable report version. */
 export function runScenario(scenarioId: number, userId: number) {
   const sc = get("SELECT * FROM scenarios WHERE id=?", scenarioId);
-  if (!sc) throw new Error("Scenario not found");
+  if (!sc) throw new HttpError(404, "Scenario not found");
   const cfg: ScenarioConfig = J(sc.config);
   const srcIds = cfg.source_document_ids?.length
     ? cfg.source_document_ids

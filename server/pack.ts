@@ -1,4 +1,5 @@
 import "./pdftools.ts";
+import { HttpError } from "./errors.ts";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -25,7 +26,7 @@ export function buildPackModel(caseId: number, versionNo: number) {
     const v = get("SELECT * FROM claim_versions WHERE claim_id=? ORDER BY version_no DESC LIMIT 1", c.id);
     return { ...c, version: v, content: J(v.content), inputs: J(v.inputs) };
   });
-  if (!claims.length) throw new Error("No approved claims to include. Approve at least one claim first.");
+  if (!claims.length) throw new HttpError(409, "No approved claims to include. Approve at least one claim first.");
 
   // evidence cited: attached evidence of each approved claim + refs cited in the text
   const evRefs = new Set<string>();

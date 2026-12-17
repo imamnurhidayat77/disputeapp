@@ -1,4 +1,5 @@
 import "./pdftools.ts";
+import { HttpError } from "./errors.ts";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -62,7 +63,7 @@ type Common = { caseId: number; library: Library; userId: number; title?: string
 function nextVersion(versionOf?: number | null) {
   if (!versionOf) return { group: null as number | null, no: 1 };
   const base = get("SELECT id, version_group FROM documents WHERE id=?", versionOf);
-  if (!base) throw new Error("Document to version not found");
+  if (!base) throw new HttpError(404, "Document to version not found");
   const group = base.version_group || base.id;
   const max = get("SELECT MAX(version_no) m FROM documents WHERE version_group=? OR id=?", group, group).m || 1;
   return { group, no: max + 1 };
