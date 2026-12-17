@@ -14,7 +14,7 @@ export function aiEnabled() {
 /* ------------------------------------------------------------------ inputs */
 
 export function evidenceView(evId: number) {
-  const e = get("SELECT * FROM evidence WHERE id=?", evId);
+  const e = get("SELECT * FROM evidence WHERE id=? AND deleted_at IS NULL", evId);
   if (!e) return null;
   const loc = J(e.location, {});
   let source: any = null;
@@ -28,8 +28,10 @@ export function evidenceView(evId: number) {
     const latest = get("SELECT MAX(version_no) m FROM reports WHERE scenario_id=?", r.scenario_id)?.m;
     source = { type: "report", ...r, newer_version_available: latest > r.version_no };
   }
-  const links = all("SELECT l.id, l.claim_id, c.ref claim_ref, c.title claim_title, l.point, l.relation FROM evidence_links l JOIN claims c ON c.id=l.claim_id WHERE l.evidence_id=? ORDER BY c.sort_order, c.id", evId);
-  const fingerprint = hash({ extract: e.extract, location: loc, explanation: e.explanation, document_id: e.document_id, report_id: e.report_id, links: links.map((l) => [l.claim_id, l.point, l.relation]) });
+  const all_links = all("SELECT l.id, l.claim_id, c.ref claim_ref, c.title claim_title, l.point, l.relation, c.deleted_at FROM evidence_links l JOIN claims c ON c.id=l.claim_id WHERE l.evidence_id=? ORDER BY c.sort_order, c.id", evId);
+  // The fingerprint counts links to claims in the Trash too, so deleting a draft claim does not make other approvals look stale.
+  const fingerprint = hash({ extract: e.extract, location: loc, explanation: e.explanation, document_id: e.document_id, report_id: e.report_id, links: all_links.map((l) => [l.claim_id, l.point, l.relation]) });
+  const links = all_links.filter((l) => !l.deleted_at).map(({ deleted_at, ...l }) => l);
   return { ...e, location: loc, source, links, citation: citationText(e.ref, source, loc), fingerprint };
 }
 
@@ -48,9 +50,11 @@ export function citationText(ref: string, source: any, loc: any) {
 export function noteView(nid: number) {
   const n = get("SELECT * FROM notes WHERE id=?", nid);
   if (!n) return null;
-  const claims = all("SELECT c.id, c.ref, c.title FROM note_claims nc JOIN claims c ON c.id=nc.claim_id WHERE nc.note_id=?", nid);
-  const evidence = all("SELECT e.id, e.ref FROM note_evidence ne JOIN evidence e ON e.id=ne.evidence_id WHERE ne.note_id=?", nid);
-  return { ...n, claims, evidence, fingerprint: hash({ t: n.title, b: n.body, s: n.status, ty: n.note_type, c: claims.map((c) => c.id), e: evidence.map((e) => e.id) }) };
+  const claims = all("SELECT c.id, c.ref, c.title, c.deleted_at FROM note_claims nc JOIN claims c ON c.id=nc.claim_id WHERE nc.note_id=?", nid);
+  const evidence = all("SELECT e.id, e.ref, e.deleted_at FROM note_evidence ne JOIN evidence e ON e.id=ne.evidence_id WHERE ne.note_id=?", nid);
+  // As for evidence: tags to items in the Trash count for the fingerprint but are not shown.
+  const live = (xs: any[]) => xs.filter((x) => !x.deleted_at).map(({ deleted_at, ...x }) => x);
+  return { ...n, claims: live(claims), evidence: live(evidence), fingerprint: hash({ t: n.title, b: n.body, s: n.status, ty: n.note_type, c: claims.map((c) => c.id), e: evidence.map((e) => e.id) }) };
 }
 
 export function reportView(rid: number) {
@@ -69,7 +73,7 @@ export function gatherClaimInputs(claimId: number) {
   const notes = noteIds.map(noteView);
   const evIds = new Set<number>(all("SELECT DISTINCT evidence_id FROM evidence_links WHERE claim_id=?", claimId).map((r) => r.evidence_id));
   for (const n of notes) for (const e of n!.evidence) evIds.add(e.id);
-  const evidence = [...evIds].sort((a, b) => a - b).map(evidenceView);
+  const evidence = [...evIds].sort((a, b) => a - b).map(evidenceView).filter(Boolean);
   const repIds = new Set<number>(evidence.filter((e) => e!.report_id).map((e) => e!.report_id));
   if (claim.amount_report_id) repIds.add(claim.amount_report_id);
   const reports = [...repIds].map(reportView);
@@ -140,7 +144,7 @@ const DRAFT_SCHEMA = {
   },
 };
 
-async function callClaude(instruction: string, materials: string, schema: any, system = SYSTEM) {
+export async function callClaude(instruction: string, materials: string, schema: any, system = SYSTEM) {
   const client = new Anthropic();
   const resp = await client.beta.messages.create({
     model: MODEL,
@@ -291,15 +295,21 @@ const FIND_SCHEMA = {
     properties: { page: { type: "integer" }, quote: { type: "string" }, why: { type: "string" }, relation: { type: "string", enum: ["supports", "contradicts", "context"] } } } } },
 };
 export type Suggestion = { page: number; start: number; end: number; extract: string; why: string; relation: string };
-type Page = { n: number; text: string };
+export type Page = { n: number; text: string };
 
 /** Finds where a quoted passage sits in the stored page text; quotes that do not match exactly are dropped. */
-function locate(pages: Page[], page: number, quote: string): Omit<Suggestion, "why" | "relation"> | null {
+export function locate(pages: Page[], page: number, quote: string): Omit<Suggestion, "why" | "relation"> | null {
   const q = quote.trim();
   if (q.length < 12) return null;
   for (const p of [...pages.filter((x) => x.n === page), ...pages.filter((x) => x.n !== page)]) {
     const i = p.text.indexOf(q);
     if (i >= 0) return { page: p.n, start: i, end: i + q.length, extract: q };
+  }
+  // The AI writes a quote on one line; the page may break it across lines (PDF line wraps).
+  const loose = new RegExp(q.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"));
+  for (const p of pages) {
+    const m = loose.exec(p.text);
+    if (m) return { page: p.n, start: m.index, end: m.index + m[0].length, extract: m[0] };
   }
   return null;
 }
@@ -331,4 +341,45 @@ export async function findPassages(claim: any, doc: { title: string; pages: Page
     if (at && !passages.some((p) => p.page === at.page && p.start === at.start)) passages.push({ ...at, why: x.why, relation: x.relation });
   }
   return { engine: MODEL, passages };
+}
+
+/* ------------------------------------------------------------------ claim suggestions */
+
+const CLAIMS_SYSTEM = `You help someone with no legal training work out what to claim in a dispute. You are given the case description, the claims they already have, and the text of their documents.
+Suggest the separate claims they could make: each is one thing they ask for (an amount of money, more time, or another outcome). Base every suggestion only on the documents; do not invent facts or amounts.
+Write each title in plain words (under 12 words). In "why", say in one or two plain sentences what in the documents supports it, naming the document. Do not repeat a claim they already have. Return at most 6, strongest first, or an empty list if the documents do not support any.`;
+const CLAIMS_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["claims"],
+  properties: { claims: { type: "array", items: { type: "object", additionalProperties: false, required: ["title", "remedy_type", "why"],
+    properties: { title: { type: "string" }, remedy_type: { type: "string", enum: ["financial", "non_financial", "both"] }, why: { type: "string" } } } } },
+};
+
+export async function suggestClaims(kase: { title: string; description?: string | null }, existing: string[], docs: { title: string; pages: Page[] }[]) {
+  if (!aiEnabled()) return { engine: "offline-template", claims: [] as any[] };
+  let budget = 180_000;
+  const parts: string[] = [];
+  for (const d of docs) {
+    const text = d.pages.map((p) => p.text).join("\n").slice(0, Math.max(0, budget));
+    if (!text) break;
+    budget -= text.length;
+    parts.push(`<document title="${d.title}">\n${text}\n</document>`);
+  }
+  const materials = `<case title="${kase.title}">${kase.description ?? ""}</case>\n<existing_claims>${existing.join("; ") || "none"}</existing_claims>\n${parts.join("\n")}`;
+  const out = await callClaude("Suggest the claims.", materials, CLAIMS_SCHEMA, CLAIMS_SYSTEM);
+  return { engine: MODEL, claims: (out.claims ?? []).slice(0, 6) };
+}
+
+/* ------------------------------------------------------------------ confirm step: argument suggestions */
+
+const ARGS_SCHEMA = { type: "object", additionalProperties: false, required: ["principal", "alternatives"],
+  properties: { principal: { type: "string" }, alternatives: { type: "array", items: { type: "string" } } } };
+
+/** Proposes the principal argument and fallbacks for the Confirm step; the person edits before confirming. */
+export async function suggestArguments(claimId: number) {
+  if (!aiEnabled()) throw new HttpError(409, "AI is not set up on this server. You can still write the arguments yourself.");
+  const inp = gatherClaimInputs(claimId);
+  if (!inp.evidence.length) throw new HttpError(409, "Link at least one evidence item to this claim first.");
+  const out = await callClaude(`For claim ${inp.claim.ref}, propose the principal argument (the single strongest reason the claim should succeed, 1-3 plain sentences citing evidence refs in square brackets) and up to 3 alternative arguments (fallback reasons if the principal one fails, one or two sentences each, citing evidence). Use only the materials. Do not repeat the principal argument as an alternative.`,
+    materialsBlock(inp), ARGS_SCHEMA);
+  return { engine: MODEL, principal: String(out.principal ?? ""), alternatives: (out.alternatives ?? []).slice(0, 3).map(String) };
 }

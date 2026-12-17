@@ -3,8 +3,10 @@ import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Butto
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask, useTrash } from "../shared";
 import { LinkEditor, type LinkDraft } from "./evidence";
+import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
+import { cat } from "./financial";
 import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Highlighter } from "../icons";
 
 const LEAD: Record<string, string> = {
@@ -28,11 +30,22 @@ export function Library() {
   useEffect(() => { if (url.get("import") === "1") { setImporting(true); setUrl({}, { replace: true }); } }, [url]);
   const qs = new URLSearchParams({ library: lib, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }).toString();
   const [docs, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/documents?${qs}`), [kase.id, qs]);
+  // A date filter drops documents that have no date: count them so the page can say so.
+  const undatedQs = new URLSearchParams({ library: lib, nodate: "1", ...Object.fromEntries(Object.entries(f).filter(([k, v]) => v && k !== "from" && k !== "to")) }).toString();
+  const [undated] = useLoad<any[]>(() => (f.from || f.to ? api(`/cases/${kase.id}/documents?${undatedQs}`) : Promise.resolve([])), [kase.id, undatedQs, !!(f.from || f.to)]);
+  const hiddenUndated = f.from || f.to ? undated?.length || 0 : 0;
   const nav = useNavigate();
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === "checkbox" ? (e.target.checked ? "1" : "") : e.target.value });
   useEffect(() => { setF({}); if (url.get("import") !== "1") setImporting(false); }, [lib]);
   const filtered = Object.values(f).some(Boolean);
   const write = canWrite(kase.role);
+  const ai = useAiOn();
+  const [aiFill, setAiFill] = useState(false);
+  // Six filters over a handful of rows is noise: search alone, the rest behind "More filters".
+  const [moreOpen, setMoreOpen] = useState(false);
+  const extra = ["from", "to", "party", "status", "claim", "important"].filter((k) => f[k]).length;
+  const missing = (docs || []).filter(missingDetails);
+  const noEvidence = (docs || []).find((d) => !d.evidence_count);
   return (
     <div className="pad">
       <PageHead icon={areaTile(lib!)} title={LIBS[lib]} lead={LEAD[lib]}>
@@ -41,6 +54,12 @@ export function Library() {
       {importing && <ImportForm lib={lib} docs={docs || []} onClose={() => setImporting(false)} onDone={() => { reload(); reloadCase(); }} />}
       <div className="filters">
         <SearchInput className="grow" placeholder="Search title and text" label="Search documents" value={f.q || ""} onChange={(q) => setF({ ...f, q })} />
+        <button type="button" className="secondary" aria-expanded={moreOpen || extra > 0} onClick={() => setMoreOpen(!moreOpen)}>More filters{extra > 0 && <span className="count-pill">{extra}</span>}</button>
+        {write && ai && missing.length > 0 && <button type="button" className="secondary" onClick={() => setAiFill(true)}>Fill in missing details with AI</button>}
+        {filtered && <button className="link" onClick={() => setF({})}>Clear filters</button>}
+      </div>
+      {aiFill && <LibraryDetailsAi docs={docs || []} onClose={() => setAiFill(false)} onDone={() => { setAiFill(false); reload(); reloadCase(); }} />}
+      {(moreOpen || extra > 0) && <div className="filters more">
         <DateRange from={f.from || ""} to={f.to || ""} labels={["Date from", "Date to"]} onChange={(from, to) => setF({ ...f, from, to })} />
         <input placeholder="Party" aria-label="Party" value={f.party || ""} onChange={set("party")} />
         <select aria-label="Review status" value={f.status || ""} onChange={set("status")}>
@@ -51,10 +70,11 @@ export function Library() {
           {kase.claims.map((c: any) => <option key={c.id} value={c.id}>{c.ref} {c.title}</option>)}
         </select>}
         <label className="inl chkbox"><input type="checkbox" checked={f.important === "1"} onChange={set("important")} /> Important only</label>
-        {filtered && <button className="link" onClick={() => setF({})}>Clear filters</button>}
-      </div>
+      </div>}
       <ErrorBox msg={loadErr || ""} />
       {docs && (docs.length > 0 || filtered) && <div className="resultcount">{docs.length} {docs.length === 1 ? "document" : "documents"}{filtered ? " match the filters" : ""}</div>}
+      {hiddenUndated > 0 && <div className="notice small row between gap wrap" role="status"><span><Alert size={14} /> {hiddenUndated === 1 ? "1 document has" : `${hiddenUndated} documents have`} no date, so the date filter hides {hiddenUndated === 1 ? "it" : "them"}.</span>
+        <button type="button" className="secondary sm" onClick={() => setF({ ...f, from: "", to: "" })}>Remove the date filter</button></div>}
       {docs && docs.length === 0 && !filtered ? (
         <EmptyState icon={areaTile(lib!, "lg")} title={`No documents in ${LIBS[lib]} yet`}
           action={write ? <button onClick={() => setImporting(true)}><Upload size={15} />Import documents</button> : undefined}>
@@ -62,14 +82,14 @@ export function Library() {
         </EmptyState>
       ) : (
         <table className="tbl">
-          <thead><tr><th className="iconcol"><span className="sr">Important</span></th><th>Document</th><th>Date</th><th>{lib === "correspondence" ? "From / to" : "Parties"}</th><th>Version</th><th>Review</th><th className="num">Evidence</th><th>Claims</th></tr></thead>
+          <thead><tr><th>Document</th><th>Date</th><th>{lib === "correspondence" ? "From / to" : "Parties"}</th><th>Version</th><th>Review</th><th className="num">Evidence</th><th>Claims</th></tr></thead>
           <tbody>
             {docs?.map((d) => (
               <tr key={d.id} className="clickrow" onClick={(e) => { if (!(e.target as HTMLElement).closest("a")) nav(`/cases/${kase.id}/documents/${d.id}`); }}>
-                <td className="iconcol">{d.important ? <Star filled className="star" aria-label="Important" /> : null}</td>
                 <td>
+                  {d.important ? <Star filled className="star inline-star" aria-label="Important" /> : null}
                   <Link className="strong" to={`/cases/${kase.id}/documents/${d.id}`}>{d.title}</Link>
-                  <div className="muted small">{d.parent_id ? "Attachment · " : ""}<span className="kind">{label(d.kind)}</span></div>
+                  <div className="muted small">{d.parent_id ? "Attachment · " : ""}<span className="kind">{label(d.kind)}</span>{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
                 </td>
                 <td className="nowrap">{fmtDate(d.doc_date) || <span className="muted">—</span>}</td>
                 <td className="small">{lib === "correspondence" ? <>{d.sender}<div className="muted">{d.recipients}</div></> : d.parties.join(", ") || <span className="muted">—</span>}</td>
@@ -79,10 +99,21 @@ export function Library() {
                 <td className="small nowrap">{d.claim_refs ? String(d.claim_refs).split(",").join(", ") : <span className="muted">—</span>}</td>
               </tr>
             ))}
-            {docs && !docs.length && <tr><td colSpan={8} className="muted">No documents match these filters. <button className="link" onClick={() => setF({})}>Clear filters</button></td></tr>}
-            {!docs && !loadErr && <tr><td colSpan={8} className="muted">Loading…</td></tr>}
+            {docs && !docs.length && <tr><td colSpan={7} className="muted">No documents match these filters. <button className="link" onClick={() => setF({})}>Clear filters</button></td></tr>}
+            {!docs && !loadErr && <tr><td colSpan={7} className="muted">Loading…</td></tr>}
           </tbody>
         </table>
+      )}
+      {docs && docs.length > 0 && !filtered && (
+        <div className="nexthint">
+          <span className="nextlabel">Next</span>
+          {lib === "financial" && docs.some((d) => d.kind === "csv")
+            ? <span>Add up these rows in <Link to={`/cases/${kase.id}/scenarios`}>Financial scenarios</Link>, or open a claim and use "Calculate the amount".</span>
+            : noEvidence
+            ? <span>Open <Link to={`/cases/${kase.id}/documents/${noEvidence.id}`}>{noEvidence.title}</Link> and select the passages that prove a point: each becomes an evidence item you can cite in a claim.</span>
+            : kase.claims.length ? <span>The evidence is marked. <Link to={`/cases/${kase.id}/claims`}>Go to the claims</Link> to draft and approve them.</span>
+            : <span>The evidence is marked. <Link to={`/cases/${kase.id}/claims`}>List the claims</Link>: one for each thing you are asking for.</span>}
+        </div>
       )}
     </div>
   );
@@ -126,6 +157,77 @@ function ImportForm({ lib, docs, onDone, onClose }: { lib: string; docs: any[]; 
   );
 }
 
+/* ------------------------------------------------------------------ add documents: one drop for every kind of file */
+
+// A first guess from the file itself; the person can change it, and the AI checks it after import.
+export function guessLibrary(f: File): string {
+  const n = f.name.toLowerCase(), ext = n.split(".").pop() || "";
+  if (ext === "eml") return "correspondence";
+  if (ext === "csv") return "financial";
+  if (["png", "jpg", "jpeg"].includes(ext)) return "reports";
+  if (/contract|agreement|schedule|amend|deed|subcontract|terms/.test(n)) return "contracts";
+  if (/invoice|statement|ledger|payment|receipt|claim_?\d/.test(n)) return "financial";
+  if (/report|minutes|survey|inspection|expert|photo|programme/.test(n)) return "reports";
+  if (/act|regulation|decision|judg|ruling|statute|code|guidance/.test(n)) return "legal";
+  return "correspondence";
+}
+const OK_EXT = /\.(eml|pdf|txt|csv|png|jpe?g)$/i;
+
+/** Drop any mix of files: each goes to the library it most likely belongs in; with AI on, the AI then checks the library, title, date and parties. */
+export function AddDocuments({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const { kase } = useCase();
+  const ai = useAiOn();
+  const toast = useToast();
+  const { busy, err, run } = useAction();
+  const [files, setFiles] = useState<{ f: File; lib: string }[]>([]);
+  const [fresh, setFresh] = useState<any[] | null>(null);
+  const bad = files.filter((x) => !OK_EXT.test(x.f.name));
+  const pick = (list: FileList | null) => setFiles([...(list || [])].map((f) => ({ f, lib: guessLibrary(f) })));
+  const submit = async () => {
+    const ids: number[] = [];
+    const ok = await run(async () => {
+      for (const lib of new Set(files.map((x) => x.lib))) {
+        const fd = new FormData(); fd.append("library", lib);
+        for (const x of files.filter((y) => y.lib === lib)) fd.append("files", x.f);
+        ids.push(...(await api(`/cases/${kase.id}/documents`, { body: fd })).ids);
+      }
+    });
+    if (!ok) { if (ids.length) onDone(); return; }
+    toast(`Imported ${ids.length} ${ids.length === 1 ? "document" : "documents"}.`);
+    onDone();
+    if (!ai) return onClose();
+    setFresh(await Promise.all(ids.map((id) => api(`/documents/${id}`))));
+  };
+  if (fresh) return <LibraryDetailsAi fresh docs={fresh} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;
+  return (
+    <Modal size="lg" title="Add documents" busy={!!busy} onClose={onClose}
+      description={<>Drop everything you have: emails (.eml), contracts and letters (PDF or text), reports and photos, and the ledger (CSV). Up to 50 MB per file.{ai && " After import the AI checks where each belongs and fills in the title, date and parties; you confirm."}</>}
+      onSubmit={(e) => { e.preventDefault(); submit(); }}
+      footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length || bad.length > 0}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
+      <ErrorBox msg={err} />
+      <label className={`dropzone ${files.length ? "has-files" : ""}`}>
+        <Upload size={20} />
+        <span className="dz-main">{files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} selected` : "Choose files or drop them here"}</span>
+        <span className="dz-sub">{files.length ? "Click to choose again" : "Any mix of files at once."}</span>
+        <input type="file" multiple accept=".eml,.pdf,.txt,.csv,.png,.jpg,.jpeg" onChange={(e) => pick(e.target.files)} />
+      </label>
+      {files.length > 0 && <ul className="droplist">
+        {files.map((x, i) => (
+          <li key={i}>
+            <span className="dl-name">{x.f.name}</span>
+            {OK_EXT.test(x.f.name)
+              ? <select aria-label={`Library for ${x.f.name}`} value={x.lib} onChange={(e) => setFiles(files.map((y, j) => j === i ? { ...y, lib: e.target.value } : y))}>
+                  {Object.entries(LIBS).filter(([k]) => k !== "strategy").map(([k, v]) => <option key={k} value={k}>{v as string}</option>)}
+                </select>
+              : <span className="warn-text small">This type cannot be read: save it as PDF.</span>}
+            <button type="button" className="iconbtn sm" aria-label={`Remove ${x.f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}><X size={14} /></button>
+          </li>
+        ))}
+      </ul>}
+    </Modal>
+  );
+}
+
 /* ------------------------------------------------------------------ document viewer + evidence extraction */
 
 type Sel = { page: number; start: number; end: number; extract: string; page_label: string };
@@ -149,6 +251,15 @@ export function DocumentView() {
   const [links, setLinks] = useState<LinkDraft[]>([]);
   const [err, setErr] = useState("");
   const write = canWrite(kase.role);
+  const ai = useAiOn() && write;
+  const nav = useNavigate();
+  const trash = useTrash();
+  const del = async () => {
+    const n = doc.evidence.length;
+    const body = <>All {doc.versions.length > 1 ? `${doc.versions.length} versions` : "versions"} and attachments go too{n ? <>, with the {n} evidence {n === 1 ? "item" : "items"} taken from it</> : null}. You can restore it from the Trash of this case.</>;
+    if (await trash(`/documents/${doc.id}`, "this document", body)) { reloadCase(); nav(`/cases/${kase.id}/library/${doc.library}`); }
+  };
+  const [aiOpen, setAiOpen] = useState<"" | "details" | "rows">("");
   const viewer = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -195,8 +306,22 @@ export function DocumentView() {
       <div className="docpane">
         <Link className="backlink" to={`/cases/${kase.id}/library/${doc.library}`}><ArrowLeft size={14} />{LIBS[doc.library]}</Link>
         <div className="pagetitle">
-          <div><h1>{doc.title}</h1><p className="muted">{label(doc.kind)}{doc.parent_id ? " attachment" : ""} · {doc.version_label}{doc.versions.length > 1 ? ` of ${doc.versions.length} versions` : ""}</p></div>
-          <a className="btn secondary" href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer"><External size={14} />Open original</a>
+          <div>
+            <h1>{doc.title}{missingDetails(doc) && <span className="missing-tag">Details missing</span>}</h1>
+            <p className="muted">{label(doc.kind)}{doc.parent_id ? " attachment" : ""} · {doc.version_label}{doc.versions.length > 1 ? ` of ${doc.versions.length} versions` : ""}</p>
+          </div>
+          <div className="row gap wrap doc-actions">
+            {ai && write && doc.kind !== "image" && doc.kind !== "csv" && <button className="secondary" onClick={() => setAiOpen("details")}>Fill in details with AI</button>}
+            {ai && write && doc.kind === "csv" && doc.transactions.length > 0 && <button className="secondary" onClick={() => setAiOpen("rows")}>Sort the rows with AI</button>}
+            <button disabled={!write} className="secondary" aria-pressed={!!doc.important} onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important" : "Mark as important"}</button>
+            <label className="inl">Review<Help>Track your own reading: Unreviewed, In review, or Reviewed. Home lists documents not yet reviewed.</Help>
+              <select disabled={!write} value={doc.review_status} onChange={(e) => patch({ review_status: e.target.value })}>
+                <option value="unreviewed">Unreviewed</option><option value="in_review">In review</option><option value="reviewed">Reviewed</option>
+              </select>
+            </label>
+            <a className="btn secondary" href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer"><External size={14} />Open original</a>
+            {write && <button className="secondary del" onClick={del}>Delete</button>}
+          </div>
         </div>
         {latest.id !== doc.id && <div className="notice small"><Alert size={14} /> You are viewing an older version. <Link to={`/cases/${kase.id}/documents/${latest.id}`}>Open the latest version ({latest.version_label})</Link></div>}
         <dl className="dl meta">
@@ -208,16 +333,9 @@ export function DocumentView() {
           {doc.attachments.length > 0 && <><dt>Attachments</dt><dd className="stack">{doc.attachments.map((a: any) => <Link key={a.id} to={`/cases/${kase.id}/documents/${a.id}`}>{a.title}</Link>)}</dd></>}
         </dl>
 
-        {/* Marking important and review status are separate controls */}
-        <div className="actions">
-          <button disabled={!write} className={doc.important ? "" : "secondary"} aria-pressed={!!doc.important} onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important" : "Mark as important"}</button>
-          <label className="inl">Review status<Help>Track your own reading: Unreviewed, In review, or Reviewed. Home lists documents not yet reviewed.</Help>
-            <select disabled={!write} value={doc.review_status} onChange={(e) => patch({ review_status: e.target.value })}>
-              <option value="unreviewed">Unreviewed</option><option value="in_review">In review</option><option value="reviewed">Reviewed</option>
-            </select>
-          </label>
-        </div>
-        {write && doc.kind !== "image" && doc.kind !== "csv" && !sel && !claimTask(kase.id) && (
+        {aiOpen === "details" && <DocDetailsAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
+        {aiOpen === "rows" && <CategoriesAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
+        {write && doc.kind !== "image" && doc.kind !== "csv" && !sel && !claimTask(kase.id) && !doc.evidence.length && (
           <div className="howto" role="note">
             <Highlighter size={18} />
             <div><b>To save evidence, select the passage with your mouse</b>, or use <b>Find passages automatically</b> in the panel to let the AI point them out for a claim.</div>
@@ -237,7 +355,7 @@ export function DocumentView() {
               const ev = doc.evidence.find((e: any) => e.location.row === t.row_no);
               return (
                 <tr key={t.id} id={ev ? `ev-${ev.id}` : undefined} className={ev ? "hl-row" : ""}>
-                  <td>{t.row_no}</td><td>{t.tx_date}</td><td>{t.reference}</td><td>{t.description}</td><td>{t.category}</td><td className="num">{money(t.amount)}</td>
+                  <td>{t.row_no}</td><td>{t.tx_date}</td><td>{t.reference}</td><td>{t.description}</td><td>{cat(t.category)}</td><td className="num">{money(t.amount)}</td>
                   <td>{ev ? <span className="evtag">{ev.ref}</span> : write && <button className="link" onClick={() => setSel({ page: 1, start: 0, end: 0, extract: `${t.tx_date} | ${t.reference} | ${t.description} | ${t.category} | ${t.amount.toFixed(2)}`, page_label: `Row ${t.row_no}`, row: t.row_no } as any)}>Extract row</button>}</td>
                 </tr>);
             })}</tbody>
@@ -311,7 +429,7 @@ function PageText({ page, evidence }: { page: any; evidence: any[] }) {
 }
 
 export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () => void; compact?: boolean }) {
-  const { kase } = useCase();
+  const { kase, reload: reloadCase } = useCase();
   const [adding, setAdding] = useState<LinkDraft[]>([]);
   const { busy, err, run } = useAction();
   const write = canWrite(kase.role);
@@ -319,6 +437,8 @@ export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () =>
   const delLink = async (l: any) => { if (await confirm({ title: `Remove the link from ${e.ref} to ${l.claim_ref}?`, body: "The evidence item stays in the register; only this link is removed.", confirmLabel: "Remove link", tone: "danger" })) run(async () => { await api(`/links/${l.id}`, { method: "DELETE" }); onChange(); }); };
   const setRel = (id: number, relation: string) => run(async () => { await api(`/links/${id}`, { method: "PATCH", body: { relation } }); onChange(); });
   const ready = adding.filter((x) => x.claim_id);
+  const trash = useTrash();
+  const del = async () => { if (await trash(`/evidence/${e.id}`, `evidence ${e.ref}`, `${e.ref} and its links to claims leave the register and the claims. You can restore it from the Trash of this case.`)) { onChange(); reloadCase(); } };
   return (
     <div className="card ev" id={compact ? undefined : `card-ev-${e.id}`}>
       <div className="row between gap"><Citation e={e} /><span className="kind">{label(e.kind)}</span></div>
@@ -330,10 +450,14 @@ export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () =>
           <div key={l.id} className="lnk">
             <Link to={`/cases/${kase.id}/claims/${l.claim_id}`} className="strong">{l.claim_ref}</Link>
             {write ? <select aria-label={`Relation to ${l.claim_ref}`} className={`rel ${l.relation}`} value={l.relation} onChange={(x) => setRel(l.id, x.target.value)}><option value="supports">Supports</option><option value="contradicts">Contradicts</option><option value="context">Context</option></select> : <span className={`rel ${l.relation}`}>{label(l.relation)}</span>}
-            <span className="grow">{l.point}</span>
+            <span className="grow" />
             {write && <button className="iconbtn sm" onClick={() => delLink(l)} title="Remove link" aria-label={`Remove link to ${l.claim_ref}`}><X size={14} /></button>}
           </div>
-        ))}
+        )).flatMap((row: any, i: number) => {
+          // The link's note is shown only when it says something the explanation above does not.
+          const l = e.links[i], note = (l.point || "").trim();
+          return note && note !== (e.explanation || "").trim() ? [row, <div key={`n${l.id}`} className="lnk-note small">{note}</div>] : [row];
+        })}
       </div>}
       <ErrorBox msg={err} />
       {write && (adding.length ? (
@@ -344,7 +468,7 @@ export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () =>
             <button className="secondary" onClick={() => setAdding([])}>Cancel</button>
           </div>
         </div>
-      ) : kase.claims.length > 0 && <button className="link small addbtn" onClick={() => setAdding([{ claim_id: 0, point: "", relation: "supports" }])}><Plus size={13} />Link to a claim</button>)}
+      ) : <div className="row between ev-foot">{kase.claims.length > 0 ? <button className="link small addbtn" onClick={() => setAdding([{ claim_id: 0, point: "", relation: "supports" }])}><Plus size={13} />Link to a claim</button> : <span />}<button className="link small danger" aria-label={`Delete evidence ${e.ref}`} onClick={del}>Delete</button></div>)}
     </div>
   );
 }

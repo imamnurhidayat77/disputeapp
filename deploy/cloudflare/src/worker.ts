@@ -30,6 +30,10 @@ async function filesGateway(req: Request, env: Env, _ctx: OutboundHandlerContext
     await env.FILES.put(key, req.body);
     return new Response(null, { status: 204 });
   }
+  if (req.method === "DELETE") {
+    await env.FILES.delete(key);
+    return new Response(null, { status: 204 });
+  }
   if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
   const obj = await env.FILES.get(key);
   return obj ? new Response(obj.body) : new Response("Not found", { status: 404 });

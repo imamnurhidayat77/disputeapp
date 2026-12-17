@@ -4,14 +4,17 @@ import { useConfirm, Modal, Button, Field, Input, Select, Textarea, useToast, Da
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, money, label, fmtDate, fmtDateTime } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, startClaimTask } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, startClaimTask, useTrash } from "../shared";
 import { EvidenceCard, Citation } from "./library";
 import { guess, cat } from "./financial";
+import { useAiOn } from "../assist";
 import { Alert, Plus, ArrowLeft, Check, ChevronRight } from "../icons";
 
 export function Claims() {
   const { kase, reload: reloadCase } = useCase();
-  const [claims, , loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/claims`), [kase.id]);
+  const [claims, reloadClaims, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/claims`), [kase.id]);
+  const [suggesting, setSuggesting] = useState(false);
+  const hasDocs = ["contracts", "correspondence", "reports", "legal"].some((l) => kase.counts[l]);
   const [qs, setQs] = useSearchParams();
   const [creating, setCreating] = useState(qs.get("new") === "1");
   useEffect(() => { if (qs.get("new") === "1") { setCreating(true); setQs({}, { replace: true }); } }, [qs]);
@@ -23,8 +26,9 @@ export function Claims() {
   return (
     <div className="pad">
       <PageHead icon={areaTile("claims")} title="Claims" lead="A claim is one thing you ask for, such as unpaid invoices or more time. Fill in its four parts yourself or let AI draft them from your evidence, then approve it. Only approved claims go into the dispute pack.">
-        {write && <button onClick={() => setCreating(true)}><Plus size={15} />New claim</button>}
+        {write && <span className="row gap">{hasDocs && <button className="secondary" onClick={() => setSuggesting(true)}>Suggest claims with AI</button>}<button onClick={() => setCreating(true)}><Plus size={15} />New claim</button></span>}
       </PageHead>
+      {suggesting && <SuggestClaimsModal caseId={kase.id} onClose={() => setSuggesting(false)} onDone={() => { setSuggesting(false); reloadClaims(); reloadCase(); }} />}
       {creating && (
         <Modal title="New claim" description="Start with a title. You add the amount, summary, detail and evidence on the claim page." busy={!!busy} onClose={() => setCreating(false)}
           onSubmit={async () => { let id = 0; if (await run(async () => { id = (await api(`/cases/${kase.id}/claims`, { body: f })).id; })) { reloadCase(); nav(`/cases/${kase.id}/claims/${id}`); } }}
@@ -39,7 +43,7 @@ export function Claims() {
       )}
       <ErrorBox msg={loadErr || ""} />
       {claims && claims.length === 0 && !creating ? (
-        <div className="empty"><b>No claims yet.</b><div>Create the claims you expect to make. Evidence and strategy notes can then be linked to them.</div></div>
+        <div className="empty"><b>No claims yet.</b><div>{write && hasDocs ? <>Not sure what to claim? <button className="link" onClick={() => setSuggesting(true)}>Let the AI read your documents and suggest claims</button>, or create one yourself with New claim.</> : "Create the claims you expect to make. Evidence and strategy notes can then be linked to them."}</div></div>
       ) : (
         <table className="tbl">
           <thead><tr><th>Ref</th><th>Claim</th><th>Asking for</th><th className="num">Amount</th><th>Overlap</th><th className="num">Evidence</th><th>Status</th></tr></thead>
@@ -91,11 +95,16 @@ export function ClaimBuilder() {
   const { id } = useParams();
   const { kase, reload: reloadCase } = useCase();
   const [c, reload, loadErr] = useLoad<any>(() => api(`/claims/${id}`), [id]);
+  const trash = useTrash();
+  const del = async () => { if (await trash(`/claims/${c.id}`, `claim ${c.ref}`, `${c.ref} leaves the claims list, the To check list and the next dispute pack. Its evidence stays in the register. You can restore it from the Trash of this case.`)) { reloadCase(); nav(`/cases/${kase.id}/claims`); } };
   // ?tab=ai: coming back from gathering material lands on the AI drafting tab.
   const startTab = () => (new URLSearchParams(location.search).get("tab") === "ai" ? "ai" : "claim");
   const [tab, setTab] = useState(startTab);
-  const [finding, setFinding] = useState(false);
-  useEffect(() => setTab(startTab()), [id]);
+  // ?calc=1 and ?find=1 (from the case overview) open "Calculate the amount" or "Find evidence" straight away.
+  const wants = (k: string) => new URLSearchParams(location.search).get(k) === "1";
+  const [finding, setFinding] = useState(() => wants("find"));
+  const [calcing, setCalcing] = useState(() => wants("calc"));
+  useEffect(() => { setTab(startTab()); setCalcing(wants("calc")); setFinding(wants("find")); }, [id]);
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
   if (!c) return <div className="pad muted">Loading…</div>;
   const refresh = () => { reload(); reloadCase(); };
@@ -122,7 +131,7 @@ export function ClaimBuilder() {
     : !c.evidence.length ? (hasDocs
       ? { text: `No evidence for ${c.ref} yet. Let the AI read your documents and point out the parts that prove it; you tick the ones to keep.`, cta: "Find evidence with AI", go: () => { goTo("ai", "Material"); setFinding(true); } }
       : { text: `No documents yet. Import the contract or correspondence first, then the AI can find the evidence for ${c.ref}.`, cta: "Import documents", go: () => nav(`/cases/${kase.id}/library/${firstLib}?import=1`) })
-    : !summarised && !c.summary ? { text: "Start by letting AI summarise the evidence and notes linked to this claim, or write the sections yourself on the Claim tab.", cta: "Summarise with AI", go: () => goTo("ai", "Step 1") }
+    : !summarised && !c.summary ? { text: `${c.ref} has evidence. Let the AI write the draft for you to check, or write the sections yourself on the Claim tab.`, cta: "Write the draft with AI", go: () => goTo("ai", "Let AI write") }
     : summarised && !c.confirm_run ? { text: "Check what the AI summarised and confirm which evidence, notes and report the draft may use.", cta: "Confirm the inputs", go: () => goTo("ai", "Step 2") }
     : c.confirm_run && !c.draft_run ? { text: "Inputs are confirmed. Let AI draft the four sections.", cta: "Draft the claim", go: () => goTo("ai", "Step 3") }
     : { text: "Read the amount, summary, detail and evidence on the Claim tab, adjust anything, then approve.", cta: "Review and approve", go: () => { goTo("claim"); setTimeout(() => document.querySelector(".sticky-actions")?.scrollIntoView({ behavior: "smooth", block: "end" }), 60); } };
@@ -141,6 +150,8 @@ export function ClaimBuilder() {
             {c.versions.length > 0 && <span>· approved version {c.versions[0].version_no}</span>}
           </p>
         </div>
+        {/* An approved claim keeps its record: only claims never approved can go to the Trash (the server enforces this). */}
+        {write && !c.versions.length && <button className="secondary del" onClick={del}>Delete</button>}
       </div>
       <ol className="stepper" aria-label="Claim progress">
         {steps.map(([t, done]) => <li key={t} className={done ? "done" : ""}>{done && <Check size={13} />}{t}</li>)}
@@ -170,8 +181,8 @@ export function ClaimBuilder() {
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)}>{l}</button>
         ))}
       </div>
-      {tab === "claim" && <ClaimForm c={c} onSaved={refresh} goAi={() => setTab("ai")} />}
-      {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} />}
+      {tab === "claim" && <ClaimForm c={c} onSaved={refresh} goAi={() => setTab("ai")} approveMain={!next || next.cta === "Review and approve"} />}
+      {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} />}
       {tab === "inputs" && (
         <div className="grid2 top">
           <div><div className="h3">Linked evidence</div>{c.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={refresh} />)}{!c.evidence.length && <div className="empty small">No evidence linked yet. Extract passages from documents (or results from financial reports) and link them to {c.ref}.</div>}</div>
@@ -195,7 +206,7 @@ export function ClaimBuilder() {
   );
 }
 
-function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: () => void }) {
+function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => void; goAi: () => void; approveMain: boolean }) {
   const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
@@ -282,7 +293,8 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
         <div className="sticky-actions">
           <div className="row gap">
             <button className="secondary" disabled={busy || !dirty} onClick={save}>{busy ? "Saving…" : "Save changes"}</button>
-            <button disabled={busy} onClick={approve}><Check size={15} />{c.versions.length ? "Approve new version" : "Approve claim"}</button>
+            {/* Yellow only when approving is the next step; otherwise the Next step button above is the main action. */}
+            <button className={approveMain ? "" : "secondary"} disabled={busy} onClick={approve}><Check size={15} />{c.versions.length ? "Approve new version" : "Approve claim"}</button>
             <span className="small" role="status">{dirty ? <span className="warn-text">Unsaved changes</span> : msg}</span>
           </div>
           <ErrorBox msg={err} />
@@ -295,11 +307,11 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
 /** What the AI will read for this claim, with a way to add each kind. Summarise needs at least one evidence item. */
 /** What the AI will read for this claim. Linking evidence and writing a note happen here in a modal;
  *  marking a new passage and running a calculation need their own pages, so those buttons say where they go. */
-function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding, setFinding }: { c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean; onChange: () => void; finding: boolean; setFinding: (v: boolean) => void }) {
+function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding, setFinding, calcing, setCalcing }: { calcing: boolean; setCalcing: (v: boolean) => void; c: any; caseId: number; firstLib: string; caseEvidence: number; write: boolean; onChange: () => void; finding: boolean; setFinding: (v: boolean) => void }) {
   const [opened, setOpen] = useState<"" | "evidence" | "note" | "find" | "calc">("");
   // The Next step button can open the finder from outside this box.
-  const open = finding ? "find" : opened;
-  const close = () => { setOpen(""); setFinding(false); };
+  const open = finding ? "find" : calcing ? "calc" : opened;
+  const close = () => { setOpen(""); setFinding(false); setCalcing(false); };
   const financial = c.remedy_type !== "non_financial";
   const canLink = caseEvidence > c.evidence.length;
   const task = () => startClaimTask({ caseId, claimId: c.id, ref: c.ref, title: c.title });
@@ -339,6 +351,7 @@ function Materials({ c, caseId, firstLib, caseEvidence, write, onChange, finding
 }
 
 /** AI reads every document in the case for this claim; the user ticks the passages to keep and they are saved as evidence linked to the claim. */
+
 function FindEvidenceModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [res, setRes] = useState<any>(null);
@@ -381,6 +394,44 @@ function FindEvidenceModal({ c, caseId, onClose, onDone }: { c: any; caseId: num
         </fieldset>
       ))}
       {res?.engine === "offline-template" && total > 0 && <div className="small muted">Found by matching words, because AI is not set up. Check each one carefully.</div>}
+    </Modal>
+  );
+}
+
+/** AI reads the case documents and suggests claims; the user ticks which to create. */
+function SuggestClaimsModal({ caseId, onClose, onDone }: { caseId: number; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [res, setRes] = useState<any>(null);
+  const [pick, setPick] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    api(`/cases/${caseId}/suggest-claims`, { method: "POST" })
+      .then((r) => { setRes(r); setPick(r.claims.map((_: any, i: number) => i)); })
+      .catch((x) => setErr(x.message));
+  }, [caseId]);
+  const save = async () => {
+    setBusy(true); setErr("");
+    let n = 0;
+    try {
+      for (const i of pick) { const s = res.claims[i]; await api(`/cases/${caseId}/claims`, { body: { title: s.title, remedy_type: s.remedy_type } }); n++; }
+      toast(`${n} ${n === 1 ? "claim" : "claims"} added. Open each one to find its evidence and draft it.`); onDone();
+    } catch (x: any) { setErr(n ? `${n} added, then: ${x.message}` : x.message); setBusy(false); if (n) onDone(); }
+  };
+  const offline = res?.engine === "offline-template";
+  return (
+    <Modal title="Suggested claims" description={res ? (offline ? "" : `Read ${res.documents} ${res.documents === 1 ? "document" : "documents"}. Untick anything you do not want to claim, then add the rest.`) : "The AI is reading your documents. This takes a few seconds."} size="lg" busy={busy} onClose={onClose} onSubmit={save}
+      footer={<><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button>{res?.claims.length > 0 && <Button type="submit" loading={busy} disabled={!pick.length}>Add {pick.length} {pick.length === 1 ? "claim" : "claims"}</Button>}</>}>
+      <ErrorBox msg={err} />
+      {!res && !err && <div className="finding" role="status"><span className="spinner" aria-hidden="true" />Reading the documents…</div>}
+      {offline && <div className="empty small">AI is not set up on this server, so it cannot suggest claims. Create them yourself with New claim.</div>}
+      {res && !offline && !res.claims.length && <div className="empty small">The documents do not point to any new claim. You can still create one yourself with New claim.</div>}
+      {res?.claims.length > 0 && <fieldset className="pick-list"><legend>Claims you could make</legend>
+        {res.claims.map((s: any, i: number) => (
+          <label key={i} className="chk"><input type="checkbox" checked={pick.includes(i)} onChange={() => setPick(pick.includes(i) ? pick.filter((x) => x !== i) : [...pick, i])} />
+            <span><span className="pick-quote"><b>{s.title}</b> <span className="muted small">· {label(s.remedy_type)}</span></span><span className="pick-extract">{s.why}</span></span></label>
+        ))}
+      </fieldset>}
     </Modal>
   );
 }
@@ -519,7 +570,7 @@ function NoteModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
   );
 }
 
-function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding }: { c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
+function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding, calcing, setCalcing }: { calcing: boolean; setCalcing: (v: boolean) => void; c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
   const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
@@ -546,17 +597,31 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
     try { await api(`/claims/${c.id}/${stage}`, { method: "POST", body }); onChange(); } catch (e: any) { setErr(e.message); }
     setBusy("");
   };
+  const ai = useAiOn();
+  const [argsBusy, setArgsBusy] = useState(false);
+  const suggestArgs = async () => {
+    setArgsBusy(true); setErr("");
+    try { const r = await api(`/claims/${c.id}/ai-arguments`, { method: "POST" }); setConf((x: any) => ({ ...x, principal: r.principal, alternatives: r.alternatives.join("\n") })); }
+    catch (x: any) { setErr(x.message); }
+    setArgsBusy(false);
+  };
   const toggle = (k: string, id: number) => setConf({ ...conf, [k]: conf[k].includes(id) ? conf[k].filter((x: number) => x !== id) : [...conf[k], id] });
+  // After the AI summary the page moves to Confirm: a person chooses what the draft may use (the brief), then writes it in step 3.
+  const toConfirm = () => setTimeout(() => document.getElementById("step-confirm")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  useEffect(() => { if (new URLSearchParams(location.search).get("step") === "confirm") toConfirm(); }, []);
+  // Move once the new summary has loaded, not when the request returns (the page re-renders with it).
+  const [jumpFrom, setJumpFrom] = useState<number | null>(null);
+  useEffect(() => { if (jumpFrom !== null && (c.summary_run?.id ?? 0) !== jumpFrom) { setJumpFrom(null); toConfirm(); } }, [c.summary_run?.id]);
   if (!conf) return null;
   const rep = c.reports.find((r: any) => r.id === Number(conf.amount_report_id));
   const d = c.draft_run;
   return (
     <div className="flow">
       <ErrorBox msg={err} />
-      <p className="muted">Three steps. The AI only uses what you confirm in step 2, cites every factual statement and flags anything it cannot support. You review and approve the result on the Claim tab.</p>
-      <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} finding={finding} setFinding={setFinding} />
+      <p className="muted">Gather the material, then go through Summarise, Confirm and Draft. The AI uses only the material you confirm, cites every fact and flags what it cannot prove. You read and approve the result on the Claim tab.</p>
+      <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} />
       <section className={`card ${c.evidence.length ? "" : "disabled"}`}>
-        <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => go("summarise")}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Generate notes-and-evidence summary"}</button>}</div>
+        <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Summarise with AI"}</button>}</div>
         <div className="small muted">Reads the strategy notes tagged to {c.ref} (and whole-dispute notes) and the evidence linked to it.</div>
         {s && !summarised && <div className="notice small mt"><Alert /> This summary was made without evidence, so it has nothing to cite. {c.evidence.length ? "Summarise again to use the evidence now linked." : "Link evidence above, then summarise again."}</div>}
         {summarised && <>
@@ -573,11 +638,13 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
         </>}
       </section>
 
-      <section className={`card ${summarised ? "" : "disabled"}`}>
+      <section id="step-confirm" className={`card ${summarised ? "" : "disabled"}`}>
         <div className="h3">Step 2 · Confirm<Help>Check and adjust what the AI summarised: the position, the arguments, and which evidence, notes and report it may use. The draft in step 3 uses only what you confirm here.</Help></div>
         <div className="small muted">Edit the summary, choose the principal and any alternative argument, and approve the exact notes, evidence and report versions the draft may use.</div>
         {c.changes_since_confirm.length > 0 && <div className="notice small"><Alert /> Since your last confirmation: {c.changes_since_confirm.join(" ")}</div>}
         <label className="block">Confirmed summary<textarea disabled={!write} rows={4} value={conf.summary} onChange={(e) => setConf({ ...conf, summary: e.target.value })} /></label>
+        {write && ai && summarised && <div className="row between gap wrap ai-find"><span className="small">Not sure how to argue it? The AI can propose the main argument and fallbacks from the evidence. You edit them before confirming.</span>
+          <button type="button" className="secondary sm" disabled={argsBusy} onClick={async () => { if ((conf.principal || conf.alternatives) && !(await confirm({ title: "Replace your arguments?", body: "The AI's suggestion replaces what is in Principal argument and Alternative arguments.", confirmLabel: "Replace" }))) return; suggestArgs(); }}>{argsBusy ? "Thinking…" : "Suggest arguments with AI"}</button></div>}
         <label className="block">Principal argument<span className="muted small"> · the main reason the claim should succeed</span><textarea disabled={!write} rows={2} placeholder="e.g. The amounts became due under clause 14 because no payment schedule was issued in time." value={conf.principal} onChange={(e) => setConf({ ...conf, principal: e.target.value })} /></label>
         <div className="row gap wrap small">{c.notes.filter((n: any) => n.note_type === "argument").map((n: any) => <button key={n.id} type="button" className="link" onClick={() => setConf({ ...conf, principal: n.body })}>Use note: {n.title}</button>)}</div>
         <label className="block">Alternative arguments<span className="muted small"> · optional, one per line: fallback reasons if the main one fails</span><textarea disabled={!write} rows={2} value={conf.alternatives} onChange={(e) => setConf({ ...conf, alternatives: e.target.value })} /></label>

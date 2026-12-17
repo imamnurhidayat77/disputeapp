@@ -4,6 +4,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { api, fileUrl, money, label, fmtDateTime } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
+import { useAiOn, PackCheck, ExecSummary } from "../assist";
 import { Download, FileText, Check } from "../icons";
 
 const ORDER = ["Cover and executive summary", "Claim schedule", "Detailed claims (four sections each)", "Evidence index and exhibits", "Traceability appendix"];
@@ -18,6 +19,7 @@ export function Packs() {
   const pending = claims?.filter((c) => c.status !== "approved") || [];
   const total = approved.filter((c) => c.relation_type === "independent").reduce((n, c) => n + (c.amount || 0), 0);
   const next = (packs?.[0]?.version_no || 0) + 1;
+  const ai = useAiOn();
   const issue = async () => {
     if (!(await confirm({ title: `Issue dispute pack version ${next}?`, body: `It will include ${approved.length} approved ${approved.length === 1 ? "claim" : "claims"}. A Word file for review and a PDF for issue are generated and kept as a dated version.`, confirmLabel: `Issue version ${next}` }))) return;
     run(async () => { await api(`/cases/${kase.id}/packs`, { method: "POST" }); reload(); reloadCase(); });
@@ -35,6 +37,7 @@ export function Packs() {
             <div className="packtotal"><span className="muted small">Total claimed</span>{total > 0 || !approved.some((c) => c.amount) ? <b>{money(total)}</b> : <span className="small muted">Not added up yet: the approved claims overlap another claim, so their amounts only count once that claim is approved.</span>}</div>
           </>}
           {claims && !approved.length && <div className="empty small">No approved claims yet. Approve at least one claim in <Link to={`/cases/${kase.id}/claims`}>Claims</Link> to issue a pack.</div>}
+          {ai && approved.length > 0 && <PackCheck caseId={kase.id} claims={claims!} />}
           {pending.length > 0 && <div className="notice small">Not included because they are not approved: {pending.map((c, i) => <React.Fragment key={c.id}>{i ? ", " : ""}<Link to={`/cases/${kase.id}/claims/${c.id}`}>{c.ref}</Link></React.Fragment>)}</div>}
           {canWrite(kase.role) && <button className="mt" disabled={busy || !approved.length} onClick={issue}>{busy ? "Generating Word and PDF…" : `Issue pack version ${next}`}</button>}
           <ErrorBox msg={err} />
@@ -44,6 +47,7 @@ export function Packs() {
           <ol className="steps">{ORDER.map((x) => <li key={x}>{x}</li>)}</ol>
         </div>
       </div>
+      {claims && approved.length > 0 && <ExecSummary kase={kase} ai={ai && canWrite(kase.role)} write={canWrite(kase.role)} onSaved={reloadCase} />}
       <div className="h3 mt">Issued versions</div>
       {packs && !packs.length ? <div className="empty">Nothing issued yet.</div> : (
         <table className="tbl">

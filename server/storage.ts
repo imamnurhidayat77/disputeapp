@@ -39,6 +39,15 @@ export async function saveBlob(key: string, data: Buffer) {
   if (!res.ok) throw new Error(`storage upload failed (${res.status})`);
 }
 
+/** Removes a stored file for good (Delete forever in the Trash). A file that is already gone is not an error. */
+export async function deleteBlob(key: string) {
+  const file = diskPath(key);
+  fs.rmSync(file, { force: true });
+  if (!REMOTE) return;
+  const res = await fetch(remoteUrl(key), { method: "DELETE" });
+  if (!res.ok && res.status !== 404) throw new Error(`storage delete failed (${res.status})`);
+}
+
 /** A path on this machine for tools that need a real file (pdftotext, pdftoppm). Null when the file is missing. */
 export async function localPath(key: string): Promise<string | null> {
   const file = diskPath(key);

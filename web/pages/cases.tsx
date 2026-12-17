@@ -1,16 +1,27 @@
-import { areaTile, AREAS } from "../areas";
-import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select, AvatarStack, Avatar } from "../ui";
-import { api, money, fmtDate, LIBS } from "../api";
+import { areaTile } from "../areas";
+import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select, Avatar, useToast } from "../ui";
+import { api, money, fmtDate, fmtDateTime, LIBS } from "../api";
 import React, { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { useLoad, useCase, MeCtx, canWrite, PageHead } from "../shared";
-import { Plus, Pencil, Check } from "../icons";
+import { useLoad, useCase, MeCtx, canWrite, PageHead, useTrash } from "../shared";
+import { useAiOn, EventsAi } from "../assist";
+import { AddDocuments } from "./library";
+import { PrepareCase } from "../prepare";
+import { TodoList } from "../todo";
+import { Tour, tourSeen } from "../tour";
+import { Plus, Pencil, Check, Upload, Sparkle } from "../icons";
 
 export const ACTION: Record<string, string> = {
   "case.create": "created the case", "case.update": "edited case details", "member.set": "changed case access", "document.import": "imported a document",
-  "document.update": "updated a document", "evidence.create": "extracted evidence", "report.run": "ran a financial scenario", "ai.summarise": "summarised a claim", "ai.find_passages": "searched a document for evidence",
+  "document.update": "updated a document", "evidence.create": "extracted evidence", "report.run": "ran a financial scenario", "ai.summarise": "summarised a claim", "ai.find_passages": "searched a document for evidence", "ai.suggest_claims": "asked the AI to suggest claims", "ai.document_details": "asked the AI for document details", "ai.suggest_notes": "asked the AI for strategy ideas", "ai.suggest_categories": "asked the AI to sort ledger rows", "transactions.categorise": "changed ledger row types", "ai.suggest_events": "asked the AI for chronology events", "event.create": "added chronology events", "event.delete": "removed a chronology event", "ai.pack_check": "asked the AI to check the pack", "ai.ask": "asked the AI a question", "ai.suggest_arguments": "asked the AI for arguments", "ai.exec_summary": "asked the AI for an executive summary",
   "ai.draft": "drafted a claim", "claim.approve": "approved a claim", "pack.issue": "issued a dispute pack", "note.create": "added a strategy note", "note.delete": "deleted a strategy note",
   "scenario.create": "created a financial scenario", "claim.create": "created a claim", "claim.update": "edited a claim", "note.update": "edited a strategy note", "scenario.update": "edited a financial scenario",
+};
+// The same action repeated, said once with its count ("extracted 7 evidence items").
+const MANY: Record<string, (n: number) => string> = {
+  "evidence.create": (n) => `extracted ${n} evidence items`, "document.import": (n) => `imported ${n} documents`,
+  "document.update": (n) => `made ${n} document updates`, "claim.update": (n) => `made ${n} edits to claims`,
+  "note.create": (n) => `added ${n} strategy notes`, "claim.create": (n) => `created ${n} claims`, "report.run": (n) => `ran ${n} financial scenarios`,
 };
 export const when = (s: string | null) => (s ? new Date(s.replace(" ", "T") + "Z").toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 const ROLE_HINT: Record<string, string> = {
@@ -40,7 +51,19 @@ const toBody = (f: typeof blankCase) => ({
 });
 
 export function CaseList() {
-  const [cases, , loadErr] = useLoad<any[]>(() => api("/cases"), []);
+  const [cases, reloadCases, loadErr] = useLoad<any[]>(() => api("/cases"), []);
+  const [deleted, reloadDeleted] = useLoad<any[]>(() => api("/trash/cases"), []);
+  const toast = useToast();
+  const confirmDel = useConfirm();
+  const purgeCase = async (t: any) => {
+    if (!(await confirmDel({ title: `Delete “${t.label}” forever?`, body: "All its stored files and document text are removed for good, and the case can no longer be restored. This cannot be undone.", confirmLabel: "Delete forever", tone: "danger" }))) return;
+    try { await api(`/trash/${t.id}`, { method: "DELETE" }); toast(<>“{t.label}” deleted forever.</>); reloadDeleted(); }
+    catch (e: any) { toast(e.message, "bad"); }
+  };
+  const restoreCase = async (t: any) => {
+    try { await api(`/trash/${t.id}/restore`, { method: "POST" }); toast(<>“{t.label}” restored.</>); reloadDeleted(); reloadCases(); }
+    catch (e: any) { toast(e.message, "bad"); }
+  };
   const [params, setParams] = useSearchParams();
   const [creating, setCreatingRaw] = useState(params.get("new") === "1");
   const setCreating = (v: boolean) => { setCreatingRaw(v); if (!v && params.get("new")) setParams({}, { replace: true }); };
@@ -89,6 +112,13 @@ export function CaseList() {
       {cases && !cases.length && !creating && (
         <div className="empty">You are not a member of any case yet. Create one with <b>New case</b>, or ask a case owner to add you.</div>
       )}
+      {deleted && deleted.length > 0 && <section className="card deleted-cases" aria-label="Deleted cases">
+        <div className="h3">Deleted cases</div>
+        <p className="small muted">Only their owners see these. Nobody can open a deleted case until it is restored.</p>
+        <ul className="plainlist">{deleted.map((t) => <li key={t.id} className="row between gap">
+          <span><b>{t.label}</b> <span className="small muted">deleted by {t.deleted_by ?? "someone"}, {fmtDateTime(t.deleted_at)}</span></span>
+          <span className="row gap nowrap"><button className="link small danger" onClick={() => purgeCase(t)}>Delete forever</button><button className="secondary sm" onClick={() => restoreCase(t)}>Restore</button></span></li>)}</ul>
+      </section>}
     </div>
   );
 }
@@ -98,11 +128,19 @@ function CaseSteps({ kase }: { kase: any }) {
   const st = kase.stats, cid = kase.id;
   const docs = Object.entries(kase.counts).filter(([k]) => k !== "strategy").reduce((n, [, v]) => n + Number(v), 0);
   const firstLib = (["correspondence", "contracts", "legal", "reports", "financial"].find((l) => kase.counts[l])) || "correspondence";
-  const steps = [
-    { done: docs > 0, title: "Import documents", body: "Add emails, contracts, legal material, reports and the financial ledger to the libraries.", to: `library/${firstLib}`, cta: "Import documents" },
+  const steps: { done: boolean; optional?: boolean; title: string; body: string; to: string; cta: string; sub?: string }[] = [
+    { done: docs > 0, title: "Add documents", body: "Add emails, contracts, legal material, reports and the financial ledger to the libraries.", to: docs > 0 ? `library/${firstLib}` : "?add=1", cta: "Add documents" },
     { done: st.claims > 0, title: "List the claims", body: "Create one claim for each thing you are asking for, e.g. unpaid amounts or an extension of time.", to: "claims", cta: "Create a claim" },
     { done: st.evidence > 0, title: "Mark the evidence", body: "Open a document and select the passage that proves a point, then link it to a claim.", to: `library/${firstLib}`, cta: "Open the documents" },
-    { done: (st.claims > 0 && st.fin_claims === 0) || st.reports > 0, optional: st.claims > 0 && st.fin_claims === 0, title: "Calculate the amounts", body: st.transactions ? "Set up a financial scenario on the ledger and run it to get a citable figure." : "Import the ledger (CSV) into the Financial library, then run a financial scenario.", to: st.transactions ? "scenarios" : "library/financial", cta: st.transactions ? "Set up a scenario" : "Import the ledger" },
+    (() => {
+      // A money claim with no amount yet: calculate it in place on that claim; otherwise import the ledger first.
+      const fc = kase.claims.find((c: any) => c.remedy_type !== "non_financial" && c.amount == null);
+      const done = (st.claims > 0 && st.fin_claims === 0) || st.reports > 0 || (st.fin_claims > 0 && !fc);
+      return { done, optional: st.claims > 0 && st.fin_claims === 0, title: "Calculate the amounts",
+        body: !st.transactions ? "Import the ledger (CSV) into the Financial library first: the amounts are worked out from it." : fc ? `Pick what was charged and what was paid; the app works out the amount for ${fc.ref} and puts it on the claim.` : "Set up a calculation on the ledger and run it to get a citable figure.",
+        to: !st.transactions ? "library/financial" : fc ? `claims/${fc.id}?tab=ai&calc=1` : "scenarios",
+        cta: !st.transactions ? "Import the ledger" : fc ? `Calculate the amount for ${fc.ref}` : "Set up a scenario" };
+    })(),
     { done: st.claims > 0 && st.approved === st.claims && !st.stale, title: st.stale ? "Recheck approved claims" : "Draft and approve each claim",
       body: st.stale ? `${st.stale} approved ${st.stale === 1 ? "claim relies" : "claims rely"} on evidence, notes or reports that changed since approval. Review and approve again.` : "Write each claim yourself or with AI, check it, then approve it.",
       to: "claims", cta: "Go to claims", sub: st.stale ? "" : st.claims ? `${st.approved} of ${st.claims} approved` : "" },
@@ -120,7 +158,7 @@ function CaseSteps({ kase }: { kase: any }) {
       <ol className="hstepper">
         {steps.map((s, i) => (
           <li key={i} className={s.done ? "done" : i === next ? "current" : ""} aria-current={i === next ? "step" : undefined}>
-            <Link to={`/cases/${cid}/${s.to}`} className="stepper-link">
+            <Link to={`/cases/${cid}/${s.to}`} className="stepper-link" title={s.body}>
               <span className="stepper-dot">{s.done ? <Check size={14} /> : i + 1}</span>
               <span className="stepper-title">{s.title}</span>
               {s.optional && <span className="stepper-opt">Not needed</span>}
@@ -128,16 +166,7 @@ function CaseSteps({ kase }: { kase: any }) {
           </li>
         ))}
       </ol>
-      {cur ? (
-        <div className="stepper-now">
-          <div>
-            <div className="stepper-now-label">Next step {next + 1}</div>
-            <div className="stepper-now-title">{cur.title}</div>
-            <div className="muted small">{cur.sub ? `${cur.sub}. ` : ""}{cur.body}</div>
-          </div>
-          {canWrite(kase.role) && <Link className="btn" to={`/cases/${cid}/${cur.to}`}>{cur.cta}</Link>}
-        </div>
-      ) : (
+      {!cur && (
         <div className="stepper-now done"><Check size={16} /><span>All steps complete. The latest dispute pack includes every approved claim.</span></div>
       )}
     </section>
@@ -146,25 +175,40 @@ function CaseSteps({ kase }: { kase: any }) {
 
 export function CaseHome() {
   const { kase, reload } = useCase();
-  const [activity] = useLoad<any[]>(() => api(`/cases/${kase.id}/audit`), [kase.id]);
+  const ai = useAiOn();
+  const write = canWrite(kase.role);
+  const [url, setUrl] = useSearchParams();
+  const [adding, setAdding] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [touring, setTouring] = useState(() => !tourSeen());
+  const [todo, reloadTodo] = useLoad<any[]>(() => api(`/cases/${kase.id}/todo`), [kase.id, kase.stats.evidence, kase.stats.claims, kase.stats.approved, kase.stats.packs]);
+  // ?add=1 (from a "next step" or Home) opens Add documents straight away.
+  useEffect(() => { if (url.get("add") === "1") { if (write) setAdding(true); setUrl({}, { replace: true }); } }, [url]);
+  const changed = () => { reload(); reloadTodo(); };
+  const trash = useTrash();
+  const navTo = useNavigate();
+  const delCase = async () => { if (await trash(`/cases/${kase.id}`, "this case", "Nobody can open it until you restore it from Deleted cases on the Cases page. A case with approved claims or an issued dispute pack cannot be deleted.")) navTo("/cases"); };
+  const [allActivity, setAllActivity] = useState(false);
+  const [activity] = useLoad<any[]>(() => api(`/cases/${kase.id}/audit`), [kase.id, kase.stats.evidence, kase.stats.claims, kase.stats.approved, kase.stats.packs, JSON.stringify(kase.counts)]);
   const [editing, setEditing] = useState(false);
   const [f, setF] = useState(blankCase);
   const [err, setErr] = useState("");
   const docs = Object.entries(kase.counts).filter(([k]) => k !== "strategy").reduce((n, [, v]) => n + Number(v), 0);
   const st = kase.stats;
-  const stats: [string, number, string, string, string, number | null][] = [
-    ["Documents", docs, "In the five libraries", "library/correspondence", "correspondence", null],
-    ["Evidence items", st.evidence, "Extracted and referenced", "evidence", "evidence", null],
-    ["Claims", st.claims, st.claims ? `${st.approved} of ${st.claims} approved` : "None listed yet", "claims", "claims", st.claims ? st.approved / st.claims : null],
-    ["Financial reports", st.reports, "Saved scenario runs", "scenarios", "scenarios", null],
-    ["Dispute packs", st.packs, st.pack_outdated ? "Newer approvals not in a pack" : st.packs ? "Up to date" : "None issued yet", "packs", "packs", null],
-  ];
   // Name the claim an activity concerns, when the audit detail records one.
   const subject = (a: any) => {
     let d: any = null; try { d = JSON.parse(a.detail || "null"); } catch { /* plain text */ }
     const ref = d?.claim && kase.claims.find((c: any) => c.id === Number(d.claim))?.ref;
-    return ref ? <> {ref}</> : d?.ref ? <> {d.ref}</> : null;
+    const r = ref || d?.ref;
+    return r ? <> <span className="nowrap">{r}</span></> : null;
   };
+  // The same person doing the same thing in a row (e.g. saving 7 evidence items) reads as one line.
+  const grouped = (activity || []).reduce((out: any[], a) => {
+    const last = out[out.length - 1];
+    if (last && last.name === a.name && last.action === a.action && Math.abs(Date.parse(last.at.replace(" ", "T")) - Date.parse(a.at.replace(" ", "T"))) < 15 * 60_000) last.n++;
+    else out.push({ ...a, n: 1 });
+    return out;
+  }, []);
   const empty = docs === 0 && st.claims === 0;
   const party = (role: string) => kase.parties.find((p: any) => p.role.toLowerCase().startsWith(role))?.name || "";
   const startEdit = () => {
@@ -173,13 +217,21 @@ export function CaseHome() {
   };
   return (
     <div className="pad">
-      <CaseHero kase={kase} onEdit={canWrite(kase.role) ? startEdit : undefined} />
+      <CaseHero kase={kase} onEdit={write ? startEdit : undefined} />
+      {write && <div className="casebar">
+        <button className={empty ? "" : "secondary"} onClick={() => setAdding(true)}><Upload size={15} />Add documents</button>
+        {ai && !empty && <button className="secondary" onClick={() => setPreparing(true)}><Sparkle size={15} />Prepare the case with AI</button>}
+        <button className="link small" onClick={() => setTouring(true)}>How it works</button>
+      </div>}
+      {adding && <AddDocuments onClose={() => setAdding(false)} onDone={changed} />}
+      {preparing && <PrepareCase caseId={kase.id} onClose={() => setPreparing(false)} onDone={changed} />}
+      {touring && <Tour onClose={() => setTouring(false)} />}
       {editing && (
         <Modal title="Edit case details" onClose={() => setEditing(false)}
           onSubmit={async () => {
             try { await api(`/cases/${kase.id}`, { method: "PATCH", body: toBody(f) }); setEditing(false); reload(); } catch (x: any) { setErr(x.message); }
           }}
-          footer={<><Button type="button" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button><Button>Save details</Button></>}>
+          footer={<>{kase.role === "owner" && <button type="button" className="secondary del push-left" onClick={delCase}>Delete case</button>}<Button type="button" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button><Button>Save details</Button></>}>
           {err && <div className="error" role="alert">{err}</div>}
           <CaseFields f={f} set={setF} />
         </Modal>
@@ -187,21 +239,16 @@ export function CaseHome() {
       <div className="overview">
         <div className="overview-main">
           <CaseSteps kase={kase} />
+          {!empty && todo && todo.length > 0 && <section className="card todo tocheck" aria-label="To check">
+            <div className="sectionhead"><div className="h3 nomb">To check</div><span className="muted small">{todo.length} {todo.length === 1 ? "thing needs" : "things need"} you</span></div>
+            <TodoList items={todo} limit={6} firstPrimary />
+          </section>}
           {empty ? <QuickStart kase={kase} /> : (
             <>
-              <div className="stats">
-                {stats.map(([label, n, sub, to, area, ratio]) => (
-                  <Link key={label} to={`/cases/${kase.id}/${to}`} className={`stat t-${AREAS[area].tone === "ink" ? "blue" : AREAS[area].tone}`}>
-                    <span className="lbl">{label}</span><span className="val">{n}</span>{areaTile(area, "sm")}
-                    {ratio != null && <span className="meter" aria-hidden="true"><span style={{ width: `${Math.round(ratio * 100)}%` }} /></span>}
-                    <span className="sub">{sub}</span>
-                  </Link>
-                ))}
-              </div>
-              <div className="grid2 top">
+              {kase.claims.some((c: any) => Number(c.amount) > 0) ? <div className="grid2 top">
                 <ClaimValues kase={kase} />
                 <Timeline kase={kase} />
-              </div>
+              </div> : <Timeline kase={kase} />}
             </>
           )}
         </div>
@@ -223,11 +270,12 @@ export function CaseHome() {
               <div className="h3">Recent activity</div>
               {!activity ? <div className="muted small">Loading…</div> : (
                 <ul className="activity">
-                  {activity.slice(0, 6).map((a) => (
-                    <li key={a.id} className="act2"><span><b>{a.name || "Someone"}</b> {ACTION[a.action] || a.action.replace(".", " ")}{subject(a)}</span><span className="muted small">{when(a.at)}</span></li>
+                  {grouped.slice(0, allActivity ? 30 : 5).map((a) => (
+                    <li key={a.id} className="act2"><span><b>{a.name || "Someone"}</b> {a.n > 1 ? (MANY[a.action]?.(a.n) ?? `${ACTION[a.action] || a.action.replace(".", " ")} ${a.n} times`) : <>{ACTION[a.action] || a.action.replace(".", " ")}{subject(a)}</>}</span><span className="muted small">{when(a.at)}</span></li>
                   ))}
                 </ul>
               )}
+              {activity && grouped.length > 5 && <button className="link small mt" onClick={() => setAllActivity(!allActivity)}>{allActivity ? "Show less" : "See all activity"}</button>}
             </div>
           )}
         </aside>
@@ -312,7 +360,6 @@ function CaseHero({ kase, onEdit }: { kase: any; onEdit?: () => void }) {
           <div className="hero-meta">
             <span className="chip ref">{kase.reference || "No reference"}</span>
             <span className="chip">You are {kase.role === "owner" ? "an owner" : `an ${kase.role}`}</span>
-            <AvatarStack names={kase.members.map((m: any) => m.name)} />
           </div>
         </div>
       </div>
@@ -353,18 +400,22 @@ const TL: Record<string, { tone: string; text: (e: any) => React.ReactNode; to?:
   report: { tone: "scenarios", text: (e) => <>Financial report {e.ref}</>, sub: (e) => (e.result != null ? `Result ${money(e.result)}` : "Scenario run") },
   approval: { tone: "claims", text: (e) => <>{e.ref} approved (version {e.version_no})</>, to: (e, cid) => `/cases/${cid}/claims/${e.claim_id}`, sub: () => "Claim" },
   pack: { tone: "packs", text: (e) => <>Dispute pack v{e.version_no} issued</>, to: (_e, cid) => `/cases/${cid}/packs`, sub: () => "Pack" },
+  event: { tone: "evidence", text: (e) => e.title, to: (e, cid) => (e.document_id ? `/cases/${cid}/documents/${e.document_id}` : ""), sub: () => "Event" },
 };
 
 /** Chronology: dated documents, then the team's milestones. */
 function Timeline({ kase }: { kase: any }) {
-  const [items] = useLoad<any[]>(() => api(`/cases/${kase.id}/timeline`), [kase.id]);
+  const [items, reload] = useLoad<any[]>(() => api(`/cases/${kase.id}/timeline`), [kase.id]);
   const [all, setAll] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const ai = useAiOn() && canWrite(kase.role) && ["contracts", "correspondence", "reports", "legal"].some((l) => kase.counts[l]);
   const list = items || [];
   const shown = all ? list : list.slice(-8);
   let year = "";
   return (
     <div className="card">
-      <div className="sectionhead"><div className="h3 nomb">Chronology</div>{list.length > 8 && <button className="link" onClick={() => setAll(!all)}>{all ? "Show recent" : `Show all ${list.length}`}</button>}</div>
+      <div className="sectionhead"><div className="h3 nomb">Chronology</div><span className="row gap">{ai && <button className="secondary sm" onClick={() => setFinding(true)}>Find events with AI</button>}{list.length > 8 && <button className="link" onClick={() => setAll(!all)}>{all ? "Show recent" : `Show all ${list.length}`}</button>}</span></div>
+      {finding && <EventsAi caseId={kase.id} onClose={() => setFinding(false)} onDone={() => { setFinding(false); reload(); }} />}
       {!items ? <div className="muted small">Loading…</div> : !list.length ? <div className="muted small">Dated documents and milestones appear here as you import and work on the case.</div> : (
         <ol className="timeline">
           {shown.flatMap((e, i) => {
@@ -375,7 +426,7 @@ function Timeline({ kase }: { kase: any }) {
               <li key={`${e.type}${e.id ?? e.claim_id}-${e.version_no ?? ""}-${i}`}>
                 {areaTile(e.type === "document" ? e.library : t.tone, "sm")}
                 <span style={{ minWidth: 0 }}>{to ? <Link className="tl-title" to={to}>{t.text(e)}</Link> : <span className="tl-title">{t.text(e)}</span>}<div className="tl-sub">{t.sub(e)}</div></span>
-                <span className="tl-date">{fmtDate(e.date)}</span>
+                <span className="tl-date">{fmtDate(e.date)}{e.type === "event" && canWrite(kase.role) && <button className="link small" aria-label={`Remove “${e.title}” from the chronology`} onClick={async () => { await api(`/events/${e.id}`, { method: "DELETE" }); reload(); }}>Remove</button>}</span>
               </li>,
             );
             return out;
@@ -397,8 +448,7 @@ const monogram = (t: string) => {
 function QuickStart({ kase }: { kase: any }) {
   const write = canWrite(kase.role);
   const items = [
-    { area: "correspondence", title: "Import correspondence", body: "Emails (.eml), letters and messages between the parties.", to: "library/correspondence?import=1" },
-    { area: "contracts", title: "Import the contract", body: "The signed contract, schedules and amendments (PDF or text).", to: "library/contracts?import=1" },
+    { area: "correspondence", title: "Add documents", body: "Drop every file at once: emails, the contract, reports and the ledger. The app sorts them for you.", to: "?add=1" },
     { area: "claims", title: "Add a claim", body: "One claim for each thing you are asking for. You can add evidence later.", to: "claims?new=1" },
   ];
   return (

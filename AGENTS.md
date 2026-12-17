@@ -45,6 +45,7 @@ Stack: Node 22+ with TypeScript (run by `tsx`), Express 5, SQLite (`node:sqlite`
 ### Audit
 - Every change to case data writes an `audit(...)` entry: who, what and which record.
 - Approved claim versions and issued packs are immutable. Corrections create a new version.
+- Deleting a case, document, evidence item, claim or scenario moves it to the Trash (`server/trash.ts`): the row keeps `deleted_at`, and it can be restored. Delete forever (case owners only) removes the stored files through `server/storage.ts` (`deleteBlob`), never with `fs` directly, and clears the document text. Anything an approved claim version or an issued pack relies on cannot be deleted. Every new query on those tables must add `deleted_at IS NULL`, and `caseOf` already treats deleted rows as not found.
 
 ## 1b. OWASP Top 10 (2025) compliance
 

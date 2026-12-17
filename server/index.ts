@@ -7,8 +7,11 @@ import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, clauseAt, docPages, type Library } from "./ingest.ts";
 import { runScenario } from "./finance.ts";
-import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages } from "./ai.ts";
+import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary } from "./assist.ts";
+import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims, suggestArguments } from "./ai.ts";
 import { issuePack } from "./pack.ts";
+import { caseTodo } from "./todo.ts";
+import { trashDocument, trashEvidence, trashClaim, trashScenario, trashCase, listTrash, restore, purge, trashCaseOf } from "./trash.ts";
 import { sendBlob, displayName } from "./storage.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
   passwordProblem, DUMMY_HASH, needsRehash, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
@@ -158,19 +161,22 @@ function need(req: Req, caseId: number, write = false, owner = false) {
   if (!caseId) fail(404, "Not found");
   const r = roleIn(caseId, req.user.id);
   if (!r) fail(403, "You do not have access to this case.");
+  if (get("SELECT deleted_at FROM cases WHERE id=?", caseId)?.deleted_at) fail(404, "This case is in the Trash. Its owner can restore it from the Cases page.");
   if (owner && r !== "owner") fail(403, "Only a case owner can do this.");
   if (write && r === "viewer") fail(403, "Your role on this case is read-only.");
   return r;
 }
 const caseOf = {
-  document: (id: any) => get("SELECT case_id FROM documents WHERE id=?", id)?.case_id,
-  evidence: (id: any) => get("SELECT case_id FROM evidence WHERE id=?", id)?.case_id,
-  claim: (id: any) => get("SELECT case_id FROM claims WHERE id=?", id)?.case_id,
+  // Items in the Trash are not found, so no route can read or change them until they are restored.
+  document: (id: any) => get("SELECT case_id FROM documents WHERE id=? AND deleted_at IS NULL", id)?.case_id,
+  evidence: (id: any) => get("SELECT case_id FROM evidence WHERE id=? AND deleted_at IS NULL", id)?.case_id,
+  claim: (id: any) => get("SELECT case_id FROM claims WHERE id=? AND deleted_at IS NULL", id)?.case_id,
   note: (id: any) => get("SELECT case_id FROM notes WHERE id=?", id)?.case_id,
-  scenario: (id: any) => get("SELECT case_id FROM scenarios WHERE id=?", id)?.case_id,
-  report: (id: any) => get("SELECT case_id FROM reports WHERE id=?", id)?.case_id,
-  link: (id: any) => get("SELECT e.case_id FROM evidence_links l JOIN evidence e ON e.id=l.evidence_id WHERE l.id=?", id)?.case_id,
+  scenario: (id: any) => get("SELECT case_id FROM scenarios WHERE id=? AND deleted_at IS NULL", id)?.case_id,
+  report: (id: any) => get("SELECT r.case_id FROM reports r JOIN scenarios s ON s.id=r.scenario_id WHERE r.id=? AND s.deleted_at IS NULL", id)?.case_id,
+  link: (id: any) => get("SELECT e.case_id FROM evidence_links l JOIN evidence e ON e.id=l.evidence_id JOIN claims c ON c.id=l.claim_id WHERE l.id=? AND e.deleted_at IS NULL AND c.deleted_at IS NULL", id)?.case_id,
   pack: (id: any) => get("SELECT case_id FROM packs WHERE id=?", id)?.case_id,
+  event: (id: any) => get("SELECT case_id FROM events WHERE id=?", id)?.case_id,
 };
 const cid = (req: Req) => Number(req.params.cid);
 
@@ -194,54 +200,44 @@ app.get("/api/me", (req: Req, res) => res.json({ user: req.user, ai: { enabled: 
 
 app.get("/api/cases", (req: Req, res) => {
   res.json(all(`SELECT c.*, m.role,
-      (SELECT COUNT(*) FROM documents d WHERE d.case_id=c.id) AS documents,
-      (SELECT COUNT(*) FROM claims k WHERE k.case_id=c.id) AS claims,
+      (SELECT COUNT(*) FROM documents d WHERE d.case_id=c.id AND d.deleted_at IS NULL) AS documents,
+      (SELECT COUNT(*) FROM claims k WHERE k.case_id=c.id AND k.deleted_at IS NULL) AS claims,
       (SELECT MAX(at) FROM audit a WHERE a.case_id=c.id) AS last_activity
-    FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=? ORDER BY COALESCE(last_activity, c.created_at) DESC`, req.user.id)
+    FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=? WHERE c.deleted_at IS NULL ORDER BY COALESCE(last_activity, c.created_at) DESC`, req.user.id)
     .map((c) => ({ ...c, parties: J(c.parties, []) })));
 });
 // Chronology of the case: dated documents plus the team's milestones (reports, approvals, packs).
 app.get("/api/cases/:cid/timeline", (req: Req, res) => {
   need(req, cid(req));
   const id = cid(req);
-  const docs = all(`SELECT id, title, library, kind, doc_date date FROM documents WHERE case_id=? AND doc_date IS NOT NULL AND parent_id IS NULL
+  const docs = all(`SELECT id, title, library, kind, doc_date date FROM documents WHERE case_id=? AND doc_date IS NOT NULL AND parent_id IS NULL AND deleted_at IS NULL
     AND version_no=(SELECT MAX(version_no) FROM documents d2 WHERE COALESCE(d2.version_group, d2.id)=COALESCE(documents.version_group, documents.id))`, id)
     .map((d) => ({ type: "document", ...d }));
-  const reports = all("SELECT id, ref, result, date(created_at) date FROM reports WHERE case_id=?", id).map((r) => ({ type: "report", ...r }));
+  const reports = all("SELECT id, ref, result, date(created_at) date FROM reports WHERE case_id=? AND scenario_id IN (SELECT id FROM scenarios WHERE deleted_at IS NULL)", id).map((r) => ({ type: "report", ...r }));
   const approvals = all(`SELECT k.id claim_id, k.ref, v.version_no, date(v.approved_at) date FROM claim_versions v JOIN claims k ON k.id=v.claim_id WHERE k.case_id=? AND v.approved_at IS NOT NULL`, id).map((a) => ({ type: "approval", ...a }));
   const packs = all("SELECT id, version_no, date(issued_at) date FROM packs WHERE case_id=?", id).map((p) => ({ type: "pack", ...p }));
-  res.json([...docs, ...reports, ...approvals, ...packs].sort((a, b) => String(a.date).localeCompare(String(b.date))));
+  const events = all("SELECT id, event_date date, title, document_id, page, quote FROM events WHERE case_id=? AND (document_id IS NULL OR document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL))", id).map((e) => ({ type: "event", ...e }));
+  res.json([...docs, ...events, ...reports, ...approvals, ...packs].sort((a, b) => String(a.date).localeCompare(String(b.date))));
 });
 
 // Home: what needs attention across every case the user is on, plus recent activity.
 app.get("/api/home", (req: Req, res) => {
-  const cases = all(`SELECT c.id, c.title, c.reference, m.role FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=?`, req.user.id);
+  const cases = all(`SELECT c.id, c.title, c.reference, m.role FROM cases c JOIN case_members m ON m.case_id=c.id AND m.user_id=? WHERE c.deleted_at IS NULL`, req.user.id);
   const todo: any[] = [];
   for (const k of cases) {
-    const libs = all("SELECT library, COUNT(*) n FROM documents WHERE case_id=? AND review_status!='reviewed' GROUP BY library ORDER BY n DESC", k.id);
+    todo.push(...caseTodo(k.id).map((t) => ({ ...t, case_title: k.title })));
+    const libs = all("SELECT library, COUNT(*) n FROM documents WHERE case_id=? AND deleted_at IS NULL AND review_status!='reviewed' GROUP BY library ORDER BY n DESC", k.id);
     const unreviewed = libs.reduce((n, l) => n + l.n, 0);
-    const nDocs = get("SELECT COUNT(*) n FROM documents WHERE case_id=?", k.id).n, nClaims = get("SELECT COUNT(*) n FROM claims WHERE case_id=?", k.id).n;
-    if (!nDocs) todo.push({ kind: "start", case_id: k.id, case_title: k.title, to: "library/correspondence" });
-    else if (!nClaims) todo.push({ kind: "noclaims", case_id: k.id, case_title: k.title, to: "claims" });
-    if (unreviewed) todo.push({ kind: "review", case_id: k.id, case_title: k.title, n: unreviewed, to: `library/${libs[0].library}` });
-    for (const cl of all("SELECT id, ref, title, status FROM claims WHERE case_id=? ORDER BY sort_order", k.id)) {
-      if (cl.status !== "approved") { todo.push({ kind: "claim", case_id: k.id, case_title: k.title, claim_id: cl.id, ref: cl.ref, title: cl.title, status: cl.status }); continue; }
-      const v = get("SELECT inputs FROM claim_versions WHERE claim_id=? ORDER BY version_no DESC LIMIT 1", cl.id);
-      const changes = v ? sourceChanges(J(v.inputs)) : [];
-      if (changes.length) todo.push({ kind: "stale", case_id: k.id, case_title: k.title, claim_id: cl.id, ref: cl.ref, title: cl.title, n: changes.length });
-    }
-    const lastApproval = get("SELECT MAX(v.approved_at) at FROM claim_versions v JOIN claims c ON c.id=v.claim_id WHERE c.case_id=?", k.id).at;
-    const lastPack = get("SELECT MAX(issued_at) at FROM packs WHERE case_id=?", k.id).at;
-    if (lastApproval && (!lastPack || lastApproval > lastPack)) todo.push({ kind: "pack", case_id: k.id, case_title: k.title, first: !lastPack });
+    if (unreviewed) todo.push({ kind: "review", case_id: k.id, case_title: k.title, n: unreviewed, library: libs[0].library });
   }
   const ids = cases.map((k) => k.id);
   const activity = ids.length ? all(`SELECT a.id, a.case_id, a.action, a.detail, a.at, u.name, c.title case_title FROM audit a LEFT JOIN users u ON u.id=a.user_id JOIN cases c ON c.id=a.case_id
     WHERE a.case_id IN (${ids.map(() => "?").join(",")}) ORDER BY a.id DESC LIMIT 15`, ...ids) : [];
   const cards = cases.map((k) => ({ ...k,
-    documents: get("SELECT COUNT(*) n FROM documents WHERE case_id=?", k.id).n,
-    claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=?", k.id).n,
-    approved: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND status='approved'", k.id).n,
-    total: get("SELECT COALESCE(SUM(amount),0) n FROM claims WHERE case_id=? AND relation_type='independent'", k.id).n,
+    documents: get("SELECT COUNT(*) n FROM documents WHERE case_id=? AND deleted_at IS NULL", k.id).n,
+    claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND deleted_at IS NULL", k.id).n,
+    approved: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND deleted_at IS NULL AND status='approved'", k.id).n,
+    total: get("SELECT COALESCE(SUM(amount),0) n FROM claims WHERE case_id=? AND deleted_at IS NULL AND relation_type='independent'", k.id).n,
     packs: get("SELECT COUNT(*) n FROM packs WHERE case_id=?", k.id).n,
     last_activity: get("SELECT MAX(at) at FROM audit WHERE case_id=?", k.id).at,
   }));
@@ -262,23 +258,47 @@ app.post("/api/cases", (req: Req, res) => {
   audit(id, req.user.id, "case.create");
   res.json({ id });
 });
+// What this case is waiting on from a person.
+app.get("/api/cases/:cid/todo", (req: Req, res) => {
+  need(req, cid(req));
+  res.json(caseTodo(cid(req)));
+});
+// A ready-made case to try the app on: the demo contract, email and ledger, owned by the person who asks.
+app.post("/api/sample-case", async (req: Req, res) => {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../demo");
+  const files = [["correspondence", "email.eml", "message/rfc822", {}], ["contracts", "contract.pdf", "application/pdf", { title: "Construction Contract - Rimu Bay Apartments Stage 2", docDate: "2025-03-03", parties: ["Rimu Bay Developments Ltd", "Totara Civil Ltd"] }],
+    ["financial", "ledger.csv", "text/csv", { title: "Project ledger: claims, schedules and receipts", docDate: "2025-09-30" }]] as const;
+  if (!files.every(([, f]) => fs.existsSync(path.join(dir, f)))) fail(404, "The sample files are not installed on this server.");
+  const id = tx(() => {
+    const r = run("INSERT INTO cases (title, reference, description, parties, outcome_sought) VALUES (?,?,?,?,?)", "Sample: Totara Civil Ltd v Rimu Bay Developments Ltd", "SAMPLE",
+      "A practice case: a builder says the owner has not paid for extra fire-stopping work (Variation VO-3) and caused a 21-day delay by delivering steel late. Try the app on it; nothing here is real.",
+      JSON.stringify([{ name: "Totara Civil Ltd", role: "Claimant / Contractor" }, { name: "Rimu Bay Developments Ltd", role: "Respondent / Principal" }]),
+      "Payment of the amounts due under the Contract with interest, and 21 more days to finish.");
+    run("INSERT INTO case_members (case_id, user_id, role) VALUES (?,?, 'owner')", r.id, req.user.id);
+    return r.id;
+  });
+  for (const [library, f, mime, o] of files)
+    await ingestFile({ caseId: id, library, userId: req.user.id, ...(o as any) }, f, fs.readFileSync(path.join(dir, f)), mime);
+  audit(id, req.user.id, "case.create", { sample: true });
+  res.json({ id });
+});
 app.get("/api/cases/:cid", (req: Req, res) => {
   const role = need(req, cid(req));
   const c = get("SELECT * FROM cases WHERE id=?", cid(req));
-  const counts = Object.fromEntries(all("SELECT library, COUNT(*) n FROM documents WHERE case_id=? GROUP BY library", c.id).map((r) => [r.library, r.n]));
+  const counts = Object.fromEntries(all("SELECT library, COUNT(*) n FROM documents WHERE case_id=? AND deleted_at IS NULL GROUP BY library", c.id).map((r) => [r.library, r.n]));
   counts.strategy = get("SELECT COUNT(*) n FROM notes WHERE case_id=?", c.id).n;
   res.json({
     ...c, parties: J(c.parties, []), role, counts,
     members: all("SELECT u.id, u.name, u.email, m.role FROM case_members m JOIN users u ON u.id=m.user_id WHERE m.case_id=? ORDER BY u.id", c.id),
-    claims: all("SELECT id, ref, title, amount, status, relation_type, remedy_type FROM claims WHERE case_id=? ORDER BY sort_order, id", c.id),
+    claims: all("SELECT id, ref, title, amount, status, relation_type, remedy_type FROM claims WHERE case_id=? AND deleted_at IS NULL ORDER BY sort_order, id", c.id),
     stats: {
-      evidence: get("SELECT COUNT(*) n FROM evidence WHERE case_id=?", c.id).n,
-      claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=?", c.id).n,
-      approved: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND status='approved'", c.id).n,
-      reports: get("SELECT COUNT(*) n FROM reports WHERE case_id=?", c.id).n,
+      evidence: get("SELECT COUNT(*) n FROM evidence WHERE case_id=? AND deleted_at IS NULL", c.id).n,
+      claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND deleted_at IS NULL", c.id).n,
+      approved: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND deleted_at IS NULL AND status='approved'", c.id).n,
+      reports: get("SELECT COUNT(*) n FROM reports WHERE case_id=? AND scenario_id IN (SELECT id FROM scenarios WHERE deleted_at IS NULL)", c.id).n,
       packs: get("SELECT COUNT(*) n FROM packs WHERE case_id=?", c.id).n,
-      fin_claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND remedy_type!='non_financial'", c.id).n,
-      transactions: get("SELECT COUNT(*) n FROM transactions WHERE case_id=?", c.id).n,
+      fin_claims: get("SELECT COUNT(*) n FROM claims WHERE case_id=? AND deleted_at IS NULL AND remedy_type!='non_financial'", c.id).n,
+      transactions: get("SELECT COUNT(*) n FROM transactions WHERE case_id=? AND document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)", c.id).n,
       stale: all(`SELECT (SELECT inputs FROM claim_versions v WHERE v.claim_id=k.id ORDER BY version_no DESC LIMIT 1) inputs FROM claims k WHERE k.case_id=? AND k.status='approved'`, c.id)
         .filter((r) => r.inputs && sourceChanges(J(r.inputs)).length).length,
       pack_outdated: !!get(`SELECT 1 x FROM claim_versions v JOIN claims k ON k.id=v.claim_id WHERE k.case_id=?
@@ -292,9 +312,11 @@ app.patch("/api/cases/:cid", (req: Req, res) => {
   if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim())) fail(400, "A case needs a title.");
   if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
   checkCaseFields(b);
+  text(b.exec_summary, 20_000, "Executive summary");
   const cur = get("SELECT * FROM cases WHERE id=?", cid(req));
-  run("UPDATE cases SET title=?, reference=?, description=?, parties=?, outcome_sought=? WHERE id=?",
-    b.title ?? cur.title, b.reference ?? cur.reference, b.description ?? cur.description, b.parties ? JSON.stringify(b.parties) : cur.parties, b.outcome_sought ?? cur.outcome_sought, cur.id);
+  run("UPDATE cases SET title=?, reference=?, description=?, parties=?, outcome_sought=?, exec_summary=? WHERE id=?",
+    b.title ?? cur.title, b.reference ?? cur.reference, b.description ?? cur.description, b.parties ? JSON.stringify(b.parties) : cur.parties, b.outcome_sought ?? cur.outcome_sought,
+    b.exec_summary !== undefined ? (String(b.exec_summary).trim() || null) : cur.exec_summary, cur.id);
   audit(cur.id, req.user.id, "case.update");
   res.json({ ok: true });
 });
@@ -317,20 +339,22 @@ app.put("/api/cases/:cid/members", (req: Req, res) => {
 app.get("/api/cases/:cid/documents", (req: Req, res) => {
   need(req, cid(req));
   const q = req.query as Record<string, string>;
-  const where = ["d.case_id=?"]; const p: any[] = [cid(req)];
+  const where = ["d.case_id=?", "d.deleted_at IS NULL"]; const p: any[] = [cid(req)];
   if (q.library) { where.push("d.library=?"); p.push(q.library); }
   if (q.status) { where.push("d.review_status=?"); p.push(q.status); }
   if (q.important === "1") where.push("d.important=1");
   if (q.from) { where.push("d.doc_date>=?"); p.push(q.from); }
   if (q.to) { where.push("d.doc_date<=?"); p.push(q.to); }
+  // nodate=1 lists the undated documents a date filter leaves out, so the page can say they are hidden.
+  if (q.nodate === "1") where.push("d.doc_date IS NULL");
   if (q.party) { where.push("(d.parties LIKE ? OR d.sender LIKE ? OR d.recipients LIKE ?)"); p.push(`%${q.party}%`, `%${q.party}%`, `%${q.party}%`); }
   if (q.q) { where.push("(d.title LIKE ? OR d.pages LIKE ? OR d.subject LIKE ?)"); p.push(`%${q.q}%`, `%${q.q}%`, `%${q.q}%`); }
-  if (q.claim) { where.push("d.id IN (SELECT e.document_id FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id WHERE l.claim_id=?)"); p.push(q.claim); }
+  if (q.claim) { where.push("d.id IN (SELECT e.document_id FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id WHERE l.claim_id=? AND e.deleted_at IS NULL)"); p.push(q.claim); }
   if (q.latest !== "0") where.push("d.version_no = (SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group)");
   const rows = all(`SELECT d.id, d.library, d.title, d.kind, d.version_no, d.version_label, d.version_group, d.parent_id, d.doc_date, d.parties, d.sender, d.recipients, d.subject, d.thread_id,
       d.important, d.review_status, d.created_at,
-      (SELECT COUNT(*) FROM evidence e WHERE e.document_id=d.id) evidence_count,
-      (SELECT GROUP_CONCAT(DISTINCT c.ref) FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id JOIN claims c ON c.id=l.claim_id WHERE e.document_id=d.id) claim_refs
+      (SELECT COUNT(*) FROM evidence e WHERE e.document_id=d.id AND e.deleted_at IS NULL) evidence_count,
+      (SELECT GROUP_CONCAT(DISTINCT c.ref) FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id JOIN claims c ON c.id=l.claim_id WHERE e.document_id=d.id AND e.deleted_at IS NULL AND c.deleted_at IS NULL) claim_refs
     FROM documents d WHERE ${where.join(" AND ")} ORDER BY COALESCE(d.doc_date, d.created_at) DESC, d.id DESC`, ...p);
   res.json(rows.map((r) => ({ ...r, parties: J(r.parties, []) })));
 });
@@ -341,6 +365,7 @@ app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, re
   if (!files.length) fail(400, "No file uploaded");
   const lib = req.body.library as Library;
   if (!["correspondence", "contracts", "legal", "reports", "financial"].includes(lib)) fail(400, "Unknown library");
+  if (req.body.version_of && caseOf.document(req.body.version_of) !== cid(req)) fail(400, "The earlier version is not a document in this case.");
   const ids: number[] = [];
   for (const f of files)
     ids.push(await ingestFile({ caseId: cid(req), library: lib, userId: req.user.id, title: files.length === 1 ? req.body.title || undefined : undefined,
@@ -365,10 +390,10 @@ app.post("/api/documents/:id/suggest", async (req: Req, res) => {
 app.post("/api/claims/:id/find-evidence", async (req: Req, res) => {
   const c = caseOf.claim(req.params.id); need(req, c, true);
   const claim = get("SELECT id, ref, title, summary, remedy_text FROM claims WHERE id=?", req.params.id);
-  const docs = all(`SELECT id, title, library, pages FROM documents d WHERE case_id=? AND kind NOT IN ('image','csv')
+  const docs = all(`SELECT id, title, library, pages FROM documents d WHERE case_id=? AND deleted_at IS NULL AND kind NOT IN ('image','csv')
     AND version_no=(SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group) ORDER BY id LIMIT 12`, c);
   if (!docs.length) fail(400, "There are no text documents in this case yet. Import a contract or correspondence first.");
-  const saved = all("SELECT document_id, location FROM evidence WHERE case_id=? AND document_id IS NOT NULL", c).map((e) => ({ doc: e.document_id, loc: J(e.location, {}) }));
+  const saved = all("SELECT document_id, location FROM evidence WHERE case_id=? AND deleted_at IS NULL AND document_id IS NOT NULL", c).map((e) => ({ doc: e.document_id, loc: J(e.location, {}) }));
   const results = await Promise.all(docs.map(async (d) => {
     const r = await findPassages(claim, { title: d.title, pages: J(d.pages, []) });
     const fresh = r.passages.filter((p) => !saved.some((e) => e.doc === d.id && e.loc.page === p.page && e.loc.start < p.end && e.loc.end > p.start));
@@ -382,12 +407,12 @@ app.get("/api/documents/:id", (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
   if (!d) fail(404, "Not found");
   const role = need(req, d.case_id);
-  const evidence = all("SELECT id FROM evidence WHERE document_id=? ORDER BY id", d.id).map((r) => evidenceView(r.id));
+  const evidence = all("SELECT id FROM evidence WHERE document_id=? AND deleted_at IS NULL ORDER BY id", d.id).map((r) => evidenceView(r.id));
   res.json({
     ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence,
     versions: all("SELECT id, version_no, version_label, created_at FROM documents WHERE version_group=? ORDER BY version_no", d.version_group),
-    thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? ORDER BY doc_date, id", d.case_id, d.thread_id) : [],
-    attachments: all("SELECT id, title, kind FROM documents WHERE parent_id=?", d.id),
+    thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? AND deleted_at IS NULL ORDER BY doc_date, id", d.case_id, d.thread_id) : [],
+    attachments: all("SELECT id, title, kind FROM documents WHERE parent_id=? AND deleted_at IS NULL", d.id),
     transactions: d.kind === "csv" ? all("SELECT * FROM transactions WHERE document_id=? ORDER BY row_no", d.id) : [],
   });
 });
@@ -409,10 +434,99 @@ app.patch("/api/documents/:id", (req: Req, res) => {
   const b = req.body;
   if (b.review_status != null && !["unreviewed", "in_review", "reviewed"].includes(b.review_status)) fail(400, "Unknown review status.");
   if (b.title != null && (typeof b.title !== "string" || !b.title.trim() || b.title.length > 500)) fail(400, "Enter a title of up to 500 characters.");
-  run("UPDATE documents SET important=?, review_status=?, title=?, doc_date=?, parties=? WHERE id=?",
-    b.important != null ? (b.important ? 1 : 0) : d.important, b.review_status ?? d.review_status, b.title ?? d.title, b.doc_date ?? d.doc_date, b.parties ? JSON.stringify(b.parties) : d.parties, d.id);
+  oneOf(b.library, ["correspondence", "contracts", "legal", "reports", "financial"] as const, "Library");
+  if (b.doc_date != null && b.doc_date !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(b.doc_date)) fail(400, "Enter the date as YYYY-MM-DD.");
+  if (b.parties != null && (!Array.isArray(b.parties) || b.parties.length > 50 || b.parties.some((p: any) => typeof p !== "string" || p.length > 300))) fail(400, "Parties must be a list of names.");
+  run("UPDATE documents SET important=?, review_status=?, title=?, doc_date=?, parties=?, library=? WHERE id=?",
+    b.important != null ? (b.important ? 1 : 0) : d.important, b.review_status ?? d.review_status, b.title?.trim() ?? d.title, b.doc_date === "" ? null : b.doc_date ?? d.doc_date, b.parties ? JSON.stringify(b.parties) : d.parties, b.library ?? d.library, d.id);
   audit(d.case_id, req.user.id, "document.update", { id: d.id, ...b });
   res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ optional AI helpers (they only propose; people save) */
+
+app.post("/api/documents/:id/ai-details", async (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  const d = get("SELECT title, library, kind, pages FROM documents WHERE id=?", req.params.id);
+  const r = await documentDetails({ ...d, pages: J(d.pages, []) });
+  audit(c, req.user.id, "ai.document_details", { document: Number(req.params.id) });
+  res.json(r);
+});
+app.post("/api/cases/:cid/ai-notes", async (req: Req, res) => {
+  need(req, cid(req), true);
+  const r = await suggestNotes(cid(req), get("SELECT title, description FROM cases WHERE id=?", cid(req)));
+  audit(cid(req), req.user.id, "ai.suggest_notes", { suggested: r.notes.length });
+  res.json(r);
+});
+app.post("/api/documents/:id/ai-categories", async (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  const r = await suggestCategories(c, Number(req.params.id));
+  audit(c, req.user.id, "ai.suggest_categories", { document: Number(req.params.id), suggested: r.rows.length });
+  res.json(r);
+});
+// Saves the categories the person accepted. Reports already run keep their numbers; re-running a scenario picks up the change.
+app.patch("/api/documents/:id/categories", (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  const ch = req.body?.changes;
+  if (!Array.isArray(ch) || !ch.length || ch.length > 500) fail(400, "Choose at least one row.");
+  for (const x of ch) if (!Number.isInteger(x?.id) || typeof x.category !== "string" || !/^[a-z0-9_]{1,40}$/.test(x.category)) fail(400, "Each row needs a category of letters, numbers and underscores.");
+  tx(() => { for (const x of ch) if (!run("UPDATE transactions SET category=? WHERE id=? AND document_id=?", x.category, x.id, Number(req.params.id)).changes) fail(400, "A row is not in this file."); });
+  audit(c, req.user.id, "transactions.categorise", { document: Number(req.params.id), rows: ch.length });
+  res.json({ ok: true });
+});
+app.post("/api/cases/:cid/ai-events", async (req: Req, res) => {
+  need(req, cid(req), true);
+  const r = await suggestEvents(cid(req));
+  audit(cid(req), req.user.id, "ai.suggest_events", { suggested: r.events.length });
+  res.json(r);
+});
+app.post("/api/cases/:cid/events", (req: Req, res) => {
+  need(req, cid(req), true);
+  const ev = req.body?.events;
+  if (!Array.isArray(ev) || !ev.length || ev.length > 50) fail(400, "Choose at least one event.");
+  for (const e of ev) {
+    if (typeof e?.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)) fail(400, "Each event needs a date (YYYY-MM-DD).");
+    if (typeof e.title !== "string" || !e.title.trim()) fail(400, "Each event needs a title.");
+    text(e.title, 300, "Event"); text(e.quote, 5000, "Quote");
+    if (e.document_id != null && caseOf.document(e.document_id) !== cid(req)) fail(400, "Each event must come from a document in this case.");
+  }
+  tx(() => { for (const e of ev) run("INSERT INTO events (case_id, event_date, title, document_id, page, quote, created_by) VALUES (?,?,?,?,?,?,?)", cid(req), e.date, e.title.trim(), e.document_id ?? null, Number.isInteger(e.page) ? e.page : null, e.quote ?? null, req.user.id); });
+  audit(cid(req), req.user.id, "event.create", { count: ev.length });
+  res.json({ ok: true });
+});
+app.delete("/api/events/:id", (req: Req, res) => {
+  const c = caseOf.event(req.params.id); need(req, c, true);
+  const e = get("SELECT title FROM events WHERE id=?", req.params.id);
+  run("DELETE FROM events WHERE id=?", req.params.id);
+  audit(c, req.user.id, "event.delete", { title: e?.title });
+  res.json({ ok: true });
+});
+app.post("/api/cases/:cid/ai-pack-check", async (req: Req, res) => {
+  need(req, cid(req));
+  const r = await checkPack(cid(req));
+  audit(cid(req), req.user.id, "ai.pack_check", { findings: r.findings.length });
+  res.json(r);
+});
+app.post("/api/claims/:id/ai-arguments", async (req: Req, res) => {
+  const c = caseOf.claim(req.params.id); need(req, c, true);
+  const r = await suggestArguments(Number(req.params.id));
+  audit(c, req.user.id, "ai.suggest_arguments", { claim: Number(req.params.id) });
+  res.json(r);
+});
+app.post("/api/cases/:cid/ai-exec-summary", async (req: Req, res) => {
+  need(req, cid(req), true);
+  const r = await draftExecSummary(cid(req), get("SELECT title, description, outcome_sought FROM cases WHERE id=?", cid(req)));
+  audit(cid(req), req.user.id, "ai.exec_summary");
+  res.json(r);
+});
+app.post("/api/cases/:cid/ask", async (req: Req, res) => {
+  need(req, cid(req));
+  const q = req.body?.question;
+  if (typeof q !== "string" || !q.trim()) fail(400, "Type a question.");
+  text(q, 1000, "Question");
+  const r = await askCase(cid(req), get("SELECT title, description FROM cases WHERE id=?", cid(req)), q.trim());
+  audit(cid(req), req.user.id, "ai.ask", { sources: r.sources.length });
+  res.json(r);
 });
 
 /* ------------------------------------------------------------------ evidence register */
@@ -432,7 +546,7 @@ function addLinks(evId: number, links: any[] = []) {
 app.get("/api/cases/:cid/evidence", (req: Req, res) => {
   need(req, cid(req));
   const q = req.query as Record<string, string>;
-  let ids = all("SELECT id FROM evidence WHERE case_id=? ORDER BY id", cid(req)).map((r) => r.id);
+  let ids = all("SELECT id FROM evidence WHERE case_id=? AND deleted_at IS NULL ORDER BY id", cid(req)).map((r) => r.id);
   if (q.claim) { const s = new Set(all("SELECT evidence_id FROM evidence_links WHERE claim_id=?", q.claim).map((r) => r.evidence_id)); ids = ids.filter((i) => s.has(i)); }
   let rows = ids.map((i) => evidenceView(i)!);
   if (q.library) rows = rows.filter((e) => (e.source?.type === "report" ? "financial" : e.source?.library) === q.library);
@@ -446,7 +560,7 @@ app.post("/api/cases/:cid/evidence", (req: Req, res) => {
   const id = tx(() => {
     let kind = "passage", extract = String(b.extract || ""), location: any = {}, docId = null, repId = null;
     if (b.document_id) {
-      const d = get("SELECT * FROM documents WHERE id=?", b.document_id);
+      const d = get("SELECT * FROM documents WHERE id=? AND deleted_at IS NULL", b.document_id);
       if (!d || d.case_id !== cid(req)) fail(400, "Document not in this case");
       docId = d.id;
       const pages = J(d.pages, []);
@@ -471,7 +585,7 @@ app.post("/api/cases/:cid/evidence", (req: Req, res) => {
       }
     } else if (b.report_id) {
       const r = reportView(b.report_id);
-      if (!r || r.case_id !== cid(req)) fail(400, "Report not in this case");
+      if (!r || r.case_id !== cid(req) || caseOf.report(r.id) !== cid(req)) fail(400, "Report not in this case");
       repId = r.id;
       const s = r.snapshot;
       if (b.scope === "result") {
@@ -566,6 +680,54 @@ app.patch("/api/notes/:id", (req: Req, res) => {
   audit(n.case_id, req.user.id, "note.update", { note: n.id });
   res.json(noteView(n.id));
 });
+/* ------------------------------------------------------------------ Trash: delete, list, restore (rules in trash.ts) */
+const idOf = (req: Req) => Number(req.params.id);
+app.delete("/api/documents/:id", (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  res.json(trashDocument(c, idOf(req), req.user.id));
+});
+app.delete("/api/evidence/:id", (req: Req, res) => {
+  const c = caseOf.evidence(req.params.id); need(req, c, true);
+  trashEvidence(c, idOf(req), req.user.id); res.json({ ok: true });
+});
+app.delete("/api/claims/:id", (req: Req, res) => {
+  const c = caseOf.claim(req.params.id); need(req, c, true);
+  trashClaim(c, idOf(req), req.user.id); res.json({ ok: true });
+});
+app.delete("/api/scenarios/:id", (req: Req, res) => {
+  const c = caseOf.scenario(req.params.id); need(req, c, true);
+  res.json(trashScenario(c, idOf(req), req.user.id));
+});
+app.delete("/api/cases/:cid", (req: Req, res) => {
+  need(req, cid(req), true, true);
+  trashCase(cid(req), req.user.id); res.json({ ok: true });
+});
+app.get("/api/cases/:cid/trash", (req: Req, res) => {
+  need(req, cid(req));
+  res.json(listTrash(cid(req)));
+});
+// Deleted cases, for their owners only: the case itself can no longer be opened.
+app.get("/api/trash/cases", (req: Req, res) => {
+  res.json(all(`SELECT t.id, t.label, t.deleted_at, u.name deleted_by FROM trash t JOIN case_members m ON m.case_id=t.case_id AND m.user_id=? AND m.role='owner'
+    LEFT JOIN users u ON u.id=t.deleted_by WHERE t.kind='case' ORDER BY t.id DESC`, req.user.id));
+});
+app.post("/api/trash/:id/restore", (req: Req, res) => {
+  const t = trashCaseOf(idOf(req));
+  if (!t) fail(404, "That item is no longer in the Trash.");
+  if (t.kind === "case") { if (roleIn(t.case_id, req.user.id) !== "owner") fail(403, "Only a case owner can restore a case."); }
+  else need(req, t.case_id, true);
+  res.json(restore(idOf(req), req.user.id));
+});
+// Delete forever is for case owners only: it removes stored files and cannot be undone.
+app.delete("/api/trash/:id", async (req: Req, res) => {
+  const t = trashCaseOf(idOf(req));
+  if (!t) fail(404, "That item is no longer in the Trash.");
+  if (t.kind !== "case") need(req, t.case_id, true);
+  if (roleIn(t.case_id, req.user.id) !== "owner") fail(403, "Only a case owner can delete items forever.");
+  await purge(idOf(req), req.user.id);
+  res.json({ ok: true });
+});
+
 app.delete("/api/notes/:id", (req: Req, res) => {
   const c = caseOf.note(req.params.id);
   need(req, c, true);
@@ -580,9 +742,9 @@ app.delete("/api/notes/:id", (req: Req, res) => {
 app.get("/api/cases/:cid/financial", (req: Req, res) => {
   need(req, cid(req));
   res.json({
-    transactions: all("SELECT t.*, d.title doc_title, d.version_label FROM transactions t JOIN documents d ON d.id=t.document_id WHERE t.case_id=? ORDER BY tx_date, row_no", cid(req)),
-    categories: all("SELECT category, COUNT(*) n, SUM(amount) total FROM transactions WHERE case_id=? GROUP BY category", cid(req)),
-    scenarios: all("SELECT * FROM scenarios WHERE case_id=? ORDER BY id", cid(req)).map((s) => ({
+    transactions: all("SELECT t.*, d.title doc_title, d.version_label FROM transactions t JOIN documents d ON d.id=t.document_id WHERE t.case_id=? AND d.deleted_at IS NULL ORDER BY tx_date, row_no", cid(req)),
+    categories: all("SELECT category, COUNT(*) n, SUM(amount) total FROM transactions WHERE case_id=? AND document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL) GROUP BY category", cid(req)),
+    scenarios: all("SELECT * FROM scenarios WHERE case_id=? AND deleted_at IS NULL ORDER BY id", cid(req)).map((s) => ({
       ...s, config: J(s.config),
       reports: all("SELECT id, ref, version_no, result, created_at FROM reports WHERE scenario_id=? ORDER BY version_no DESC", s.id),
     })),
@@ -614,7 +776,7 @@ app.post("/api/scenarios/:id/run", (req: Req, res) => {
 app.get("/api/reports/:id", (req: Req, res) => {
   need(req, caseOf.report(req.params.id));
   const r = reportView(Number(req.params.id))!;
-  const evidence = all("SELECT id FROM evidence WHERE report_id=?", r.id).map((x) => evidenceView(x.id));
+  const evidence = all("SELECT id FROM evidence WHERE report_id=? AND deleted_at IS NULL", r.id).map((x) => evidenceView(x.id));
   res.json({ ...r, evidence });
 });
 
@@ -622,8 +784,21 @@ app.get("/api/reports/:id", (req: Req, res) => {
 
 app.get("/api/cases/:cid/claims", (req: Req, res) => {
   need(req, cid(req));
-  res.json(all(`SELECT c.*, (SELECT COUNT(*) FROM evidence_links l WHERE l.claim_id=c.id) links,
-     (SELECT MAX(version_no) FROM claim_versions v WHERE v.claim_id=c.id) approved_version FROM claims c WHERE case_id=? ORDER BY sort_order, id`, cid(req)));
+  res.json(all(`SELECT c.*, (SELECT COUNT(*) FROM evidence_links l JOIN evidence e ON e.id=l.evidence_id WHERE l.claim_id=c.id AND e.deleted_at IS NULL) links,
+     EXISTS (SELECT 1 FROM ai_runs r WHERE r.claim_id=c.id AND r.stage='summarise') summarised,
+     (SELECT MAX(version_no) FROM claim_versions v WHERE v.claim_id=c.id) approved_version FROM claims c WHERE case_id=? AND c.deleted_at IS NULL ORDER BY sort_order, id`, cid(req)));
+});
+// AI proposes claims from the case documents. Nothing is created: the user picks which ones to add.
+app.post("/api/cases/:cid/suggest-claims", async (req: Req, res) => {
+  need(req, cid(req), true);
+  const kase = get("SELECT title, description FROM cases WHERE id=?", cid(req));
+  const docs = all(`SELECT title, pages FROM documents d WHERE case_id=? AND deleted_at IS NULL AND kind NOT IN ('image','csv')
+    AND version_no=(SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group) ORDER BY id LIMIT 20`, cid(req)).map((d) => ({ title: d.title, pages: J(d.pages, []) }));
+  if (!docs.length) fail(400, "Import the contract or correspondence first, so the AI has something to read.");
+  const existing = all("SELECT ref, title FROM claims WHERE case_id=? AND deleted_at IS NULL", cid(req)).map((c) => `${c.ref} ${c.title}`);
+  const r = await suggestClaims(kase, existing, docs);
+  audit(cid(req), req.user.id, "ai.suggest_claims", { engine: r.engine, documents: docs.length, suggested: r.claims.length });
+  res.json({ ...r, documents: docs.length });
 });
 app.post("/api/cases/:cid/claims", (req: Req, res) => {
   need(req, cid(req), true);

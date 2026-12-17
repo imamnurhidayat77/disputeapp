@@ -137,11 +137,30 @@ CREATE TABLE IF NOT EXISTS packs (
   docx_path TEXT NOT NULL, pdf_path TEXT NOT NULL, manifest TEXT NOT NULL,
   issued_by INTEGER, issued_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- Chronology events a person accepted from the AI's suggestions, each tied to a quote in a document.
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY,
+  case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  event_date TEXT NOT NULL, title TEXT NOT NULL,
+  document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL, page INTEGER, quote TEXT,
+  created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY, case_id INTEGER, user_id INTEGER, action TEXT NOT NULL, detail TEXT,
   at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 `);
+
+// Additive upgrade: the edited executive summary for the next dispute pack.
+if (!(db.prepare("PRAGMA table_info(cases)").all() as any[]).some((c) => c.name === "exec_summary")) db.exec("ALTER TABLE cases ADD COLUMN exec_summary TEXT");
+// Additive upgrade: Trash. A deleted case, document, evidence item, claim or scenario keeps its row with deleted_at set,
+// so references from history stay valid and it can be restored; rows that only join things are kept in trash.extra.
+for (const t of ["cases", "documents", "evidence", "claims", "scenarios"])
+  if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((c) => c.name === "deleted_at")) db.exec(`ALTER TABLE ${t} ADD COLUMN deleted_at TEXT`);
+db.exec(`CREATE TABLE IF NOT EXISTS trash (
+  id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL, kind TEXT NOT NULL, item_id INTEGER NOT NULL, label TEXT NOT NULL,
+  extra TEXT NOT NULL DEFAULT '{}', deleted_by INTEGER, deleted_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
 
 export function all<T = any>(sql: string, ...p: any[]): T[] {
   return db.prepare(sql).all(...p) as T[];

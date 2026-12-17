@@ -2,6 +2,7 @@ import React, { useCallback, useContext, useEffect, useState } from "react";
 import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Inbox, Plus, ChevronsUpDown, ChevronDown } from "./icons";
 import { SignIn, Setup, Account, Users as UsersPage } from "./pages/account";
 import { useLoad, MeCtx, CaseCtx, claimTask, endClaimTask, type Me } from "./shared";
+import { AskAi } from "./assist";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Routes, Route, NavLink, Link, Outlet, Navigate, useNavigate, useParams, useLocation } from "react-router-dom";
 import { api, LIBS } from "./api";
@@ -13,6 +14,7 @@ import { Strategy, NotePage } from "./pages/strategy";
 import { Financial, ReportView, ScenarioPage } from "./pages/financial";
 import { Claims, ClaimBuilder } from "./pages/claims";
 import { Packs } from "./pages/packs";
+import { TrashPage } from "./pages/trash";
 import { Gallery } from "./pages/gallery";
 import { HomePage } from "./pages/home";
 import { DialogProvider, ToastProvider, Avatar } from "./ui";
@@ -20,7 +22,7 @@ import { areaIcon } from "./areas";
 
 const PAGE: Record<string, string> = {
   library: "Library", documents: "Document", evidence: "Evidence register", strategy: "Strategy & Ideas", scenarios: "Financial scenarios",
-  reports: "Financial scenarios", claims: "Claims", packs: "Dispute pack", members: "Access & permissions",
+  reports: "Financial scenarios", claims: "Claims", packs: "Dispute pack", members: "Access & permissions", trash: "Trash",
 };
 const LIB_ICON: Record<string, React.ComponentType<any>> = { correspondence: Mail, contracts: FileText, legal: Scale, reports: Clipboard, financial: Coins };
 
@@ -79,12 +81,15 @@ function CaseNav({ kase }: { kase: any }) {
       <NavLink to={`/cases/${cid}/evidence`}>{areaIcon("evidence")}Evidence{c(kase.stats.evidence)}</NavLink>
       <NavLink to={`/cases/${cid}/strategy`}>{areaIcon("strategy")}Strategy &amp; ideas{c(Number(kase.counts.strategy) || 0)}</NavLink>
       <NavLink to={`/cases/${cid}/scenarios`}>{areaIcon("scenarios")}Financial scenarios{c(kase.stats.reports)}</NavLink>
+      <span className="navhint">Work out how much is owed</span>
       <div className="navhead"><span className="stepno">3</span>Claim</div>
       <NavLink to={`/cases/${cid}/claims`}>{areaIcon("claims")}Claims{c(kase.stats.claims)}</NavLink>
       <div className="navhead"><span className="stepno">4</span>Issue</div>
       <NavLink to={`/cases/${cid}/packs`}>{areaIcon("packs")}Dispute pack{c(kase.stats.packs)}</NavLink>
+      <span className="navhint">The final document you send</span>
       <div className="navsep" />
       <NavLink to={`/cases/${cid}/members`}>{areaIcon("members")}Access</NavLink>
+      <NavLink to={`/cases/${cid}/trash`}>{areaIcon("trash")}Trash</NavLink>
     </nav>
   );
 }
@@ -115,15 +120,15 @@ function CaseSwitcher({ current, cases }: { current: any | null; cases: any[] | 
           {(cases?.length || 0) > 6 && <input className="switcher-search" autoFocus placeholder="Find a case" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a case" />}
           <div className="switcher-list">
             {list.map((c) => (
-              <button type="button" role="option" aria-selected={current?.id === c.id} key={c.id} className={current?.id === c.id ? "on" : ""} onClick={() => go(`/cases/${c.id}`)}>
+              <button type="button" role="option" aria-selected={current?.id === c.id} key={c.id} className={current?.id === c.id ? "ghost on" : "ghost"} onClick={() => go(`/cases/${c.id}`)}>
                 <span className="sw-title">{c.title}</span><span className="sw-meta">{[c.reference, c.role].filter(Boolean).join(" · ")}</span>
               </button>
             ))}
             {cases && !list.length && <div className="muted small sw-empty">{q ? "No case matches." : "You are not on any case yet."}</div>}
           </div>
           <div className="switcher-foot">
-            <button type="button" onClick={() => go("/cases")}><Briefcase size={15} />All cases</button>
-            <button type="button" onClick={() => go("/cases?new=1")}><Plus size={15} />New case</button>
+            <button type="button" className="ghost" onClick={() => go("/cases")}><Briefcase size={15} />All cases</button>
+            <button type="button" className="ghost" onClick={() => go("/cases?new=1")}><Plus size={15} />New case</button>
           </div>
         </div>
       )}
@@ -147,6 +152,7 @@ function Frame({ kase, crumbs, title, note, children }: { kase?: any; crumbs: Re
   const last = !kase ? lastCase() : 0;
   const [lastKase] = useLoad<any>(() => (last ? api(`/cases/${last}`).catch(() => null) : Promise.resolve(null)), [last]);
   const shown = kase || lastKase;
+  const [asking, setAsking] = useState(false);
   return (
     <div className={`app ${open ? "" : "collapsed"} ${mobileNav ? "navopen" : ""}`}>
       {mobileNav && <div className="scrim" onClick={() => setMobileNav(false)} aria-hidden="true" />}
@@ -184,7 +190,9 @@ function Frame({ kase, crumbs, title, note, children }: { kase?: any; crumbs: Re
             {crumbs.map((c, i) => <li key={i} aria-current={i === crumbs.length - 1 ? "page" : undefined}>{c}</li>)}
           </ol>
           {note && <span className="topnote">{note}</span>}
+          {kase && me.ai.enabled && <button className="secondary sm askbtn" onClick={() => setAsking(true)}>Ask AI</button>}
         </header>
+        {asking && kase && <AskAi caseId={kase.id} onClose={() => setAsking(false)} />}
         <main className="main">{children}</main>
       </div>
     </div>
@@ -281,6 +289,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="claims/:id" element={<ClaimBuilder />} />
           <Route path="packs" element={<Packs />} />
           <Route path="members" element={<Members />} />
+          <Route path="trash" element={<TrashPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/home" replace />} />
       </Route>
