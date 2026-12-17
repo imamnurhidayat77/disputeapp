@@ -103,6 +103,8 @@ export function ClaimBuilder() {
   // ?calc=1 and ?find=1 (from the case overview) open "Calculate the amount" or "Find evidence" straight away.
   const wants = (k: string) => new URLSearchParams(location.search).get(k) === "1";
   const [finding, setFinding] = useState(() => wants("find"));
+  // Bumped by the next-step button: AI drafting starts step 1 (Summarise) itself instead of only scrolling to it.
+  const [kick, setKick] = useState(0);
   const [calcing, setCalcing] = useState(() => wants("calc"));
   useEffect(() => { setTab(startTab()); setCalcing(wants("calc")); setFinding(wants("find")); }, [id]);
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
@@ -131,7 +133,7 @@ export function ClaimBuilder() {
     : !c.evidence.length ? (hasDocs
       ? { text: `No evidence for ${c.ref} yet. Let the AI read your documents and point out the parts that prove it; you tick the ones to keep.`, cta: "Find evidence with AI", go: () => { goTo("ai", "Material"); setFinding(true); } }
       : { text: `No documents yet. Import the contract or correspondence first, then the AI can find the evidence for ${c.ref}.`, cta: "Import documents", go: () => nav(`/cases/${kase.id}/library/${firstLib}?import=1`) })
-    : !summarised && !c.summary ? { text: `${c.ref} has evidence. Let the AI write the draft for you to check, or write the sections yourself on the Claim tab.`, cta: "Write the draft with AI", go: () => goTo("ai", "Let AI write") }
+    : !summarised && !c.summary ? { text: `${c.ref} has evidence. Let the AI write the draft for you to check, or write the sections yourself on the Claim tab.`, cta: "Write the draft with AI", go: () => { goTo("ai", "Step 1"); setKick((k) => k + 1); } }
     : summarised && !c.confirm_run ? { text: "Check what the AI summarised and confirm which evidence, notes and report the draft may use.", cta: "Confirm the inputs", go: () => goTo("ai", "Step 2") }
     : c.confirm_run && !c.draft_run ? { text: "Inputs are confirmed. Let AI draft the four sections.", cta: "Draft the claim", go: () => goTo("ai", "Step 3") }
     : { text: "Read the amount, summary, detail and evidence on the Claim tab, adjust anything, then approve.", cta: "Review and approve", go: () => { goTo("claim"); setTimeout(() => document.querySelector(".sticky-actions")?.scrollIntoView({ behavior: "smooth", block: "end" }), 60); } };
@@ -182,7 +184,7 @@ export function ClaimBuilder() {
         ))}
       </div>
       {tab === "claim" && <ClaimForm c={c} onSaved={refresh} goAi={() => setTab("ai")} approveMain={!next || next.cta === "Review and approve"} />}
-      {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} />}
+      {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} kick={kick} />}
       {tab === "inputs" && (
         <div className="grid2 top">
           <div><div className="h3">Linked evidence</div>{c.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={refresh} />)}{!c.evidence.length && <div className="empty small">No evidence linked yet. Extract passages from documents (or results from financial reports) and link them to {c.ref}.</div>}</div>
@@ -570,7 +572,7 @@ function NoteModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
   );
 }
 
-function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding, calcing, setCalcing }: { calcing: boolean; setCalcing: (v: boolean) => void; c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
+function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding, calcing, setCalcing, kick }: { kick: number; calcing: boolean; setCalcing: (v: boolean) => void; c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
   const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
@@ -598,6 +600,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
     setBusy("");
   };
   const ai = useAiOn();
+  useEffect(() => { if (kick && write && c.evidence.length && !busy) { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); } }, [kick]);
   const [argsBusy, setArgsBusy] = useState(false);
   const suggestArgs = async () => {
     setArgsBusy(true); setErr("");
