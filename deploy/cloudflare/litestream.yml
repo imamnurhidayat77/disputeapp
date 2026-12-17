@@ -1,0 +1,12 @@
+# Streams the app database to R2. Values come from the container environment (set by src/worker.ts).
+dbs:
+  - path: /data/platform.db
+    replica:
+      type: s3
+      bucket: ${R2_BUCKET}
+      path: db/platform.db
+      endpoint: https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+      region: auto
+      access-key-id: ${LITESTREAM_ACCESS_KEY_ID}
+      secret-access-key: ${LITESTREAM_SECRET_ACCESS_KEY}
+      sync-interval: 1s

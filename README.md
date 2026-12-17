@@ -14,7 +14,7 @@ npm start                 # http://localhost:3001
 
 On first visit the app asks you to create the administrator account. The administrator adds the rest of the team under **Users** (each with a temporary password they change under **Your account**); case owners then grant each person owner, editor or viewer access per case.
 
-Production settings: `NODE_ENV=production` (session cookie marked Secure; serve over HTTPS), `TRUST_PROXY=1` when behind a reverse proxy, `DATA_DIR` for the database and files, `PORT`.
+Production settings (for Cloudflare see `deploy/cloudflare/README.md`): `NODE_ENV=production` (session cookie marked Secure; serve over HTTPS), `TRUST_PROXY=1` when behind a reverse proxy, `DATA_DIR` for the database and files, `PORT`.
 
 Optional demo data: `npm run seed` adds three demo people (no passwords; an administrator can set one) and an empty demo case. If you run it before creating the administrator, the administrator becomes an owner of that case.
 
@@ -44,7 +44,7 @@ Development: `npm run dev:api` and `npm run dev:web` (Vite on :5173, proxying `/
 ## Prototype limits
 
 - Sign-in is email + password (scrypt hashes, httpOnly session cookie, 14-day sessions, sign-in rate limit, same-origin check on writes). There is no SSO, email invitations or self-service password reset yet: an administrator resets passwords.
-- Files are stored on local disk and in SQLite. Move to object storage + Postgres for multi-user hosting.
+- Files are stored on local disk (or R2 on Cloudflare, see `deploy/cloudflare/README.md`) and data in SQLite. One server instance only: SQLite has a single writer.
 - Text extraction covers PDF (with a text layer), .eml, plain text, CSV and images. Word documents, Outlook .msg and scanned PDFs (OCR) are not yet imported.
 - The financial engine sums categories with multipliers, deductions, adjustments and simple interest. Richer contract formulas would be added per dispute type.
 - The Claude path is written but was not run against the live API here (no key in this environment); the offline template was used for the demo output.

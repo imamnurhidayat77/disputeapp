@@ -1,0 +1,19 @@
+{
+  "name": "dispute-platform-cloudflare",
+  "private": true,
+  "description": "Cloudflare deploy: a Worker that runs the dispute platform in a Container, with files in R2",
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc -p .",
+    "logs": "wrangler tail"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "0.3.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261214.1",
+    "typescript": "7.0.2",
+    "wrangler": "4.175.0"
+  }
+}
