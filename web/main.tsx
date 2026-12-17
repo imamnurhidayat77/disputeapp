@@ -1,5 +1,5 @@
 import React, { useCallback, useContext, useEffect, useState } from "react";
-import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Inbox, Plus, ChevronsUpDown } from "./icons";
+import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Inbox, Plus, ChevronsUpDown, ChevronDown } from "./icons";
 import { SignIn, Setup, Account, Users as UsersPage } from "./pages/account";
 import { useLoad, MeCtx, CaseCtx, type Me } from "./shared";
 import { createRoot } from "react-dom/client";
@@ -50,29 +50,42 @@ async function signOut() {
 const LAST_CASE = "lastCase";
 const lastCase = () => Number(localStorage.getItem(LAST_CASE)) || 0;
 
-/** Sidebar navigation for one case, in the order the work is done. */
+const NAV_LIB: Record<string, string> = { correspondence: "Correspondence", contracts: "Contracts", legal: "Legal", reports: "Reports", financial: "Financial ledger" };
+
+/** Sidebar navigation for one case, in the order the work is done. Counts show only when there is something. */
 function CaseNav({ kase }: { kase: any }) {
   const cid = kase.id;
-  const n = (k: string) => (kase.counts[k] ? <span className="count">{kase.counts[k]}</span> : null);
-  const c = (v: number) => <span className="count">{v}</span>;
+  const { pathname } = useLocation();
+  const c = (v: number) => (v ? <span className="count">{v}</span> : null);
+  const inDocs = new RegExp(`^/cases/${cid}/(library|documents)/`).test(pathname);
+  const [docsOpen, setDocsOpen] = useState(() => localStorage.getItem("navDocs") !== "closed");
+  useEffect(() => { if (inDocs) setDocsOpen(true); }, [inDocs]);
+  const toggleDocs = () => { const o = !docsOpen; setDocsOpen(o); localStorage.setItem("navDocs", o ? "open" : "closed"); };
+  const libs = ["correspondence", "contracts", "legal", "reports", "financial"];
+  const total = libs.reduce((n, l) => n + (Number(kase.counts[l]) || 0), 0);
   return (
-    <>
-      <NavLink to={`/cases/${cid}`} end>{areaIcon("overview")}Case overview</NavLink>
-      <div className="navhead"><span className="stepno">1</span>Collect documents</div>
-      {["correspondence", "contracts", "legal", "reports", "financial"].map((l) => {
-        return <NavLink key={l} to={`/cases/${cid}/library/${l}`}>{areaIcon(l)}{LIBS[l]} {n(l)}</NavLink>;
-      })}
-      <div className="navhead"><span className="stepno">2</span>Build the case</div>
-      <NavLink to={`/cases/${cid}/evidence`}>{areaIcon("evidence")}Evidence register {c(kase.stats.evidence)}</NavLink>
-      <NavLink to={`/cases/${cid}/strategy`}>{areaIcon("strategy")}Strategy &amp; Ideas {n("strategy")}</NavLink>
-      <NavLink to={`/cases/${cid}/scenarios`}>{areaIcon("scenarios")}Financial scenarios {c(kase.stats.reports)}</NavLink>
-      <div className="navhead"><span className="stepno">3</span>Write claims</div>
-      <NavLink to={`/cases/${cid}/claims`}>{areaIcon("claims")}Claims {c(kase.stats.claims)}</NavLink>
+    <nav className="casenav" aria-label={`Case: ${kase.title}`}>
+      <NavLink to={`/cases/${cid}`} end>{areaIcon("overview")}Overview</NavLink>
+      <div className="navhead"><span className="stepno">1</span>Collect</div>
+      <button type="button" className={`navgroup ${inDocs ? "has-active" : ""}`} aria-expanded={docsOpen} onClick={toggleDocs}>
+        {areaIcon("contracts")}Documents{!docsOpen && c(total)}<ChevronDown size={14} className={`chev ${docsOpen ? "up" : ""}`} />
+      </button>
+      {docsOpen && (
+        <div className="navsub">
+          {libs.map((l) => <NavLink key={l} to={`/cases/${cid}/library/${l}`} title={LIBS[l]}>{areaIcon(l)}{NAV_LIB[l]}{c(Number(kase.counts[l]) || 0)}</NavLink>)}
+        </div>
+      )}
+      <div className="navhead"><span className="stepno">2</span>Build</div>
+      <NavLink to={`/cases/${cid}/evidence`}>{areaIcon("evidence")}Evidence{c(kase.stats.evidence)}</NavLink>
+      <NavLink to={`/cases/${cid}/strategy`}>{areaIcon("strategy")}Strategy &amp; ideas{c(Number(kase.counts.strategy) || 0)}</NavLink>
+      <NavLink to={`/cases/${cid}/scenarios`}>{areaIcon("scenarios")}Financial scenarios{c(kase.stats.reports)}</NavLink>
+      <div className="navhead"><span className="stepno">3</span>Claim</div>
+      <NavLink to={`/cases/${cid}/claims`}>{areaIcon("claims")}Claims{c(kase.stats.claims)}</NavLink>
       <div className="navhead"><span className="stepno">4</span>Issue</div>
-      <NavLink to={`/cases/${cid}/packs`}>{areaIcon("packs")}Dispute pack {c(kase.stats.packs)}</NavLink>
-      <div className="navhead">Case settings</div>
-      <NavLink to={`/cases/${cid}/members`}><Users />Access &amp; permissions</NavLink>
-    </>
+      <NavLink to={`/cases/${cid}/packs`}>{areaIcon("packs")}Dispute pack{c(kase.stats.packs)}</NavLink>
+      <div className="navsep" />
+      <NavLink to={`/cases/${cid}/members`}>{areaIcon("members")}Access</NavLink>
+    </nav>
   );
 }
 
@@ -143,9 +156,11 @@ function Frame({ kase, crumbs, title, note, children }: { kase?: any; crumbs: Re
         <div className="navgap" />
         <CaseSwitcher current={shown} cases={cases} />
         {shown && <CaseNav kase={shown} />}
-        <div className="navhead">Workspace</div>
-        <NavLink to="/cases" end><Briefcase />All cases</NavLink>
-        {me.user.is_admin ? <NavLink to="/admin/users"><Users />Users</NavLink> : null}
+        <div className="workspace">
+          <div className="navhead">Workspace</div>
+          <NavLink to="/cases" end><Briefcase />All cases</NavLink>
+          {me.user.is_admin ? <NavLink to="/admin/users"><Users />Users</NavLink> : null}
+        </div>
         <div className="sidefoot">
           <span className={`aistate ${me.ai.enabled ? "ok" : "warn"}`} title={me.ai.enabled ? "" : "Set ANTHROPIC_API_KEY to draft with Claude"}>
             <span className="dot" aria-hidden="true" />{me.ai.enabled ? `AI drafting: ${me.ai.model}` : "AI drafting: offline template"}
