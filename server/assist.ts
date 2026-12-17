@@ -124,3 +124,14 @@ export async function askCase(caseId: number, kase: any, question: string) {
   const sources = (out.sources ?? []).map((s: any) => source(docs, s.document_id, s.page, s.quote)).filter(Boolean).slice(0, 6);
   return { engine: MODEL, answer: String(out.answer ?? ""), sources };
 }
+
+/* g. executive summary for the pack */
+export async function draftExecSummary(caseId: number, kase: any) {
+  const claims = all("SELECT ref, title, amount, amount_status, relation_type, remedy_text, summary FROM claims WHERE case_id=? AND status='approved' ORDER BY sort_order, id", caseId);
+  if (!claims.length) fail(400, "Approve at least one claim first.");
+  const out = await ask("You write the executive summary at the front of a dispute pack.",
+    "Write 2-4 short paragraphs: what the dispute is about, what is claimed (each claim by its ref, with its amount where it has one), the total claimed excluding overlapping or fallback claims, and the outcome sought. Keep the evidence refs in square brackets exactly as they appear in the claim summaries (e.g. [EV-001]). Formal but plain; no headings, no bullet points.",
+    `<case title="${attr(kase.title)}">\nDescription: ${kase.description ?? ""}\nOutcome sought: ${kase.outcome_sought ?? ""}\n</case>\n${claims.map((c) => `<claim ref="${c.ref}" title="${attr(c.title)}" amount="${c.amount ?? ""}" amount_is="${c.amount_status}" relation="${c.relation_type}">\nRemedy: ${c.remedy_text ?? ""}\n${c.summary ?? ""}\n</claim>`).join("\n")}`,
+    obj({ text: str }));
+  return { engine: MODEL, text: String(out.text ?? "") };
+}

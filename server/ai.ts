@@ -358,3 +358,18 @@ export async function suggestClaims(kase: { title: string; description?: string 
   const out = await callClaude("Suggest the claims.", materials, CLAIMS_SCHEMA, CLAIMS_SYSTEM);
   return { engine: MODEL, claims: (out.claims ?? []).slice(0, 6) };
 }
+
+/* ------------------------------------------------------------------ confirm step: argument suggestions */
+
+const ARGS_SCHEMA = { type: "object", additionalProperties: false, required: ["principal", "alternatives"],
+  properties: { principal: { type: "string" }, alternatives: { type: "array", items: { type: "string" } } } };
+
+/** Proposes the principal argument and fallbacks for the Confirm step; the person edits before confirming. */
+export async function suggestArguments(claimId: number) {
+  if (!aiEnabled()) throw new HttpError(409, "AI is not set up on this server. You can still write the arguments yourself.");
+  const inp = gatherClaimInputs(claimId);
+  if (!inp.evidence.length) throw new HttpError(409, "Link at least one evidence item to this claim first.");
+  const out = await callClaude(`For claim ${inp.claim.ref}, propose the principal argument (the single strongest reason the claim should succeed, 1-3 plain sentences citing evidence refs in square brackets) and up to 3 alternative arguments (fallback reasons if the principal one fails, one or two sentences each, citing evidence). Use only the materials. Do not repeat the principal argument as an alternative.`,
+    materialsBlock(inp), ARGS_SCHEMA);
+  return { engine: MODEL, principal: String(out.principal ?? ""), alternatives: (out.alternatives ?? []).slice(0, 3).map(String) };
+}

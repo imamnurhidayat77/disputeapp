@@ -4,7 +4,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { api, fileUrl, money, label, fmtDateTime } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
-import { useAiOn, PackCheck } from "../assist";
+import { useAiOn, PackCheck, ExecSummary } from "../assist";
 import { Download, FileText, Check } from "../icons";
 
 const ORDER = ["Cover and executive summary", "Claim schedule", "Detailed claims (four sections each)", "Evidence index and exhibits", "Traceability appendix"];
@@ -47,6 +47,7 @@ export function Packs() {
           <ol className="steps">{ORDER.map((x) => <li key={x}>{x}</li>)}</ol>
         </div>
       </div>
+      {claims && approved.length > 0 && <ExecSummary kase={kase} ai={ai && canWrite(kase.role)} write={canWrite(kase.role)} onSaved={reloadCase} />}
       <div className="h3 mt">Issued versions</div>
       {packs && !packs.length ? <div className="empty">Nothing issued yet.</div> : (
         <table className="tbl">

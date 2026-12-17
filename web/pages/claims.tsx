@@ -7,6 +7,7 @@ import { api, money, label, fmtDate, fmtDateTime } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, startClaimTask } from "../shared";
 import { EvidenceCard, Citation } from "./library";
 import { guess, cat } from "./financial";
+import { useAiOn } from "../assist";
 import { Alert, Plus, ArrowLeft, Check, ChevronRight } from "../icons";
 
 export function Claims() {
@@ -587,6 +588,14 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
     try { await api(`/claims/${c.id}/${stage}`, { method: "POST", body }); onChange(); } catch (e: any) { setErr(e.message); }
     setBusy("");
   };
+  const ai = useAiOn();
+  const [argsBusy, setArgsBusy] = useState(false);
+  const suggestArgs = async () => {
+    setArgsBusy(true); setErr("");
+    try { const r = await api(`/claims/${c.id}/ai-arguments`, { method: "POST" }); setConf((x: any) => ({ ...x, principal: r.principal, alternatives: r.alternatives.join("\n") })); }
+    catch (x: any) { setErr(x.message); }
+    setArgsBusy(false);
+  };
   const toggle = (k: string, id: number) => setConf({ ...conf, [k]: conf[k].includes(id) ? conf[k].filter((x: number) => x !== id) : [...conf[k], id] });
   // One click for steps 1-3: summarise, use all linked material, draft. The person still reads and approves on the Claim tab.
   const auto = async () => {
@@ -647,6 +656,8 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
         <div className="small muted">Edit the summary, choose the principal and any alternative argument, and approve the exact notes, evidence and report versions the draft may use.</div>
         {c.changes_since_confirm.length > 0 && <div className="notice small"><Alert /> Since your last confirmation: {c.changes_since_confirm.join(" ")}</div>}
         <label className="block">Confirmed summary<textarea disabled={!write} rows={4} value={conf.summary} onChange={(e) => setConf({ ...conf, summary: e.target.value })} /></label>
+        {write && ai && summarised && <div className="row between gap wrap ai-find"><span className="small">Not sure how to argue it? The AI can propose the main argument and fallbacks from the evidence. You edit them before confirming.</span>
+          <button type="button" className="secondary sm" disabled={argsBusy} onClick={async () => { if ((conf.principal || conf.alternatives) && !(await confirm({ title: "Replace your arguments?", body: "The AI's suggestion replaces what is in Principal argument and Alternative arguments.", confirmLabel: "Replace" }))) return; suggestArgs(); }}>{argsBusy ? "Thinking…" : "Suggest arguments with AI"}</button></div>}
         <label className="block">Principal argument<span className="muted small"> · the main reason the claim should succeed</span><textarea disabled={!write} rows={2} placeholder="e.g. The amounts became due under clause 14 because no payment schedule was issued in time." value={conf.principal} onChange={(e) => setConf({ ...conf, principal: e.target.value })} /></label>
         <div className="row gap wrap small">{c.notes.filter((n: any) => n.note_type === "argument").map((n: any) => <button key={n.id} type="button" className="link" onClick={() => setConf({ ...conf, principal: n.body })}>Use note: {n.title}</button>)}</div>
         <label className="block">Alternative arguments<span className="muted small"> · optional, one per line: fallback reasons if the main one fails</span><textarea disabled={!write} rows={2} value={conf.alternatives} onChange={(e) => setConf({ ...conf, alternatives: e.target.value })} /></label>

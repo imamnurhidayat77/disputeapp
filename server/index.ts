@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, clauseAt, docPages, type Library } from "./ingest.ts";
 import { runScenario } from "./finance.ts";
-import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase } from "./assist.ts";
-import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims } from "./ai.ts";
+import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary } from "./assist.ts";
+import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims, suggestArguments } from "./ai.ts";
 import { issuePack } from "./pack.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
   passwordProblem, DUMMY_HASH, needsRehash, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
@@ -294,9 +294,11 @@ app.patch("/api/cases/:cid", (req: Req, res) => {
   if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim())) fail(400, "A case needs a title.");
   if (b.parties !== undefined && !Array.isArray(b.parties)) fail(400, "Parties must be a list.");
   checkCaseFields(b);
+  text(b.exec_summary, 20_000, "Executive summary");
   const cur = get("SELECT * FROM cases WHERE id=?", cid(req));
-  run("UPDATE cases SET title=?, reference=?, description=?, parties=?, outcome_sought=? WHERE id=?",
-    b.title ?? cur.title, b.reference ?? cur.reference, b.description ?? cur.description, b.parties ? JSON.stringify(b.parties) : cur.parties, b.outcome_sought ?? cur.outcome_sought, cur.id);
+  run("UPDATE cases SET title=?, reference=?, description=?, parties=?, outcome_sought=?, exec_summary=? WHERE id=?",
+    b.title ?? cur.title, b.reference ?? cur.reference, b.description ?? cur.description, b.parties ? JSON.stringify(b.parties) : cur.parties, b.outcome_sought ?? cur.outcome_sought,
+    b.exec_summary !== undefined ? (String(b.exec_summary).trim() || null) : cur.exec_summary, cur.id);
   audit(cur.id, req.user.id, "case.update");
   res.json({ ok: true });
 });
@@ -483,6 +485,18 @@ app.post("/api/cases/:cid/ai-pack-check", async (req: Req, res) => {
   need(req, cid(req));
   const r = await checkPack(cid(req));
   audit(cid(req), req.user.id, "ai.pack_check", { findings: r.findings.length });
+  res.json(r);
+});
+app.post("/api/claims/:id/ai-arguments", async (req: Req, res) => {
+  const c = caseOf.claim(req.params.id); need(req, c, true);
+  const r = await suggestArguments(Number(req.params.id));
+  audit(c, req.user.id, "ai.suggest_arguments", { claim: Number(req.params.id) });
+  res.json(r);
+});
+app.post("/api/cases/:cid/ai-exec-summary", async (req: Req, res) => {
+  need(req, cid(req), true);
+  const r = await draftExecSummary(cid(req), get("SELECT title, description, outcome_sought FROM cases WHERE id=?", cid(req)));
+  audit(cid(req), req.user.id, "ai.exec_summary");
   res.json(r);
 });
 app.post("/api/cases/:cid/ask", async (req: Req, res) => {

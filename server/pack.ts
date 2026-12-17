@@ -72,6 +72,7 @@ export function buildPackModel(caseId: number, versionNo: number) {
   const manifest = {
     case: { id: kase.id, title: kase.title, reference: kase.reference },
     pack_version: versionNo, generated_at: new Date().toISOString(),
+    executive_summary: kase.exec_summary ? "edited for the pack" : "case description",
     claims: claims.map((c) => ({ ref: c.ref, claim_version: c.version.version_no, approved_at: c.version.approved_at, inputs: c.inputs })),
     evidence: evidence.map((e) => ({ ref: e.ref, fingerprint: e.fingerprint, citation: e.citation, document_id: e.document_id, report_id: e.report_id, location: e.location })),
     reports: reports.map((r) => ({ ref: r.ref, id: r.id, result: r.result, created_at: r.created_at })),
@@ -146,7 +147,7 @@ export async function renderDocx(m: Model, versionNo: number, file: string) {
   body.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 400 }, children: [new TextRun({ text: `Pack version ${versionNo} | Issued ${date}`, color: "555555" })] }));
   body.push(new Paragraph({ children: [new PageBreak()] }));
   body.push(H("1. Executive Summary", HeadingLevel.HEADING_1));
-  if (m.kase.description) body.push(...paras(m.kase.description, refs));
+  if (m.kase.exec_summary || m.kase.description) body.push(...paras(m.kase.exec_summary || m.kase.description, refs));
   body.push(new Paragraph({ spacing: { before: 120, after: 120 }, children: [new TextRun({ text: "Approved claims: ", bold: true }), new TextRun(m.claims.map((c) => `${c.ref} ${c.title}`).join("; "))] }));
   for (const c of m.claims) body.push(new Paragraph({ bullet: { level: 0 }, children: [new TextRun({ text: `${c.ref} ${c.title}: `, bold: true }), ...citedRuns(c.content.summary.split(/\n/)[0], refs)] }));
   body.push(new Paragraph({ spacing: { before: 200 }, children: [new TextRun({ text: "Overall outcome sought: ", bold: true }), new TextRun(`${m.kase.outcome_sought || ""} Total amount claimed (excluding overlapping and alternative claims): ${money(m.total)}.`)] }));
@@ -311,7 +312,7 @@ export async function renderPdf(m: Model, versionNo: number, file: string) {
 
   doc.addPage(); doc.x = 60;
   h1("1. Executive Summary");
-  if (m.kase.description) cited(m.kase.description);
+  if (m.kase.exec_summary || m.kase.description) cited(m.kase.exec_summary || m.kase.description);
   for (const c of m.claims) { doc.font("B").fontSize(10).text(`${c.ref} ${c.title}`); cited(c.content.summary.split(/\n/)[0]); }
   doc.font("B").fontSize(10).text("Overall outcome sought: ", { continued: true }).font("R").text(`${m.kase.outcome_sought || ""} Total amount claimed (excluding overlapping and alternative claims): ${money(m.total)}.`);
 

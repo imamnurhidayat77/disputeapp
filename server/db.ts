@@ -153,6 +153,9 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 `);
 
+// Additive upgrade: the edited executive summary for the next dispute pack.
+if (!(db.prepare("PRAGMA table_info(cases)").all() as any[]).some((c) => c.name === "exec_summary")) db.exec("ALTER TABLE cases ADD COLUMN exec_summary TEXT");
+
 export function all<T = any>(sql: string, ...p: any[]): T[] {
   return db.prepare(sql).all(...p) as T[];
 }

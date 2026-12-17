@@ -157,3 +157,33 @@ export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void
   );
 }
 
+
+/* g. executive summary at the front of the pack */
+export function ExecSummary({ kase, ai, write, onSaved }: { kase: any; ai: boolean; write: boolean; onSaved: () => void }) {
+  const toast = useToast();
+  const [text, setText] = useState<string>(kase.exec_summary ?? "");
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const dirty = text.trim() !== (kase.exec_summary ?? "").trim();
+  const draft = async () => {
+    setBusy("ai"); setErr("");
+    try { setText((await api(`/cases/${kase.id}/ai-exec-summary`, { method: "POST" })).text); } catch (x: any) { setErr(x.message); }
+    setBusy("");
+  };
+  const save = async () => {
+    setBusy("save"); setErr("");
+    try { await api(`/cases/${kase.id}`, { method: "PATCH", body: { exec_summary: text } }); toast(text.trim() ? "Executive summary saved for the next pack." : "Cleared: the pack will use the case description."); onSaved(); }
+    catch (x: any) { setErr(x.message); }
+    setBusy("");
+  };
+  return (
+    <div className="card mt">
+      <div className="row between gap wrap"><div className="h3 nomb">Executive summary <span className="muted small">optional</span></div>
+        {ai && <button className="secondary sm" disabled={!!busy} onClick={draft}>{busy === "ai" ? "Writing…" : text ? "Write a new draft with AI" : "Draft with AI"}</button>}</div>
+      <p className="small muted nomt">The first page of the pack after the cover. Leave it empty to use the case description. Read and edit any AI draft before you save; it cites evidence as [EV-001].</p>
+      <ErrorBox msg={err} />
+      <Textarea aria-label="Executive summary" rows={8} disabled={!write} value={text} placeholder={kase.description || "What the dispute is about, what is claimed and the outcome sought."} onChange={(e) => setText(e.target.value)} />
+      {write && <div className="row gap mt"><Button loading={busy === "save"} disabled={!dirty || !!busy} onClick={save}>Save for the pack</Button>{dirty && <span className="small muted">Not saved yet</span>}</div>}
+    </div>
+  );
+}
