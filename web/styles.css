@@ -587,7 +587,7 @@ label.block > .dateinput, label.block > .inputwrap { display: flex; width: 100%;
 .help:hover, .help:focus-visible { color: var(--heading); border-color: #a1a1aa; outline: none; }
 .help-tip { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%) translateY(2px); width: max-content; max-width: 280px; padding: .55rem .7rem; border-radius: 8px; background: #18181b; color: #fafafa; font-size: .8125rem; font-weight: 400; line-height: 1.45; text-align: left; text-transform: none; letter-spacing: 0; white-space: normal; box-shadow: 0 8px 24px rgba(9, 9, 11, .2); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 120ms ease, transform 120ms var(--ease-out), visibility 120ms; z-index: 50; }
 .help:hover .help-tip, .help:focus .help-tip { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
-.nextbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 0 0 1rem; padding: .75rem 1rem; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--brand); box-shadow: var(--shadow); font-size: .875rem; }
+.nextbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 0 0 1rem; padding: .75rem 1rem; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: .875rem; }
 .nextbar > div { display: flex; flex-direction: column; gap: .15rem; min-width: 0; flex: 1 1 320px; }
 .nextlabel { font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: #a16207; }
 .templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: .6rem; margin-bottom: 1rem; }
@@ -883,3 +883,58 @@ a.tl-title:hover { text-decoration: underline; }
 .answer p { margin: .25rem 0 .75rem; line-height: 1.55; color: var(--heading); }
 .timeline .tl-date { display: grid; justify-items: end; gap: .1rem; }
 .docpane { min-width: 0; } /* a wide ledger table scrolls inside its own box */
+
+/* ================================================================== theme: ink sidebar, tinted workspace
+   The sidebar is a deep ink panel (the app's second neutral layer); the work area is a cool tint so white cards
+   read as paper on a desk. Area colours stay the only accents; brand yellow marks the current place. */
+:root {
+  --bg: #eaeef5; --panel: #f2f5f9; --line: #dde3ec; --line-strong: #c8d0dc;
+  --ink: #0f1a2e; --ink-2: #16243d; --ink-line: rgba(255, 255, 255, .09);
+  --ink-text: #d3dae6; --ink-muted: #94a1b8; --ink-hover: rgba(255, 255, 255, .07); --ink-active: rgba(255, 255, 255, .12);
+  --shadow: 0 1px 2px rgba(15, 26, 46, .06), 0 1px 1px rgba(15, 26, 46, .03);
+  --shadow-md: 0 6px 16px -4px rgba(15, 26, 46, .12), 0 2px 4px -2px rgba(15, 26, 46, .06);
+}
+.main { background: radial-gradient(1200px 320px at 70% -120px, rgba(255, 196, 0, .10), transparent 70%), linear-gradient(180deg, #e6ebf4 0, var(--bg) 280px); }
+
+/* sidebar */
+.side { background: linear-gradient(180deg, var(--ink-2) 0%, var(--ink) 55%); border-right: 1px solid #0a1220; color: var(--ink-text); scrollbar-color: rgba(255,255,255,.18) transparent; }
+.side .brand { color: #fff; }
+.side a, .side .navgroup { color: var(--ink-text); }
+.side a:hover, .side .navgroup:hover { background: var(--ink-hover); color: #fff; }
+.side a.active { background: var(--ink-active); color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+.side a.active svg, .side .navgroup.has-active { color: #fff; }
+.side .navhead { color: var(--ink-muted); }
+.side .stepno { border-color: rgba(255,255,255,.22); color: var(--ink-muted); }
+.side a .count, .side .navgroup .count, .side .navgroup .chev { color: var(--ink-muted); }
+.side a .ni, .side .navgroup .ni, .side a svg { color: var(--ink-muted); }
+.side a:hover .ni, .side a.active .ni, .side .navgroup:hover .ni, .side .navgroup.has-active .ni { color: var(--tf); }
+.side .navsub { border-left-color: var(--ink-line); }
+.side .casenav { background: rgba(255, 255, 255, .035); border-color: var(--ink-line); }
+.side .navgroup:focus-visible, .side a:focus-visible { outline: 2px solid #ffd23f; outline-offset: -2px; }
+/* area colours lifted so they read on ink */
+.side .t-blue { --tf: #8db4ff; } .side .t-violet { --tf: #c2a8ff; } .side .t-green { --tf: #6fd6a1; } .side .t-orange { --tf: #ffad6b; }
+.side .t-teal { --tf: #5fd4cb; } .side .t-rose { --tf: #ff94ae; } .side .t-brand { --tf: #ffd23f; } .side .t-slate { --tf: #d3dae6; }
+.side .switcher-btn { background: rgba(255,255,255,.06); border-color: var(--ink-line); color: #fff; box-shadow: none; }
+.side .switcher-btn:hover { background: rgba(255,255,255,.1) !important; border-color: rgba(255,255,255,.16); }
+.side .switcher-label, .side .switcher-btn svg { color: var(--ink-muted); }
+.side .switcher-menu { color: var(--text); }
+.side .sidefoot { border-top-color: var(--ink-line); }
+.side .aistate { color: var(--ink-muted); }
+.side .who .nm { color: #fff; } .side .who .em { color: var(--ink-muted); }
+.side .iconbtn { color: var(--ink-muted); background: transparent; } .side .iconbtn:hover { color: #fff; background: var(--ink-hover); }
+.side .workspace a { color: var(--ink-text); }
+.side .av { box-shadow: 0 0 0 2px var(--ink); }
+
+/* work area */
+.topbar { background: rgba(255, 255, 255, .92); border-bottom-color: var(--line); box-shadow: 0 1px 0 rgba(15, 26, 46, .02); }
+.card, .tbl, .stat, .casecard, .qs-card, .page, .notice, .nextbar { border-color: var(--line); box-shadow: var(--shadow); }
+.tbl th { background: #f3f6fa; color: #556178; }
+.tbl tbody tr:hover td { background: #f8faff; }
+.pagetitle .itile { box-shadow: 0 2px 6px -2px rgba(15, 26, 46, .18); }
+.empty, .emptystate { background: rgba(255, 255, 255, .7); }
+:root { --bg: #e4e9f2; }
+.main { background: radial-gradient(1100px 300px at 75% -110px, rgba(255, 196, 0, .12), transparent 70%), linear-gradient(180deg, #dde4ef 0, var(--bg) 260px); }
+/* stat tiles: a soft wash of the area colour instead of a bar down the side */
+.stat::before { inset: 0; width: auto; background: linear-gradient(160deg, var(--tb, transparent) 0%, transparent 55%); opacity: .75; }
+.stat > * { position: relative; }
+.nextbar { background: linear-gradient(100deg, #fff8dc 0%, var(--surface) 60%); border-color: #f3dc8a; } /* the next step reads as the one yellow call on the page */
