@@ -232,9 +232,19 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
     amount_report_id: f.amount_report_id ? Number(f.amount_report_id) : null, amount_result_key: f.amount_report_id ? f.amount_result_key || "result" : null,
   });
   const save = () => run(async () => { await api(`/claims/${c.id}`, { method: "PATCH", body: body() }); setDirty(false); setMsg("Changes saved."); onSaved(); });
+  const fin = f.remedy_type !== "non_financial";
   const approve = async () => {
     if (!f.summary?.trim() || !f.detail?.trim()) { setMsg(""); setErr("Write the Summary and Detail sections before approving."); return; }
     const v = (c.versions[0]?.version_no || 0) + 1;
+    // A money claim needs its amount: without one the pack would show it as $0.00. The server refuses it too.
+    const amt = f.amount === "" || f.amount == null ? null : Number(f.amount);
+    if (fin && (amt == null || !(amt > 0))) {
+      const go = await confirm({ title: amt == null ? `${c.ref} has no amount yet` : `${c.ref} needs an amount above zero`,
+        body: <>This is a money claim, so it cannot be approved without the amount claimed: the dispute pack would show it as $0.00. Enter the amount, or calculate it from the ledger on the AI drafting tab. If the claim is not about money, change <b>What are you asking for?</b></>,
+        confirmLabel: "Enter the amount", cancelLabel: "Not now" });
+      if (go) setTimeout(() => { const el = document.getElementById("claim-amount") as HTMLInputElement | null; el?.scrollIntoView({ block: "center" }); el?.focus(); }, 50);
+      return;
+    }
     if (!(await confirm({ title: `Approve ${c.ref} as version ${v}?`, body: "The text and the exact versions of the evidence, notes and reports it relies on are recorded, and this version can be issued in the dispute pack.", confirmLabel: `Approve version ${v}` }))) return;
     run(async () => {
       await api(`/claims/${c.id}`, { method: "PATCH", body: body() });
@@ -243,7 +253,6 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
     });
   };
   const rep = c.reports.find((r: any) => r.id === Number(f.amount_report_id));
-  const fin = f.remedy_type !== "non_financial";
   const empty = !f.summary && !f.detail;
   return (
     <div className="claimform">
@@ -252,7 +261,7 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
         <div className="h3">1. Claim amount and remedy</div>
         <div className="grid3">
           <label className="block">What are you asking for?<select disabled={!write} value={f.remedy_type} onChange={set("remedy_type")}><option value="financial">Money</option><option value="non_financial">Something other than money (e.g. more time)</option><option value="both">Money and something else</option></select></label>
-          {fin && <label className="block">Amount claimed (NZD)<input disabled={!write} type="number" step="0.01" min="0" inputMode="decimal" value={f.amount ?? ""} onChange={set("amount")} /></label>}
+          {fin && <label className="block">Amount claimed (NZD)<input id="claim-amount" disabled={!write} type="number" step="0.01" min="0.01" inputMode="decimal" value={f.amount ?? ""} onChange={set("amount")} /></label>}
           {fin && <label className="block">Is the amount final?<Help>Choose Estimate while the figure can still change, for example while interest is still adding up. Choose Final when it is the exact amount you claim.</Help><select disabled={!write} value={f.amount_status} onChange={set("amount_status")}><option value="provisional">Estimate, may still change</option><option value="confirmed">Final</option></select></label>}
           {fin && <label className="block">Where the amount comes from<Help>The calculation (financial report) that produced this figure. Linking it lets the pack show how the figure was worked out, and warns you if the calculation is run again.</Help><select disabled={!write} value={f.amount_report_id ?? ""} onChange={(e) => { const r = c.reports.find((x: any) => x.id === Number(e.target.value)); setF({ ...f, amount_report_id: e.target.value, amount_result_key: "result", amount: r ? r.result : f.amount }); setDirty(true); }}><option value="">Typed in by hand</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref} ({r.scenario})</option>)}</select></label>}
           {fin && rep && <label className="block">Report line<select disabled={!write} value={f.amount_result_key ?? "result"} onChange={(e) => { const l = rep.snapshot.calculation.find((x: any) => x.key === e.target.value); setF({ ...f, amount_result_key: e.target.value, amount: l ? l.value : f.amount }); setDirty(true); }}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.label}: {money(l.value)}</option>)}</select></label>}
@@ -464,16 +473,19 @@ function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
       const config = { period: { from: dates[0], to: dates[dates.length - 1] }, lines, less, adjustments: [], interest, assumptions: [] };
       const sc = await api(`/cases/${caseId}/scenarios`, { body: { name: `${c.ref}: ${f.kind === "delay" ? "delay costs" : "unpaid amount"}`, description: `Calculated from the claim page for ${c.ref}.`, config } });
       const rep = await api(`/scenarios/${sc.id}/run`, { method: "POST" });
+      if (!(rep.result > 0)) throw new Error(`The calculation came to ${money(rep.result)}, so it was not set as the amount for ${c.ref}. It is kept in Financial scenarios (${rep.ref}) if you want to check it.`);
       await api(`/cases/${caseId}/evidence`, { body: { report_id: rep.id, scope: "result", key: "result", explanation: `The amount claimed in ${c.ref}.`, links: [{ claim_id: c.id, point: "The amount claimed", relation: "supports" }] } });
       await api(`/claims/${c.id}`, { method: "PATCH", body: { amount: rep.result, amount_report_id: rep.id, amount_result_key: "result" } });
       toast(`${money(rep.result)} calculated (${rep.ref}) and set as the amount for ${c.ref}.`); onDone();
     } catch (x: any) { setErr(x.message); setBusy(false); }
   };
   const opts = cats.map((k) => ({ value: k, label: `${cat(k)} (${money(sum(k))})` }));
-  const ready = f && (f.kind === "delay" ? f.delay && Number(f.days) > 0 : f.add) && dates.length;
+  // A claim is for money owed: nothing or less than nothing is not a claim amount.
+  const notPositive = !!f && (f.kind === "delay" ? !!f.delay && Number(f.days) > 0 : !!f.add) && !(preview > 0);
+  const ready = f && (f.kind === "delay" ? f.delay && Number(f.days) > 0 : f.add) && dates.length && !notPositive;
   return (
     <Modal title={`Calculate the amount for ${c.ref}`} description="Uses the entries in your imported spreadsheet. The calculation is saved, so the dispute pack can show how the figure was worked out." busy={busy} onClose={onClose} onSubmit={save}
-      footer={data?.categories.length ? <><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy} disabled={!ready}>Use {money(preview)}{f?.interest && f.kind === "unpaid" ? " + interest" : ""} for {c.ref}</Button></> : undefined}>
+      footer={data?.categories.length ? <><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy} disabled={!ready}>{notPositive ? "Nothing to claim" : <>Use {money(preview)}{f?.interest && f.kind === "unpaid" ? " + interest" : ""} for {c.ref}</>}</Button></> : undefined}>
       <ErrorBox msg={err || loadErr || ""} />
       {!data && !loadErr && <SkeletonLines lines={5} />}
       {data && !data.categories.length && <div className="empty small">No amounts to work from yet. Import a spreadsheet (CSV) of invoices and payments into <Link to={`/cases/${caseId}/library/financial?import=1`}>Financial ledger</Link> first.</div>}
@@ -484,7 +496,7 @@ function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
           ))}
         </div>
         {f.kind === "unpaid" ? <>
-          <Field label="What was charged?"><Select value={f.add} onChange={(e) => setF({ ...f, add: e.target.value })} placeholder="Choose…" options={opts} /></Field>
+          <Field label="What was charged?"><Select value={f.add} onChange={(e) => setF({ ...f, add: e.target.value, less: "" })} placeholder="Choose…" options={opts} /></Field>
           <Field label="What was already paid?" optional><Select value={f.less} onChange={(e) => setF({ ...f, less: e.target.value })} placeholder="Nothing paid" options={opts} /></Field>
           <label className="chk"><input type="checkbox" checked={f.interest} onChange={(e) => setF({ ...f, interest: e.target.checked })} /> Add interest on the unpaid amount</label>
           {f.interest && <div className="grid3">
@@ -500,6 +512,10 @@ function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
           {f.kind === "unpaid" ? <span>{money(sum(f.add))} charged{f.less ? <> − {money(sum(f.less))} paid</> : null}{f.interest ? " + interest" : ""}</span> : <span>{money(sum(f.delay))} × {Number(f.days) || 0} days</span>}
           <b>= {money(preview)}{f.interest && f.kind === "unpaid" ? " + interest" : ""}</b>
         </div>
+        {notPositive && <div className="error small" role="alert">{f.kind === "delay"
+          ? `This comes to ${money(preview)}. Choose a daily cost category with a total above zero.`
+          : f.less === f.add ? "What was charged and what was already paid are the same entries, so nothing is left to claim. Choose a different category for one of them."
+          : `What was already paid (${money(sum(f.less))}) is the same as or more than what was charged (${money(sum(f.add))}), so nothing is left to claim. Check the two categories.`}</div>}
         <div className="small muted">Covers every entry from {fmtDate(dates[0])} to {fmtDate(dates[dates.length - 1])}. For anything more detailed, use <Link to={`/cases/${caseId}/scenarios`}>Financial scenarios</Link>.</div>
       </>}
     </Modal>

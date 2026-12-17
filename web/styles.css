@@ -1234,3 +1234,4 @@ fieldset { min-width: 0; max-width: 100%; }
 .stop-sq { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
 .chat-stopped { color: var(--muted); font-size: .875rem; }
 .warn-text { color: var(--warn, #b45309); font-weight: 600; }
+.packtotal-why { margin: .4rem 0 0; display: grid; gap: .25rem; }

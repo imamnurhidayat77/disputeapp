@@ -192,6 +192,7 @@ function checkClaim(b: any, caseId: number, self?: number) {
   for (const k of ["summary", "detail", "remedy_text", "relation_note", "amount_basis"]) text(b[k], 100_000, k.replace("_", " "));
   oneOf(b.remedy_type, CLAIM_ENUMS.remedy_type, "Remedy"); oneOf(b.amount_status, CLAIM_ENUMS.amount_status, "Amount status"); oneOf(b.relation_type, CLAIM_ENUMS.relation_type, "Relationship");
   if ("amount" in b) b.amount = num(b.amount, "Amount");
+  if (b.amount != null && !(b.amount > 0)) fail(400, "The amount claimed must be more than zero. Leave it empty if it is not known yet.");
   if (b.amount_report_id != null) idsInCase("reports", b.amount_report_id, caseId, "Amount report");
   if (b.relation_claim_id != null) { idsInCase("claims", b.relation_claim_id, caseId, "Related claim"); if (Number(b.relation_claim_id) === self) fail(400, "A claim cannot relate to itself."); }
 }
@@ -859,6 +860,7 @@ app.post("/api/claims/:id/use-latest-report", (req: Req, res) => {
   const key = claim.amount_result_key || "result";
   const line = (latest.snapshot.calculation || []).find((l: any) => l.key === key);
   const amount = line ? line.value : latest.result;
+  if (!(amount > 0)) fail(400, `${latest.ref} comes to ${amount}, so it cannot be the amount claimed. Check the calculation in Financial scenarios.`);
   run(`UPDATE claims SET amount_report_id=?, amount_result_key=?, amount=?, status=CASE WHEN status='approved' THEN 'in_review' ELSE status END, updated_at=datetime('now') WHERE id=?`,
     latest.id, line ? key : "result", amount, claim.id);
   audit(c, req.user.id, "claim.update", { claim: claim.id, report: latest.ref });
@@ -918,7 +920,7 @@ app.post("/api/claims/:id/approve", (req: Req, res) => {
   const conf = get("SELECT * FROM ai_runs WHERE claim_id=? AND stage='confirm' ORDER BY id DESC LIMIT 1", id);
   if (!claim.summary || !claim.detail) fail(400, "The claim needs a summary and detail before approval.");
   // A money claim without an amount would go into the pack as $0.00.
-  if (claim.remedy_type !== "non_financial" && claim.amount == null) fail(400, "Enter the amount claimed before approving. If this claim is not about money, change “What are you asking for?”.");
+  if (claim.remedy_type !== "non_financial" && !(claim.amount > 0)) fail(400, "Enter the amount claimed before approving. If this claim is not about money, change “What are you asking for?”.");
   const confirm = conf ? J(conf.output) : null;
   const inputs = confirm ? sourceInputsNow(id, confirm) : snapshotInputs(gatherClaimInputs(id));
   const rep = claim.amount_report_id ? reportView(claim.amount_report_id) : null;
