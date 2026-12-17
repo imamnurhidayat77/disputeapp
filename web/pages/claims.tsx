@@ -318,6 +318,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence }: { c: a
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const s = c.summary_run?.output;
+  const summarised = !!s && (c.summary_run.inputs?.evidence?.length ?? 0) > 0;
   const [conf, setConf] = useState<any>(null);
   useEffect(() => {
     const prev = c.confirm_run?.output;
@@ -353,7 +354,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence }: { c: a
           <div className="small muted mt">Generated {fmtDateTime(c.summary_run.created_at)} using {label(c.summary_run.engine)}</div>
           <div className="h4">Proposed position</div><CitedText text={s.proposed_position} evidence={c.evidence} reports={c.reports} />
           <div className="grid2">
-            <div><div className="h4">Supporting evidence</div><ul>{s.supporting.map((x: any, i: number) => <li key={i}><b>{x.ref}</b> {x.point}</li>)}</ul></div>
+            <div><div className="h4">Supporting evidence</div><ul>{s.supporting.map((x: any, i: number) => <li key={i}><b>{x.ref}</b> {x.point}</li>)}</ul>{!s.supporting.length && <div className="muted small">None identified.</div>}</div>
             <div><div className="h4">Conflicting evidence</div><ul>{s.conflicting.map((x: any, i: number) => <li key={i}><b>{x.ref}</b> {x.point}</li>)}</ul>{!s.conflicting.length && <div className="muted small">None identified.</div>}</div>
             <div><div className="h4">Possible counterarguments</div><ul>{s.counterarguments.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul></div>
             <div><div className="h4">Gaps</div><ul>{s.gaps.map((x: string, i: number) => <li key={i} className="warn-text">{x}</li>)}</ul>{!s.gaps.length && <div className="muted small">None identified.</div>}</div>
@@ -363,23 +364,24 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence }: { c: a
         </>}
       </section>
 
-      <section className={`card ${s ? "" : "disabled"}`}>
+      <section className={`card ${summarised ? "" : "disabled"}`}>
         <div className="h3">Step 2 · Confirm<Help>Check and adjust what the AI summarised: the position, the arguments, and which evidence, notes and report it may use. The draft in step 3 uses only what you confirm here.</Help></div>
         <div className="small muted">Edit the summary, choose the principal and any alternative argument, and approve the exact notes, evidence and report versions the draft may use.</div>
         {c.changes_since_confirm.length > 0 && <div className="notice small"><Alert /> Since your last confirmation: {c.changes_since_confirm.join(" ")}</div>}
         <label className="block">Confirmed summary<textarea disabled={!write} rows={4} value={conf.summary} onChange={(e) => setConf({ ...conf, summary: e.target.value })} /></label>
-        <label className="block">Principal argument<textarea disabled={!write} rows={2} value={conf.principal} onChange={(e) => setConf({ ...conf, principal: e.target.value })} /></label>
+        <label className="block">Principal argument<span className="muted small"> · the main reason the claim should succeed</span><textarea disabled={!write} rows={2} placeholder="e.g. The amounts became due under clause 14 because no payment schedule was issued in time." value={conf.principal} onChange={(e) => setConf({ ...conf, principal: e.target.value })} /></label>
         <div className="row gap wrap small">{c.notes.filter((n: any) => n.note_type === "argument").map((n: any) => <button key={n.id} type="button" className="link" onClick={() => setConf({ ...conf, principal: n.body })}>Use note: {n.title}</button>)}</div>
-        <label className="block">Alternative arguments to include (one per line)<textarea disabled={!write} rows={2} value={conf.alternatives} onChange={(e) => setConf({ ...conf, alternatives: e.target.value })} /></label>
+        <label className="block">Alternative arguments<span className="muted small"> · optional, one per line: fallback reasons if the main one fails</span><textarea disabled={!write} rows={2} value={conf.alternatives} onChange={(e) => setConf({ ...conf, alternatives: e.target.value })} /></label>
         <div className="grid3">
-          <fieldset><legend>Strategy notes</legend>{c.notes.map((n: any) => <label key={n.id} className="chk"><input type="checkbox" disabled={!write} checked={conf.note_ids.includes(n.id)} onChange={() => toggle("note_ids", n.id)} /> {n.title} <span className="muted">v{n.version_no}</span></label>)}</fieldset>
-          <fieldset><legend>Evidence items</legend>{c.evidence.map((e: any) => <label key={e.id} className="chk" title={e.extract}><input type="checkbox" disabled={!write} checked={conf.evidence_ids.includes(e.id)} onChange={() => toggle("evidence_ids", e.id)} /> <b>{e.ref}</b> <span className="muted">{e.citation.replace(/^EV-\d+: /, "").slice(0, 70)}</span></label>)}</fieldset>
+          <fieldset><legend>Strategy notes</legend>{c.notes.map((n: any) => <label key={n.id} className="chk"><input type="checkbox" disabled={!write} checked={conf.note_ids.includes(n.id)} onChange={() => toggle("note_ids", n.id)} /> {n.title} <span className="muted">v{n.version_no}</span></label>)}{!c.notes.length && <div className="muted small">No notes tagged to {c.ref}. Optional.</div>}</fieldset>
+          <fieldset><legend>Evidence items</legend>{c.evidence.map((e: any) => <label key={e.id} className="chk" title={e.extract}><input type="checkbox" disabled={!write} checked={conf.evidence_ids.includes(e.id)} onChange={() => toggle("evidence_ids", e.id)} /> <b>{e.ref}</b> <span className="muted">{e.citation.replace(/^EV-\d+: /, "").slice(0, 70)}</span></label>)}{!c.evidence.length && <div className="muted small">No evidence linked to {c.ref} yet. Link evidence first (see the material box above).</div>}</fieldset>
           <fieldset><legend>Financial report versions</legend>{c.reports.map((r: any) => <label key={r.id} className="chk"><input type="checkbox" disabled={!write} checked={conf.report_ids.includes(r.id)} onChange={() => toggle("report_ids", r.id)} /> {r.ref} <span className="muted">{money(r.result)}</span>{r.newer_version_available && <span className="warn-text"> (newer: {r.latest_ref})</span>}</label>)}
+            {!c.reports.length && <div className="muted small">No financial reports yet. Only needed for a money claim.</div>}
             {c.reports.length > 0 && <label className="block small">Amount from <select disabled={!write} value={conf.amount_report_id} onChange={(e) => setConf({ ...conf, amount_report_id: e.target.value })}><option value="">none</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref}</option>)}</select>
               {rep && <select disabled={!write} value={conf.amount_result_key} onChange={(e) => setConf({ ...conf, amount_result_key: e.target.value })}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.key}: {money(l.value)}</option>)}</select>}</label>}
           </fieldset>
         </div>
-        {write && <button className="mt" disabled={!s || !!busy} onClick={() => go("confirm", { ...conf, alternatives: conf.alternatives.split("\n").map((x: string) => x.trim()).filter(Boolean), amount_report_id: conf.amount_report_id ? Number(conf.amount_report_id) : null })}>Confirm inputs</button>}
+        {write && <button className="mt" disabled={!summarised || !conf.evidence_ids.length || !!busy} title={!summarised ? "Summarise first" : !conf.evidence_ids.length ? "Tick at least one evidence item the draft may use" : undefined} onClick={() => go("confirm", { ...conf, alternatives: conf.alternatives.split("\n").map((x: string) => x.trim()).filter(Boolean), amount_report_id: conf.amount_report_id ? Number(conf.amount_report_id) : null })}>Confirm inputs</button>}
         {c.confirm_run && <span className="small muted"> Last confirmed {fmtDateTime(c.confirm_run.created_at)}: {c.confirm_run.output.evidence.length} evidence items, {c.confirm_run.output.notes.length} notes, {c.confirm_run.output.reports.length} reports.</span>}
       </section>
 
