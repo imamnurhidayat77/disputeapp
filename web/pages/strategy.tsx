@@ -22,7 +22,7 @@ export function Strategy() {
   const setStatus = (n: any, k: string) => run(async () => { await api(`/notes/${n.id}`, { method: "PATCH", body: { status: k } }); reload(); });
   return (
     <div className="pad">
-      <PageHead icon={areaTile("strategy")} title="Strategy & Ideas" lead="Arguments, counterarguments, open questions and working notes. Private to the case team: never exported in the dispute pack. Notes approved for drafting feed the AI summary.">
+      <PageHead icon={areaTile("strategy")} title="Strategy & Ideas" lead="Your thinking: arguments, what the other side may say, open questions. Only your team sees these; they never go into the dispute pack. Mark a note approved for drafting so the AI uses it.">
         {write && <Link className="btn" to={`/cases/${kase.id}/strategy/new`}><Plus size={15} />New note</Link>}
       </PageHead>
       <div className="filters">

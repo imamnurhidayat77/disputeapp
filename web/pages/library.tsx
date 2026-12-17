@@ -12,7 +12,7 @@ const LEAD: Record<string, string> = {
   contracts: "Agreements, schedules and amendments. Import an amendment as a new version of the original.",
   legal: "Legislation, regulations, decisions, rules and guidance.",
   reports: "Expert and site reports, meeting records and photos.",
-  financial: "Ledgers (CSV), statements and invoices. CSV rows feed the financial scenarios.",
+  financial: "Invoices, statements and spreadsheets of amounts (CSV). The rows of a CSV file are what Financial scenarios add up.",
 };
 const ACCEPT: Record<string, string> = {
   correspondence: ".eml,.pdf,.txt", contracts: ".pdf,.txt", legal: ".pdf,.txt", reports: ".pdf,.txt,.png,.jpg,.jpeg", financial: ".csv,.pdf,.txt",

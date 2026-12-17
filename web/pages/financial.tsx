@@ -43,7 +43,7 @@ export function Financial() {
   const total = data.categories.reduce((n: number, c: any) => n + c.n, 0);
   return (
     <div className="pad">
-      <PageHead icon={areaTile("scenarios")} title="Financial scenarios" lead="Run different calculations against the same ledger. Every run is saved as a fixed report version; claims keep citing the version they were based on, even after a re-run.">
+      <PageHead icon={areaTile("scenarios")} title="Financial scenarios" lead="Work out how much is owed from your financial records. Each time you run a calculation, the result is saved as a report (FR-1, FR-2…) that never changes, so a claim can point to exactly the figures it used.">
         {write && data.categories.length > 0 && <Link className="btn" to={`/cases/${kase.id}/scenarios/new`}><Plus size={15} />New scenario</Link>}
       </PageHead>
       <ErrorBox msg={err} />
@@ -153,7 +153,7 @@ export function ScenarioPage() {
     <div className="pad">
       <Link to={back} className="backlink"><ArrowLeft size={14} />Financial scenarios</Link>
       <PageHead icon={areaTile("scenarios")} title={scenarioId ? `Edit scenario${found ? `: ${found.name}` : ""}` : "New scenario"}
-        lead={scenarioId ? "Changes apply to the next run. Existing report versions stay exactly as they were." : "Choose which ledger categories count, what is deducted, any adjustments and interest. Run it afterwards to produce a report version."} />
+        lead={scenarioId ? "Changes apply to the next run. Existing report versions stay exactly as they were." : "Choose which amounts from your records count, what to subtract (such as payments already received) and any interest. Save it, then run it to get the result."} />
       <ErrorBox msg={loadErr || ""} />
       {!data && !loadErr && <div className="muted">Loading…</div>}
       {data && scenarioId && !found && <div className="error">This scenario no longer exists.</div>}
@@ -228,7 +228,7 @@ function ScenarioForm({ s, categories, onDone }: { s: any; categories: string[];
       </div>
       <label className="block">Description <span className="opt">optional</span><textarea rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>
       <div className="h4 mt">Included amounts</div>
-      <p className="hint nomt">Each line totals one ledger category within the period, multiplied if needed.</p>
+      <p className="hint nomt">Each line adds up one type of amount from your records (for example, invoices) between the two dates.</p>
       {rows("lines", LINE_COLS, "Add a line")}
       <div className="h4 mt">Deductions <span className="opt">optional</span><Help>Ledger categories subtracted from the total, e.g. payments already received or retentions.</Help></div>
       {rows("less", LESS_COLS, "Add a deduction")}

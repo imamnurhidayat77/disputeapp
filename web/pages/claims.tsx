@@ -21,7 +21,7 @@ export function Claims() {
   const total = (claims || []).filter((c) => c.relation_type === "independent").reduce((n, c) => n + (c.amount || 0), 0);
   return (
     <div className="pad">
-      <PageHead icon={areaTile("claims")} title="Claims" lead="Each claim has four sections: amount, summary, detail and attached evidence. Draft them yourself or with AI, then approve; only approved versions go into the dispute pack.">
+      <PageHead icon={areaTile("claims")} title="Claims" lead="A claim is one thing you ask for, such as unpaid invoices or more time. Fill in its four parts yourself or let AI draft them from your evidence, then approve it. Only approved claims go into the dispute pack.">
         {write && <button onClick={() => setCreating(true)}><Plus size={15} />New claim</button>}
       </PageHead>
       {creating && (
@@ -30,9 +30,9 @@ export function Claims() {
           footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={() => setCreating(false)}>Cancel</Button><Button loading={!!busy}>{busy ? "Creating…" : "Create and open"}</Button></>}>
           <ErrorBox msg={err} />
           <Field label="Title" required><Input required placeholder="e.g. Unpaid payment claims 7 to 9" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
-          <Field label="Remedy" hint="What you are asking for. You can change it later.">
+          <Field label="What are you asking for?" hint="You can change it later.">
             <Select value={f.remedy_type} onChange={(e) => setF({ ...f, remedy_type: e.target.value })}
-              options={[{ value: "financial", label: "Financial (an amount of money)" }, { value: "non_financial", label: "Non-financial (e.g. extension of time)" }, { value: "both", label: "Both" }]} />
+              options={[{ value: "financial", label: "Money" }, { value: "non_financial", label: "Something other than money (e.g. more time)" }, { value: "both", label: "Money and something else" }]} />
           </Field>
         </Modal>
       )}
@@ -41,19 +41,19 @@ export function Claims() {
         <div className="empty"><b>No claims yet.</b><div>Create the claims you expect to make. Evidence and strategy notes can then be linked to them.</div></div>
       ) : (
         <table className="tbl">
-          <thead><tr><th>Ref</th><th>Claim</th><th>Remedy</th><th className="num">Amount</th><th>Relationship</th><th className="num">Evidence</th><th>Status</th></tr></thead>
+          <thead><tr><th>Ref</th><th>Claim</th><th>Asking for</th><th className="num">Amount</th><th>Overlap</th><th className="num">Evidence</th><th>Status</th></tr></thead>
           <tbody>{claims?.map((c) => (
             <tr key={c.id} className="clickrow" onClick={(e) => { if (!(e.target as HTMLElement).closest("a")) nav(`/cases/${kase.id}/claims/${c.id}`); }}>
               <td className="nowrap"><Link to={`/cases/${kase.id}/claims/${c.id}`} className="strong">{c.ref}</Link></td>
               <td><Link to={`/cases/${kase.id}/claims/${c.id}`} className="strong">{c.title}</Link></td>
               <td className="small">{label(c.remedy_type)}</td>
               <td className="num">{c.amount != null ? <>{money(c.amount)}<div className="muted small">{label(c.amount_status)}</div></> : <span className="muted">—</span>}</td>
-              <td className="small">{c.relation_type === "independent" ? "Independent" : `${label(c.relation_type)} ${claims.find((x) => x.id === c.relation_claim_id)?.ref ?? ""}`}</td>
+              <td className="small">{c.relation_type === "independent" ? "Stands alone" : `${c.relation_type === "overlaps" ? "Overlaps" : "Fallback for"} ${claims.find((x) => x.id === c.relation_claim_id)?.ref ?? "another claim"}`}</td>
               <td className="num">{c.links || <span className="muted">—</span>}</td>
               <td className="nowrap"><span className={`badge ${c.status}`}>{label(c.status)}</span>{c.approved_version ? <span className="small muted"> v{c.approved_version}</span> : ""}</td>
             </tr>
           ))}
-          {claims && claims.length > 0 && <tr className="total"><td colSpan={3}>Total of independent claims</td><td className="num">{money(total)}</td><td colSpan={3} className="muted small">Overlapping and alternative claims are not added.</td></tr>}
+          {claims && claims.length > 0 && <tr className="total"><td colSpan={3}>Total claimed</td><td className="num">{money(total)}</td><td colSpan={3} className="muted small">Claims that overlap or are a fallback are not counted twice.</td></tr>}
           {!claims && !loadErr && <tr><td colSpan={7} className="muted">Loading…</td></tr>}
           </tbody>
         </table>
@@ -122,7 +122,7 @@ export function ClaimBuilder() {
     : c.confirm_run && !c.draft_run ? { text: "Inputs are confirmed. Let AI draft the four sections.", cta: "Draft the claim", go: () => goTo("ai", "Step 3") }
     : { text: "Read the amount, summary, detail and evidence on the Claim tab, adjust anything, then approve.", cta: "Review and approve", go: () => { goTo("claim"); setTimeout(() => document.querySelector(".sticky-actions")?.scrollIntoView({ behavior: "smooth", block: "end" }), 60); } };
   const steps = [
-    ["Summarised", summarised], ["Inputs confirmed", !!c.confirm_run], ["Drafted", !!c.draft_run], ["Approved", c.versions.length > 0],
+    ["AI summary", summarised], ["You checked it", !!c.confirm_run], ["AI draft", !!c.draft_run], ["Approved", c.versions.length > 0],
   ] as const;
   return (
     <div className="pad">
@@ -232,18 +232,18 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
       <section className="card">
         <div className="h3">1. Claim amount and remedy</div>
         <div className="grid3">
-          <label className="block">Remedy<select disabled={!write} value={f.remedy_type} onChange={set("remedy_type")}><option value="financial">Financial</option><option value="non_financial">Non-financial</option><option value="both">Financial + non-financial</option></select></label>
-          {fin && <label className="block">Amount sought (NZD)<input disabled={!write} type="number" step="0.01" min="0" inputMode="decimal" value={f.amount ?? ""} onChange={set("amount")} /></label>}
-          {fin && <label className="block">Amount status<Help>Provisional: the figure may still change (e.g. interest still running). Confirmed: the final figure you are claiming.</Help><select disabled={!write} value={f.amount_status} onChange={set("amount_status")}><option value="provisional">Provisional</option><option value="confirmed">Confirmed</option></select></label>}
-          {fin && <label className="block">Calculated in<Help>The financial report the amount comes from. Linking it lets the pack cite the exact calculation, and warns you if the report is re-run.</Help><select disabled={!write} value={f.amount_report_id ?? ""} onChange={(e) => { const r = c.reports.find((x: any) => x.id === Number(e.target.value)); setF({ ...f, amount_report_id: e.target.value, amount_result_key: "result", amount: r ? r.result : f.amount }); setDirty(true); }}><option value="">Not linked to a report</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref} ({r.scenario})</option>)}</select></label>}
+          <label className="block">What are you asking for?<select disabled={!write} value={f.remedy_type} onChange={set("remedy_type")}><option value="financial">Money</option><option value="non_financial">Something other than money (e.g. more time)</option><option value="both">Money and something else</option></select></label>
+          {fin && <label className="block">Amount claimed (NZD)<input disabled={!write} type="number" step="0.01" min="0" inputMode="decimal" value={f.amount ?? ""} onChange={set("amount")} /></label>}
+          {fin && <label className="block">Is the amount final?<Help>Choose Estimate while the figure can still change, for example while interest is still adding up. Choose Final when it is the exact amount you claim.</Help><select disabled={!write} value={f.amount_status} onChange={set("amount_status")}><option value="provisional">Estimate, may still change</option><option value="confirmed">Final</option></select></label>}
+          {fin && <label className="block">Where the amount comes from<Help>The calculation (financial report) that produced this figure. Linking it lets the pack show how the figure was worked out, and warns you if the calculation is run again.</Help><select disabled={!write} value={f.amount_report_id ?? ""} onChange={(e) => { const r = c.reports.find((x: any) => x.id === Number(e.target.value)); setF({ ...f, amount_report_id: e.target.value, amount_result_key: "result", amount: r ? r.result : f.amount }); setDirty(true); }}><option value="">Typed in by hand</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref} ({r.scenario})</option>)}</select></label>}
           {fin && rep && <label className="block">Report line<select disabled={!write} value={f.amount_result_key ?? "result"} onChange={(e) => { const l = rep.snapshot.calculation.find((x: any) => x.key === e.target.value); setF({ ...f, amount_result_key: e.target.value, amount: l ? l.value : f.amount }); setDirty(true); }}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.label}: {money(l.value)}</option>)}</select></label>}
         </div>
         {fin && !c.reports.length && <div className="hint">Tip: run a <Link to={`/cases/${kase.id}/scenarios`}>financial scenario</Link> and link the amount to its report so the figure is traceable.</div>}
         {rep?.newer_version_available && <div className="small warn-text"><Alert size={13} /> This claim cites {rep.ref}; {rep.latest_ref} is available. The amount stays on {rep.ref} unless you select the newer version.</div>}
-        {fin && <label className="block">How it was calculated<textarea disabled={!write} rows={2} value={f.amount_basis ?? ""} onChange={set("amount_basis")} /></label>}
-        <label className="block">Outcome sought{f.remedy_type !== "financial" ? " (including non-financial remedies)" : ""}<textarea disabled={!write} rows={2} value={f.remedy_text ?? ""} onChange={set("remedy_text")} /></label>
+        {fin && <label className="block">How the amount was worked out<textarea disabled={!write} rows={2} value={f.amount_basis ?? ""} onChange={set("amount_basis")} /></label>}
+        <label className="block">What you want the other side to do{f.remedy_type !== "financial" ? " (for example, give more time)" : " (for example, pay this amount by a date)"}<textarea disabled={!write} rows={2} value={f.remedy_text ?? ""} onChange={set("remedy_text")} /></label>
         <div className="grid3">
-          <label className="block">Relationship to other claims<Help>Independent claims add up to the total. Overlapping or alternative claims cover the same money another way, so they are not added again.</Help><select disabled={!write} value={f.relation_type} onChange={set("relation_type")}><option value="independent">Independent (adds to the total)</option><option value="overlaps">Overlaps with another claim</option><option value="alternative">Alternative to another claim</option></select></label>
+          <label className="block">Does it overlap another claim?<Help>Most claims stand alone and add to the total. If this claim asks for some of the same money as another claim, or is a fallback in case another claim fails, it is not added to the total twice.</Help><select disabled={!write} value={f.relation_type} onChange={set("relation_type")}><option value="independent">No, it stands alone (adds to the total)</option><option value="overlaps">Yes, it asks for some of the same money</option><option value="alternative">It is a fallback if another claim fails</option></select></label>
           {f.relation_type !== "independent" && <>
             <label className="block">Which claim<select disabled={!write} value={f.relation_claim_id ?? ""} onChange={set("relation_claim_id")}><option value="">Choose…</option>{kase.claims.filter((x: any) => x.id !== c.id).map((x: any) => <option key={x.id} value={x.id}>{x.ref} {x.title}</option>)}</select></label>
             <label className="block">How they relate<input disabled={!write} value={f.relation_note ?? ""} onChange={set("relation_note")} /></label>
@@ -252,13 +252,13 @@ function ClaimForm({ c, onSaved, goAi }: { c: any; onSaved: () => void; goAi: ()
       </section>
       <section className="card">
         <div className="h3">2. Summary</div>
-        <p className="hint nomt">What happened, the basis of the claim and the outcome sought. Cite evidence as [EV-001] and reports as [FR-1 v1: result].</p>
+        <p className="hint nomt">In a few sentences: what happened, why you are entitled to it, and what you want. To point to proof, type its number in square brackets, like [EV-001].</p>
         <textarea disabled={!write} rows={4} value={f.summary ?? ""} onChange={set("summary")} />
         {f.summary && <div className="preview"><div className="previewlabel">Preview with citations</div><CitedText text={f.summary} evidence={c.evidence} reports={c.reports} /></div>}
       </section>
       <section className="card">
         <div className="h3">3. Detail</div>
-        <p className="hint nomt">Facts, chronology, contractual basis and reasoning. Attribute disputed statements; mark unsupported points as [GAP: …].</p>
+        <p className="hint nomt">The full story: the facts in date order, the contract clauses you rely on and your reasoning. Say who said anything the other side disputes. Where proof is still missing, write [GAP: what is missing].</p>
         <textarea disabled={!write} rows={12} value={f.detail ?? ""} onChange={set("detail")} />
         {f.detail && <div className="preview"><div className="previewlabel">Preview with citations</div><CitedText text={f.detail} evidence={c.evidence} reports={c.reports} /></div>}
       </section>

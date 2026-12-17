@@ -341,7 +341,7 @@ function ClaimValues({ kase }: { kase: any }) {
               </Link>
             ))}
           </div>
-          <div className="bar-legend"><span><i style={{ background: "#22a06b" }} />Approved</span><span><i style={{ background: "#3b5bdb" }} />Not approved yet</span><span><i style={{ background: "#c7cedb" }} />Alternative or overlapping (not added to the total)</span></div>
+          <div className="bar-legend"><span><i style={{ background: "#22a06b" }} />Approved</span><span><i style={{ background: "#3b5bdb" }} />Not approved yet</span><span><i style={{ background: "#c7cedb" }} />Overlap or fallback (not counted twice)</span></div>
         </>
       )}
     </div>

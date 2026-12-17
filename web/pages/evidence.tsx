@@ -43,7 +43,7 @@ export function EvidenceRegister() {
   const filtered = Object.values(f).some(Boolean);
   return (
     <div className="pad">
-      <PageHead icon={areaTile("evidence")} title="Evidence register" lead="Every extracted passage, row, image and report result, each with its reference, source version and exact location. One item can support several claims." />
+      <PageHead icon={areaTile("evidence")} title="Evidence register" lead="Evidence is the exact sentence, table row or figure that proves a point. You mark it in a document, and it keeps a note of where it came from. One piece of evidence can help several claims." />
       <div className="filters">
         <SearchInput className="grow" placeholder="Search extracts and explanations" label="Search evidence" value={f.q || ""} onChange={(q) => setF({ ...f, q })} />
         <select aria-label="Library" value={f.library || ""} onChange={set("library")}>
