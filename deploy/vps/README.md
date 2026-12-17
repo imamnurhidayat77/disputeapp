@@ -18,7 +18,8 @@ Optional: Zero Trust, Access, Applications, add a self-hosted app for `dispute.<
 ## 2. Server (Hostinger hPanel, VPS, Terminal, or SSH as root)
 
 ```bash
-apt-get update && apt-get install -y docker.io docker-compose-v2 git
+docker compose version || apt-get install -y docker.io docker-compose-v2   # skip if Docker is already there
+apt-get install -y git
 ssh-keygen -t ed25519 -N "" -f ~/.ssh/disputeapp -C disputeapp-vps
 cat ~/.ssh/disputeapp.pub
 ```
@@ -48,4 +49,5 @@ cd /opt/disputeapp && git pull && cd deploy/vps && docker compose up -d --build
 - Restarts: both containers restart on crash and after a server reboot.
 - Database backup: Litestream keeps the copy in R2 under `db/` (about one second behind). On a new server, the app restores it on first start if the `data` volume is empty.
 - File backup: uploaded files and packs are only on the VPS disk. Turn on the Hostinger VPS backups (hPanel, VPS, Backups) until they are copied to R2 too.
-- Check without the tunnel: `curl -I http://127.0.0.1:3001` on the server.
+- Check without the tunnel: `docker compose exec app node -e "fetch('http://localhost:3001/api/auth/state').then(r=>console.log(r.status))"`.
+- The app publishes no port, so it does not clash with other Docker apps on the same VPS.

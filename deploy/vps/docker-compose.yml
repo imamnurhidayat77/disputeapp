@@ -15,9 +15,7 @@ services:
       TRUST_PROXY: "1"
     volumes:
       - data:/data
-    # Reachable from this machine only, for checks (curl http://127.0.0.1:3001).
-    ports:
-      - "127.0.0.1:3001:3001"
+    # No published port: only the tunnel container reaches the app, so it cannot clash with other apps on the VPS.
 
   tunnel:
     image: cloudflare/cloudflared:2026.12.2
