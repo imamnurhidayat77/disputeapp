@@ -93,7 +93,7 @@ export function Library() {
                 <td className="small nowrap">{d.claim_refs ? String(d.claim_refs).split(",").join(", ") : <span className="muted">—</span>}</td>
               </tr>
             ))}
-            {docs && !docs.length && <tr><td colSpan={7} className="muted">No documents match these filters. <button className="link" onClick={() => setF({})}>Clear filters</button></td></tr>}
+            {docs && !docs.length && <tr><td colSpan={7} className="muted">No documents match these filters.{(f.from || f.to) && " Documents without a date are left out when you filter by date."} <button className="link" onClick={() => setF({})}>Clear filters</button></td></tr>}
             {!docs && !loadErr && <tr><td colSpan={7} className="muted">Loading…</td></tr>}
           </tbody>
         </table>

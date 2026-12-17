@@ -120,15 +120,15 @@ function CaseSwitcher({ current, cases }: { current: any | null; cases: any[] | 
           {(cases?.length || 0) > 6 && <input className="switcher-search" autoFocus placeholder="Find a case" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a case" />}
           <div className="switcher-list">
             {list.map((c) => (
-              <button type="button" role="option" aria-selected={current?.id === c.id} key={c.id} className={current?.id === c.id ? "on" : ""} onClick={() => go(`/cases/${c.id}`)}>
+              <button type="button" role="option" aria-selected={current?.id === c.id} key={c.id} className={current?.id === c.id ? "ghost on" : "ghost"} onClick={() => go(`/cases/${c.id}`)}>
                 <span className="sw-title">{c.title}</span><span className="sw-meta">{[c.reference, c.role].filter(Boolean).join(" · ")}</span>
               </button>
             ))}
             {cases && !list.length && <div className="muted small sw-empty">{q ? "No case matches." : "You are not on any case yet."}</div>}
           </div>
           <div className="switcher-foot">
-            <button type="button" onClick={() => go("/cases")}><Briefcase size={15} />All cases</button>
-            <button type="button" onClick={() => go("/cases?new=1")}><Plus size={15} />New case</button>
+            <button type="button" className="ghost" onClick={() => go("/cases")}><Briefcase size={15} />All cases</button>
+            <button type="button" className="ghost" onClick={() => go("/cases?new=1")}><Plus size={15} />New case</button>
           </div>
         </div>
       )}
