@@ -725,7 +725,7 @@ a.tl-title:hover { text-decoration: underline; }
 .teammate { display: inline-flex; gap: .4rem; align-items: center; }
 .tl-title { display: block; }
 .cc-meter { display: block; height: 6px; border-radius: 99px; background: var(--panel); overflow: hidden; } .cc-meter span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #137a4b, #22a06b); }
-.empty b { display: inline; margin: 0; } .empty > b:first-child { display: block; margin-bottom: .2rem; }
+.empty b { display: inline; margin: 0; } .empty > b:first-child:has(+ div) { display: block; margin-bottom: .2rem; }
 .emptystate-icon:has(.itile) { background: none; width: auto; height: auto; margin-bottom: .75rem; }
 .emptystate { padding: 3rem 1.5rem; }
 /* switcher menu stays inside the sidebar */
