@@ -1244,3 +1244,32 @@ fieldset { min-width: 0; max-width: 100%; }
 button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.template):not(.danger):not(.switcher-btn):not(.navgroup):not(.cal-day):not(.dateinput-btn):not(.sortbtn) {
   background-color: var(--panel) !important; background-image: none !important; border-color: var(--line) !important; color: var(--muted) !important; box-shadow: none !important; opacity: 1;
 }
+
+/* ------------------------------------------------------------------ spacing system
+   One rhythm for every page. Page-level blocks are separated by --stack; a block
+   and the thing it labels (back link and title, filters and the result count and
+   table) sit closer, by --stack-tight; a new titled section gets --section.
+   Inside cards: the same padding everywhere, no stray margin at the edges. */
+:root { --stack-tight: .5rem; --stack: 1.25rem; --section: 2rem; --card-pad: 1.25rem 1.5rem; --grid-gap: 1rem; }
+.pad > * { margin-top: 0; margin-bottom: 0; }
+.pad > * + * { margin-top: var(--stack); }
+.pad > .backlink + *, .pad > .filters + *, .pad > .resultcount + *, .pad > .casebar + *, .pad > .h3 + *, .pad > .h2 + * { margin-top: var(--stack-tight); }
+.pad > .pagetitle + .casebar, .pad > .hero + .casebar { margin-top: var(--stack-tight); }
+.pad > * + .h3, .pad > * + .h2 { margin-top: var(--section); }
+.backlink { margin-bottom: 0; }
+.filters, .resultcount, .casebar, .stepper, .nextbar, .tabs, .hero, .casecards, .pagetitle { margin-bottom: 0; }
+.resultcount { margin-top: 0; }
+
+.card { padding: var(--card-pad); margin-bottom: 0; }
+.card + .card { margin-top: var(--grid-gap); }
+.grid2, .grid3, .casecards { gap: var(--grid-gap); }
+.grid2 > .card + .card, .grid3 > .card + .card, .casecards > * + * { margin-top: 0; }
+.card > :first-child { margin-top: 0; }
+.card > :last-child { margin-bottom: 0; }
+.card > .h3:first-child + .small, .card > .row:first-child + .small { margin-top: .15rem; }
+.notice { margin: 0; }
+* + .notice { margin-top: .75rem; }
+.flow { display: grid; gap: var(--grid-gap); }
+.flow > *, .flow > .card + .card { margin: 0; }
+.overview-main > .card + .card, .overview-side > .card + .card, .overview-main > * , .overview-side > * { margin-top: 0; margin-bottom: 0; }
+.pad > * + .notice { margin-top: var(--stack); }
