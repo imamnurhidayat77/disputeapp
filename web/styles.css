@@ -1112,3 +1112,7 @@ button:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.templ
 .tour-dots li.on { background: var(--brand); transform: scale(1.3); }
 @media (max-width: 560px) { .droplist li { flex-wrap: wrap; } .droplist select { width: 100%; } .casebar .link { margin-left: 0; } }
 #step-confirm { scroll-margin-top: 72px; }
+/* Hover must never look like the current page: a faint hover, and the active item carries a bar as well as a stronger fill. */
+.side a:hover:not(.active), .side .navgroup:hover { background: rgba(255, 255, 255, .045); }
+.side a.active { background: rgba(255, 255, 255, .15); box-shadow: inset 3px 0 0 var(--brand); }
+.side .navhint { display: block; margin: -.15rem 0 .2rem 2.1rem; font-size: .6875rem; line-height: 1.35; color: var(--ink-muted); }

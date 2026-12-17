@@ -21,7 +21,8 @@ export const TODO: Record<string, Item> = {
   review: { icon: FileText, text: (t) => <>{t.n} {t.n === 1 ? "document has" : "documents have"} not been marked as reviewed</>, to: (t) => `/cases/${t.case_id}/library/${t.library}`, action: "Review" },
 };
 
-export function TodoList({ items, limit }: { items: any[]; limit?: number }) {
+/** firstPrimary: the first row is the next thing to do, so its button gets the main (yellow) style. */
+export function TodoList({ items, limit, firstPrimary }: { items: any[]; limit?: number; firstPrimary?: boolean }) {
   return (
     <ul className="todolist">
       {items.slice(0, limit ?? items.length).map((t, i) => {
@@ -31,7 +32,7 @@ export function TodoList({ items, limit }: { items: any[]; limit?: number }) {
           <li key={i} className={`todo-${t.kind}`}>
             <Ic size={16} />
             <span className="todo-text">{it.text(t)}</span>
-            <Link className="btn secondary sm" to={it.to(t)}>{it.action}</Link>
+            <Link className={`btn sm ${firstPrimary && i === 0 ? "" : "secondary"}`} to={it.to(t)}>{it.action}</Link>
           </li>
         );
       })}

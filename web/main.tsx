@@ -80,10 +80,12 @@ function CaseNav({ kase }: { kase: any }) {
       <NavLink to={`/cases/${cid}/evidence`}>{areaIcon("evidence")}Evidence{c(kase.stats.evidence)}</NavLink>
       <NavLink to={`/cases/${cid}/strategy`}>{areaIcon("strategy")}Strategy &amp; ideas{c(Number(kase.counts.strategy) || 0)}</NavLink>
       <NavLink to={`/cases/${cid}/scenarios`}>{areaIcon("scenarios")}Financial scenarios{c(kase.stats.reports)}</NavLink>
+      <span className="navhint">Work out how much is owed</span>
       <div className="navhead"><span className="stepno">3</span>Claim</div>
       <NavLink to={`/cases/${cid}/claims`}>{areaIcon("claims")}Claims{c(kase.stats.claims)}</NavLink>
       <div className="navhead"><span className="stepno">4</span>Issue</div>
       <NavLink to={`/cases/${cid}/packs`}>{areaIcon("packs")}Dispute pack{c(kase.stats.packs)}</NavLink>
+      <span className="navhint">The final document you send</span>
       <div className="navsep" />
       <NavLink to={`/cases/${cid}/members`}>{areaIcon("members")}Access</NavLink>
     </nav>

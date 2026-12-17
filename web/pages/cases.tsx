@@ -1,4 +1,4 @@
-import { areaTile, AREAS } from "../areas";
+import { areaTile } from "../areas";
 import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select, Avatar } from "../ui";
 import { api, money, fmtDate, LIBS } from "../api";
 import React, { useContext, useEffect, useState } from "react";
@@ -139,7 +139,7 @@ function CaseSteps({ kase }: { kase: any }) {
       <ol className="hstepper">
         {steps.map((s, i) => (
           <li key={i} className={s.done ? "done" : i === next ? "current" : ""} aria-current={i === next ? "step" : undefined}>
-            <Link to={`/cases/${cid}/${s.to}`} className="stepper-link">
+            <Link to={`/cases/${cid}/${s.to}`} className="stepper-link" title={s.body}>
               <span className="stepper-dot">{s.done ? <Check size={14} /> : i + 1}</span>
               <span className="stepper-title">{s.title}</span>
               {s.optional && <span className="stepper-opt">Not needed</span>}
@@ -147,16 +147,7 @@ function CaseSteps({ kase }: { kase: any }) {
           </li>
         ))}
       </ol>
-      {cur ? (
-        <div className="stepper-now">
-          <div>
-            <div className="stepper-now-label">Next step {next + 1}</div>
-            <div className="stepper-now-title">{cur.title}</div>
-            <div className="muted small">{cur.sub ? `${cur.sub}. ` : ""}{cur.body}</div>
-          </div>
-          {canWrite(kase.role) && <Link className="btn" to={`/cases/${cid}/${cur.to}`}>{cur.cta}</Link>}
-        </div>
-      ) : (
+      {!cur && (
         <div className="stepper-now done"><Check size={16} /><span>All steps complete. The latest dispute pack includes every approved claim.</span></div>
       )}
     </section>
@@ -182,16 +173,6 @@ export function CaseHome() {
   const [err, setErr] = useState("");
   const docs = Object.entries(kase.counts).filter(([k]) => k !== "strategy").reduce((n, [, v]) => n + Number(v), 0);
   const st = kase.stats;
-  // Strategy and Financial scenarios stay visible even when empty, so nobody misses that they exist (the brief).
-  const ALWAYS = ["strategy", "scenarios"];
-  const stats: [string, number, string, string, string, number | null][] = [
-    ["Documents", docs, "In the five libraries", "library/correspondence", "correspondence", null],
-    ["Evidence items", st.evidence, "Extracted and referenced", "evidence", "evidence", null],
-    ["Claims", st.claims, st.claims ? `${st.approved} of ${st.claims} approved` : "None listed yet", "claims", "claims", st.claims ? st.approved / st.claims : null],
-    ["Strategy notes", Number(kase.counts.strategy) || 0, Number(kase.counts.strategy) ? "Private: never in the pack" : "None yet: add your arguments", "strategy", "strategy", null],
-    ["Financial scenarios", st.reports, st.reports ? "Saved scenario runs" : "None run yet", "scenarios", "scenarios", null],
-    ["Dispute packs", st.packs, st.pack_outdated ? "Newer approvals not in a pack" : st.packs ? "Up to date" : "None issued yet", "packs", "packs", null],
-  ];
   // Name the claim an activity concerns, when the audit detail records one.
   const subject = (a: any) => {
     let d: any = null; try { d = JSON.parse(a.detail || "null"); } catch { /* plain text */ }
@@ -238,19 +219,10 @@ export function CaseHome() {
           <CaseSteps kase={kase} />
           {!empty && todo && todo.length > 0 && <section className="card todo tocheck" aria-label="To check">
             <div className="sectionhead"><div className="h3 nomb">To check</div><span className="muted small">{todo.length} {todo.length === 1 ? "thing needs" : "things need"} you</span></div>
-            <TodoList items={todo} limit={6} />
+            <TodoList items={todo} limit={6} firstPrimary />
           </section>}
           {empty ? <QuickStart kase={kase} /> : (
             <>
-              <div className="stats">
-                {stats.filter(([, n, , to]) => n > 0 || ALWAYS.includes(to)).map(([label, n, sub, to, area, ratio]) => (
-                  <Link key={label} to={`/cases/${kase.id}/${to}`} className={`stat t-${AREAS[area].tone === "ink" ? "blue" : AREAS[area].tone}`}>
-                    <span className="lbl">{label}</span><span className="val">{n}</span>{areaTile(area, "sm")}
-                    {ratio != null && <span className="meter" aria-hidden="true"><span style={{ width: `${Math.round(ratio * 100)}%` }} /></span>}
-                    <span className="sub">{sub}</span>
-                  </Link>
-                ))}
-              </div>
               {kase.claims.some((c: any) => Number(c.amount) > 0) ? <div className="grid2 top">
                 <ClaimValues kase={kase} />
                 <Timeline kase={kase} />

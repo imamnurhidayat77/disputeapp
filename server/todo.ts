@@ -28,7 +28,8 @@ export function caseTodo(caseId: number): Todo[] {
       continue;
     }
     if (!k.links) { out.push({ kind: "noevidence", ...base }); continue; }
-    if (k.remedy_type !== "non_financial" && k.amount == null) out.push({ kind: "noamount", ...base });
+    // A money claim is written once its amount is known, so Write waits for the amount.
+    if (k.remedy_type !== "non_financial" && k.amount == null) { out.push({ kind: "noamount", ...base }); continue; }
     if (k.summary || k.detail) { out.push({ kind: "approve", ...base, status: k.status }); continue; }
     // A fresh AI summary waits for a person to confirm the material before any draft is written.
     const last = (stage: string) => get("SELECT MAX(id) id FROM ai_runs WHERE claim_id=? AND stage=?", k.id, stage).id ?? 0;
