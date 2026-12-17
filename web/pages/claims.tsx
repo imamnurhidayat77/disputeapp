@@ -589,6 +589,17 @@ function NoteModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
   );
 }
 
+/** Shown inside a step's card while the AI works on it: what it is reading, and a placeholder for the result. */
+function Working({ text }: { text: string }) {
+  return (
+    <div className="ai-working mt">
+      <div className="ai-working-line" role="status"><span className="spin" aria-hidden="true" />{text}</div>
+      <SkeletonLines lines={4} label={text} />
+    </div>
+  );
+}
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
 function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding, calcing, setCalcing, kick }: { kick: { stage: "summarise" | "draft"; n: number } | null; calcing: boolean; setCalcing: (v: boolean) => void; c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
   const confirm = useConfirm();
   const { kase } = useCase();
@@ -649,8 +660,9 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
       <section className={`card ${c.evidence.length ? "" : "disabled"}`}>
         <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button className={summarised ? "secondary" : undefined} disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Summarise with AI"}</button>}</div>
         <div className="small muted">Reads the strategy notes tagged to {c.ref} (and whole-dispute notes) and the evidence linked to it.</div>
-        {s && !summarised && <div className="notice small mt"><Alert /> This summary was made without evidence, so it has nothing to cite. {c.evidence.length ? "Summarise again to use the evidence now linked." : "Link evidence above, then summarise again."}</div>}
-        {summarised && <>
+        {busy === "summarise" && <Working text={`AI is reading ${plural(c.evidence.length, "evidence item")}${c.notes.length ? ` and ${plural(c.notes.length, "note")}` : ""}, usually under a minute.`} />}
+        {busy !== "summarise" && s && !summarised && <div className="notice small mt"><Alert /> This summary was made without evidence, so it has nothing to cite. {c.evidence.length ? "Summarise again to use the evidence now linked." : "Link evidence above, then summarise again."}</div>}
+        {busy !== "summarise" && summarised && <>
           <div className="small muted mt">Generated {fmtDateTime(c.summary_run.created_at)} using {label(c.summary_run.engine)}</div>
           <div className="h4">Proposed position</div><CitedText text={s.proposed_position} evidence={c.evidence} reports={c.reports} />
           <div className="grid2">
@@ -664,7 +676,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
         </>}
       </section>
 
-      <section id="step-confirm" className={`card ${summarised ? "" : "disabled"}`}>
+      <section id="step-confirm" className={`card ${summarised && busy !== "summarise" ? "" : "disabled"}`} inert={busy === "summarise" ? true : undefined} aria-busy={busy === "summarise" || undefined}>
         <div className="h3">Step 2 · Confirm<Help>Check and adjust what the AI summarised: the position, the arguments, and which evidence, notes and report it may use. The draft in step 3 uses only what you confirm here.</Help></div>
         <div className="small muted">Edit the summary, choose the principal and any alternative argument, and approve the exact notes, evidence and report versions the draft may use.</div>
         {c.changes_since_confirm.length > 0 && <div className="notice small"><Alert /> Since your last confirmation: {c.changes_since_confirm.join(" ")}</div>}
@@ -687,10 +699,11 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
         {c.confirm_run && <span className="small muted"> Last confirmed {fmtDateTime(c.confirm_run.created_at)}: {c.confirm_run.output.evidence.length} evidence items, {c.confirm_run.output.notes.length} notes, {c.confirm_run.output.reports.length} reports.</span>}
       </section>
 
-      <section className={`card ${c.confirm_run ? "" : "disabled"}`}>
+      <section className={`card ${c.confirm_run && busy !== "summarise" ? "" : "disabled"}`}>
         <div className="row between"><div className="h3">Step 3 · Draft</div>{write && <button className={c.draft_run ? "secondary" : undefined} disabled={!c.confirm_run || !!busy} onClick={draft}>{busy === "draft" ? "Drafting…" : d ? "Redraft from confirmed inputs" : "Draft the four sections"}</button>}</div>
         <div className="small muted">Writes Claim Amount, Summary, Detail and Attached Evidence within the confirmed strategy and evidence only. Factual statements are cited; disputed statements are attributed; unsupported points are flagged as gaps.</div>
-        {d && <>
+        {busy === "draft" && <Working text={`AI is drafting the four sections from ${plural(c.confirm_run?.output.evidence.length ?? 0, "evidence item")}, usually under a minute.`} />}
+        {busy !== "draft" && d && <>
           <div className="small muted mt">Drafted {fmtDateTime(d.created_at)} using {label(d.engine)}. The four sections on the Claim tab were replaced with this draft.</div>
           {d.output.gaps.length > 0 && <div className="notice small"><b>Gaps flagged:</b><ul>{d.output.gaps.map((g: string, i: number) => <li key={i}>{g}</li>)}</ul></div>}
           <div className="row gap mt"><button className="secondary" onClick={goClaim}>Review, edit and approve on the Claim tab</button></div>
