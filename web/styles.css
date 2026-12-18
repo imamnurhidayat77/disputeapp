@@ -1335,3 +1335,9 @@ button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):n
   .tabs { display: flex; flex-wrap: wrap; overflow: visible; }
   .tabs .tab { flex: 1 1 auto; text-align: center; }
 }
+/* The document reader is not a .pad page but follows the same rhythm. */
+.docpane > * { margin-top: 0; margin-bottom: 0; }
+.docpane > * + * { margin-top: var(--stack); }
+.docpane > .backlink + * { margin-top: var(--stack-tight); }
+/* Title and toolbar line up with the page column, so Delete sits at the page's right edge, not far away. */
+.docpane:has(.page) .pagetitle { max-width: 760px; }
