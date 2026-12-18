@@ -1325,3 +1325,13 @@ button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):n
   .tbl.attached td { padding: .15rem 0; border: 0; white-space: normal; }
 }
 @media (min-width: 641px) { .tbl.attached { table-layout: fixed; } .tbl.attached td { white-space: normal; } }
+/* The claim's Detail is the long text of the claim: it grows with no height cap. */
+.card textarea.full { max-height: none; }
+/* Step headings: when the button does not fit beside the title, it moves below it. */
+.stephead { flex-wrap: wrap; gap: .5rem 1rem; }
+.stephead > .h3 { flex: 1 1 auto; min-width: 12rem; margin-bottom: 0; }
+/* On a phone the claim tabs wrap onto a second line instead of hiding off-screen. */
+@media (max-width: 640px) {
+  .tabs { display: flex; flex-wrap: wrap; overflow: visible; }
+  .tabs .tab { flex: 1 1 auto; text-align: center; }
+}

@@ -215,6 +215,18 @@ export function ClaimBuilder() {
   );
 }
 
+/** Browsers without CSS field-sizing (Safari) get the same grow-with-text boxes: size them after each change. */
+function useGrow(selector: string, dep: unknown) {
+  useEffect(() => {
+    if (CSS.supports("field-sizing", "content")) return;
+    document.querySelectorAll<HTMLTextAreaElement>(selector).forEach((t) => {
+      t.style.height = "auto";
+      const cap = t.classList.contains("full") ? Infinity : 384;
+      t.style.height = `${Math.min(t.scrollHeight + 2, cap)}px`;
+    });
+  }, [dep]);
+}
+
 function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => void; goAi: () => void; approveMain: boolean }) {
   const confirm = useConfirm();
   const { kase } = useCase();
@@ -222,6 +234,7 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
   const init = () => ({ ...c, attached_evidence: JSON.parse(c.attached_evidence || "[]") });
   const [f, setF] = useState<any>(init);
   const [dirty, setDirty] = useState(false);
+  useGrow(".claimform textarea", f);
   const [msg, setMsg] = useState("");
   const { busy, err, setErr, run } = useAction();
   useEffect(() => { setF(init()); setDirty(false); }, [c]);
@@ -293,7 +306,7 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
       <section className="card">
         <div className="h3">3. Detail</div>
         <p className="hint nomt">The full story: the facts in date order, the contract clauses you rely on and your reasoning. Say who said anything the other side disputes. Where proof is still missing, write [GAP: what is missing].</p>
-        <textarea disabled={!write} rows={12} value={f.detail ?? ""} onChange={set("detail")} />
+        <textarea className="full" disabled={!write} rows={12} value={f.detail ?? ""} onChange={set("detail")} />
         {f.detail && <div className="preview"><div className="previewlabel">Preview with citations</div><CitedText text={f.detail} evidence={c.evidence} reports={c.reports} /></div>}
       </section>
       <section className="card">
@@ -656,11 +669,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
   // Move once the new summary has loaded, not when the request returns (the page re-renders with it).
   const [jumpFrom, setJumpFrom] = useState<number | null>(null);
   useEffect(() => { if (jumpFrom !== null && (c.summary_run?.id ?? 0) !== jumpFrom) { setJumpFrom(null); toConfirm(); } }, [c.summary_run?.id]);
-  // Browsers without CSS field-sizing (Safari) get the same grow-with-text boxes here.
-  useEffect(() => {
-    if (CSS.supports("field-sizing", "content")) return;
-    document.querySelectorAll<HTMLTextAreaElement>("#step-confirm textarea").forEach((t) => { t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight + 2, 384)}px`; });
-  }, [conf]);
+  useGrow("#step-confirm textarea", conf);
   if (!conf) return null;
   const financial = c.remedy_type !== "non_financial";
   // A money claim with no report and no amount: the summary would only say "no figure", so offer the calculation first.
@@ -683,7 +692,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
       <p className="muted">Gather the material, then go through Summarise, Confirm and Draft. The AI uses only the material you confirm, cites every fact and flags what it cannot prove. You read and approve the result on the Claim tab.</p>
       <Materials c={c} caseId={caseId} firstLib={firstLib} caseEvidence={caseEvidence} write={write} onChange={onChange} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} noting={noting} setNoting={setNoting} />
       <section className={`card ${c.evidence.length ? "" : "disabled"}`}>
-        <div className="row between"><div className="h3">Step 1 · Summarise</div>{write && <button className={summarised || calcFirst ? "secondary" : undefined} disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Summarise with AI"}</button>}</div>
+        <div className="row between stephead"><div className="h3">Step 1 · Summarise</div>{write && <button className={summarised || calcFirst ? "secondary" : undefined} disabled={!!busy || !c.evidence.length} title={c.evidence.length ? undefined : "Link at least one evidence item first"} onClick={() => { setJumpFrom(c.summary_run?.id ?? 0); go("summarise"); }}>{busy === "summarise" ? "Reading notes and evidence…" : s ? "Summarise again" : "Summarise with AI"}</button>}</div>
         <div className="small muted">Reads the strategy notes tagged to {c.ref} (and whole-dispute notes) and the evidence linked to it.</div>
         {busy === "summarise" && <Working text={`AI is reading ${plural(c.evidence.length, "evidence item")}${c.notes.length ? ` and ${plural(c.notes.length, "note")}` : ""}, usually under a minute.`} />}
         {busy !== "summarise" && calcFirst && write && c.evidence.length > 0 && <div className="row between gap wrap ai-find"><span className="small"><b>This is a money claim with no amount yet.</b> Calculate it from the financial ledger first, so the summary can cite the figure instead of flagging it as missing.</span>
@@ -716,8 +725,8 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
         <label className="block">Alternative arguments<span className="muted small"> · optional, one per line: fallback reasons if the main one fails</span><textarea disabled={!write} rows={2} value={conf.alternatives} onChange={(e) => setConf({ ...conf, alternatives: e.target.value })} /></label>
         <div className="grid3">
           <fieldset><legend>Strategy notes</legend>{c.notes.map((n: any) => <label key={n.id} className="chk"><input type="checkbox" disabled={!write} checked={conf.note_ids.includes(n.id)} onChange={() => toggle("note_ids", n.id)} /> {n.title} <span className="muted">v{n.version_no}</span></label>)}{!c.notes.length && <div className="muted small">No notes tagged to {c.ref}. Optional.</div>}</fieldset>
-          <fieldset><legend>Evidence items</legend>{c.evidence.map((e: any) => <label key={e.id} className="chk" title={e.extract}><input type="checkbox" disabled={!write} checked={conf.evidence_ids.includes(e.id)} onChange={() => toggle("evidence_ids", e.id)} /> <b>{e.ref}</b> <span className="muted">{e.citation.replace(/^EV-\d+: /, "").slice(0, 70)}</span></label>)}{!c.evidence.length && <div className="muted small">No evidence linked to {c.ref} yet. Link evidence first (see the material box above).</div>}</fieldset>
-          <fieldset><legend>Financial report versions</legend>{c.reports.map((r: any) => <label key={r.id} className="chk"><input type="checkbox" disabled={!write} checked={conf.report_ids.includes(r.id)} onChange={() => toggle("report_ids", r.id)} /> {r.ref} <span className="muted">{money(r.result)}</span>{r.newer_version_available && <span className="warn-text"> (newer: {r.latest_ref})</span>}</label>)}
+          <fieldset><legend>Evidence items</legend>{c.evidence.map((e: any) => <label key={e.id} className="chk" title={e.extract}><input type="checkbox" disabled={!write} checked={conf.evidence_ids.includes(e.id)} onChange={() => toggle("evidence_ids", e.id)} /> <b>{e.ref}</b> <span className="muted">{e.citation.replace(/^EV-\d+: /, "")}</span></label>)}{!c.evidence.length && <div className="muted small">No evidence linked to {c.ref} yet. Link evidence first (see the material box above).</div>}</fieldset>
+          <fieldset><legend>Financial report versions</legend>{c.reports.map((r: any) => <label key={r.id} className="chk"><input type="checkbox" disabled={!write} checked={conf.report_ids.includes(r.id)} onChange={() => toggle("report_ids", r.id)} /> <span><span className="nowrap">{r.ref}</span> <span className="muted nowrap">{money(r.result)}</span>{r.newer_version_available && <span className="warn-text"> (newer: {r.latest_ref})</span>}</span></label>)}
             {!c.reports.length && <div className="muted small">No financial reports yet. Only needed for a money claim.</div>}
             {c.reports.length > 0 && <label className="block small">Amount from <select disabled={!write} value={conf.amount_report_id} onChange={(e) => setConf({ ...conf, amount_report_id: e.target.value })}><option value="">none</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref}</option>)}</select>
               {rep && <select disabled={!write} value={conf.amount_result_key} onChange={(e) => setConf({ ...conf, amount_result_key: e.target.value })}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.key}: {money(l.value)}</option>)}</select>}</label>}
@@ -728,7 +737,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
       </section>
 
       <section className={`card ${c.confirm_run && busy !== "summarise" ? "" : "disabled"}`}>
-        <div className="row between"><div className="h3">Step 3 · Draft</div>{write && <button className={c.draft_run ? "secondary" : undefined} disabled={!c.confirm_run || !!busy} onClick={draft}>{busy === "draft" ? "Drafting…" : d ? "Redraft from confirmed inputs" : "Draft the four sections"}</button>}</div>
+        <div className="row between stephead"><div className="h3">Step 3 · Draft</div>{write && <button className={c.draft_run ? "secondary" : undefined} disabled={!c.confirm_run || !!busy} onClick={draft}>{busy === "draft" ? "Drafting…" : d ? "Redraft from confirmed inputs" : "Draft the four sections"}</button>}</div>
         <div className="small muted">Writes Claim Amount, Summary, Detail and Attached Evidence within the confirmed strategy and evidence only. Factual statements are cited; disputed statements are attributed; unsupported points are flagged as gaps.</div>
         {busy === "draft" && <Working text={`AI is drafting the four sections from ${plural(c.confirm_run?.output.evidence.length ?? 0, "evidence item")}, usually under a minute.`} />}
         {busy !== "draft" && d && <>
