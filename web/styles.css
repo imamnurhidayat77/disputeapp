@@ -1273,3 +1273,55 @@ button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):n
 .flow > *, .flow > .card + .card { margin: 0; }
 .overview-main > .card + .card, .overview-side > .card + .card, .overview-main > * , .overview-side > * { margin-top: 0; margin-bottom: 0; }
 .pad > * + .notice { margin-top: var(--stack); }
+/* Forms inside a card: each field gets room to breathe, text boxes grow with their text
+   (no hidden lines to scroll inside), and a group of choices starts clearly below the last field. */
+.card label.block { margin-top: 1.25rem; }
+.card label.block + .row.small { margin-top: .4rem; }
+.card textarea { field-sizing: content; min-height: 4.75rem; max-height: 24rem; }
+.card .grid3, .card .grid2 { margin-top: 1.5rem; }
+.card > button.mt, .card > .mt-actions { margin-top: 1.5rem; }
+.flow .ai-find { margin-top: 1rem; }
+/* Step 2: 16px between the last text box and the three choice groups below it. */
+#step-confirm .grid3 { margin-top: 16px; }
+/* The AI summary reads like a short brief: one readable line length and clear space between its parts. */
+.ai-summary { display: grid; gap: 1.5rem; margin-top: 1rem; }
+.ai-summary > .small { margin: 0; }
+.ai-summary section > .h4:first-child { margin-top: 0; margin-bottom: .5rem; }
+.ai-summary .grid2 { gap: 1.5rem 2.5rem; }
+.ai-summary .prose, .ai-summary .grid2 ul { max-width: 75ch; line-height: 1.6; }
+.ai-summary ul { margin: 0; padding-left: 1.2rem; }
+.ai-summary li + li { margin-top: .4rem; }
+/* Gaps: a plain list with a warning mark and, where one exists, the action that closes the gap. */
+.ai-summary ul.gap-list { list-style: none; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.gap-list li { display: grid; grid-template-columns: 16px minmax(0, 75ch) auto; align-items: start; gap: .65rem; padding: .7rem .85rem; margin: 0; line-height: 1.5; }
+.ai-summary .gap-list li + li { margin-top: 0; border-top: 1px solid var(--line); }
+.gap-list li > svg { color: #b45309; margin-top: .2rem; }
+.gap-list li > :last-child:not(span) { justify-self: end; white-space: nowrap; }
+@media (max-width: 640px) {
+  .gap-list li { grid-template-columns: 16px minmax(0, 1fr); }
+  .gap-list li > :last-child:not(span) { grid-column: 2; justify-self: start; }
+}
+.ai-summary .prose > p, .ai-summary .prose p:last-child { margin-bottom: 0; } .ai-summary .prose p:first-child { margin-top: 0; }
+/* Claim page tidy-up */
+.nextbar > .nextacts { flex: 0 0 auto; flex-direction: row; align-items: center; gap: .5rem; }
+.nextlist { margin: .4rem 0 0; padding-left: 1.1rem; font-size: .8125rem; color: var(--text); }
+.nextlist li + li { margin-top: .15rem; }
+.nextbar:has(.nextlist) { align-items: flex-start; }
+/* Fields laid out in a grid: the grid's own row gap spaces them, not each label's margin. */
+.card .grid3:has(> label.block), .card .grid2:has(> label.block) { row-gap: 1.25rem; }
+.card .grid3 > label.block, .card .grid2 > label.block { margin-top: 0; }
+.card > .h3 + .grid3, .card > .h3 + .grid2, .card > .h3 + label.block { margin-top: .75rem; }
+.card > label.block + .grid3, .card > label.block + .grid2 { margin-top: 1.25rem; }
+.tbl.attached th:nth-child(1) { width: 50%; } .tbl.attached th:nth-child(2) { width: 38%; } .tbl.attached th:nth-child(3) { width: 12%; }
+.card > .dl.small { font-size: .875rem; }
+.card > .dl.small dd { font-size: .875rem; }
+/* On a phone the attached-evidence table reads as stacked rows, not a sideways-scrolling grid. */
+@media (max-width: 640px) {
+  .tbl.attached { min-width: 0; table-layout: auto; }
+  .tbl.attached thead { display: none; }
+  .tbl.attached, .tbl.attached tbody, .tbl.attached tr, .tbl.attached td { display: block; width: auto; }
+  .tbl.attached tr { padding: .65rem .8rem; border-bottom: 1px solid var(--line); }
+  .tbl.attached tr:last-child { border-bottom: 0; }
+  .tbl.attached td { padding: .15rem 0; border: 0; white-space: normal; }
+}
+@media (min-width: 641px) { .tbl.attached { table-layout: fixed; } .tbl.attached td { white-space: normal; } }
