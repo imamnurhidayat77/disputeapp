@@ -1341,3 +1341,9 @@ button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):n
 .docpane > .backlink + * { margin-top: var(--stack-tight); }
 /* Title and toolbar line up with the page column, so Delete sits at the page's right edge, not far away. */
 .docpane:has(.page) .pagetitle { max-width: 760px; }
+/* Document reader: 16px between the toolbar and the first page, and the reading column centred
+   between the sidebar and the evidence panel (percent padding is relative to the pane's width). */
+.docpane > .pagetitle + * { margin-top: 16px; }
+@media (min-width: 801px) {
+  .docpane:has(.page) { padding-inline: max(2rem, calc((100% - 760px) / 2)); }
+}
