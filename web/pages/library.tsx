@@ -7,6 +7,7 @@ import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask, u
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
+import { flowText } from "../flowText";
 import { Star, X, External, Upload, ArrowLeft, Plus, Alert } from "../icons";
 
 const LEAD: Record<string, string> = {
@@ -364,7 +365,7 @@ export function DocumentView() {
             {doc.pages.map((p: any) => (
               <div key={p.n} className="page">
                 <div className="pagehead"><span>{p.label}</span>{doc.kind === "pdf" && <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original <External size={12} /></a>}</div>
-                <PageText page={p} evidence={doc.evidence.filter((e: any) => e.location.page === p.n && e.location.end > e.location.start)} />
+                <PageText page={p} flow={doc.kind === "pdf"} evidence={doc.evidence.filter((e: any) => e.location.page === p.n && e.location.end > e.location.start)} />
               </div>
             ))}
           </div>
@@ -410,8 +411,10 @@ export function DocumentView() {
   );
 }
 
-function PageText({ page, evidence }: { page: any; evidence: any[] }) {
-  // split text into segments at highlight boundaries; container textContent must equal page.text exactly
+function PageText({ page, evidence, flow }: { page: any; evidence: any[]; flow?: boolean }) {
+  // split text into segments at highlight boundaries; container textContent must be as long as page.text
+  // (flowText only swaps soft line breaks for spaces, so every offset still matches the stored text)
+  const text = useMemo(() => (flow ? flowText(page.text) : page.text), [page, flow]);
   const parts = useMemo(() => {
     const cuts = new Set([0, page.text.length]);
     for (const e of evidence) { cuts.add(e.location.start); cuts.add(e.location.end); }
@@ -421,8 +424,8 @@ function PageText({ page, evidence }: { page: any; evidence: any[] }) {
   return (
     <div className="pagetext" data-page={page.n}>
       {parts.map((p) => p.evs.length
-        ? <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} title={p.evs.map((e) => e.ref).join(", ")}>{page.text.slice(p.s, p.e)}</mark>
-        : <span key={p.s}>{page.text.slice(p.s, p.e)}</span>)}
+        ? <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} title={p.evs.map((e) => e.ref).join(", ")}>{text.slice(p.s, p.e)}</mark>
+        : <span key={p.s}>{text.slice(p.s, p.e)}</span>)}
     </div>
   );
 }
