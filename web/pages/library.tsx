@@ -336,6 +336,23 @@ export function DocumentView() {
     setClause("");
   };
 
+  // Touch screens select by long-press and handles, with no mouseup: pick the selection up when it settles.
+  const pickSel = useRef(onMouseUp);
+  pickSel.current = onMouseUp;
+  useEffect(() => {
+    if (!write) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const settle = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const s = window.getSelection();
+        if (s && !s.isCollapsed && s.rangeCount && viewer.current?.contains(s.getRangeAt(0).commonAncestorContainer)) pickSel.current();
+      }, 400);
+    };
+    document.addEventListener("selectionchange", settle);
+    return () => { clearTimeout(t); document.removeEventListener("selectionchange", settle); };
+  }, [write]);
+
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState("");
   const save = async (body: any) => {
