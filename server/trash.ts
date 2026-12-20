@@ -138,6 +138,8 @@ export async function purge(trashId: number, userId: number) {
   for (const d of docs) if (d.file_path) await deleteBlob(d.file_path);
   tx(() => {
     if (docs.length) run(`UPDATE documents SET file_path=NULL, pages='[]' WHERE id IN (${inList(docs.map((d) => d.id))})`, ...docs.map((d) => d.id));
+    // Important passages quote the document text, so they go with it.
+    if (docIds.length) run(`DELETE FROM highlights WHERE document_id IN (${inList(docIds)})`, ...docIds);
     run("DELETE FROM trash WHERE id=?", trashId);
     audit(t.case_id, userId, `${t.kind}.purge`, { id: t.item_id, label: t.label, files: docs.filter((d) => d.file_path).length });
   });

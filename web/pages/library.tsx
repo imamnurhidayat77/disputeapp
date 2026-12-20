@@ -306,6 +306,10 @@ export function DocumentView() {
   const [clause, setClause] = useState("");
   const [links, setLinks] = useState<LinkDraft[]>([]);
   const [err, setErr] = useState("");
+  // A text selection first offers a choice (Mark as important / Save as evidence); the evidence form opens only on the second.
+  const [choosing, setChoosing] = useState(false);
+  const [fromHl, setFromHl] = useState<number | null>(null);
+  const formRef = useRef<HTMLDivElement>(null);
   const write = canWrite(kase.role);
   const ai = useAiOn() && write;
   const nav = useNavigate();
@@ -335,6 +339,7 @@ export function DocumentView() {
     const page = doc.pages.find((p: any) => p.n === Number(a.dataset.page));
     setErr("");
     setSel({ page: page.n, start, end, extract: page.text.slice(start, end), page_label: page.label });
+    setChoosing(true); setFromHl(null); setSaved("");
     // Arriving from a claim: that claim is already chosen in the link list.
     const task = claimTask(kase.id);
     if (task && !links.length) setLinks([{ claim_id: task.claimId, point: "", relation: "supports" }]);
@@ -364,10 +369,48 @@ export function DocumentView() {
     setSaving(true);
     try {
       const r = await api(`/cases/${kase.id}/evidence`, { body: { document_id: doc.id, explanation, links: links.filter((l) => l.claim_id), ...body } });
-      setSel(null); setExplanation(""); setLinks([]); window.getSelection()?.removeAllRanges(); setErr(""); setSaved(r.ref ? `${r.ref} saved.` : "Evidence saved."); reload(); reloadCase();
+      clearSel(); setExplanation(""); setLinks([]); setErr(""); setSaved(r.ref ? `${r.ref} saved.` : "Evidence saved."); reload(); reloadCase();
     } catch (e: any) { setErr(e.message); }
     setSaving(false);
   };
+  const clearSel = () => { setSel(null); setChoosing(false); setFromHl(null); window.getSelection()?.removeAllRanges(); };
+  const markImportant = async () => {
+    if (!sel) return;
+    setSaving(true);
+    try {
+      await api(`/documents/${doc.id}/highlights`, { body: { page: sel.page, start: sel.start, end: sel.end, extract: sel.extract } });
+      clearSel(); setErr(""); setSaved("Marked as important."); reload();
+    } catch (e: any) { setErr(e.message); }
+    setSaving(false);
+  };
+  const toEvidence = () => { setChoosing(false); setExplanation(""); setClause(""); };
+  const makeEvidence = (h: any) => {
+    setSel({ page: h.page, start: h.start, end: h.end, extract: h.extract, page_label: doc.pages.find((x: any) => x.n === h.page)?.label ?? `Page ${h.page}` });
+    setChoosing(false); setFromHl(h.id); setExplanation(""); setClause(""); setLinks([]); setSaved(""); setErr("");
+  };
+  const removeHighlight = async (h: any) => {
+    try { await api(`/highlights/${h.id}`, { method: "DELETE" }); setSaved("Important passage removed."); setErr(""); reload(); } catch (e: any) { setErr(e.message); }
+  };
+  const jumpTo = (h: any) => {
+    const el = document.querySelector<HTMLElement>(`[data-hl~="${h.id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+    el.focus({ preventScroll: true });
+  };
+  // Opening the evidence form (from the choice or from an important passage) brings it into view, with the cursor in it.
+  useEffect(() => {
+    if (!sel || choosing || !formRef.current) return;
+    formRef.current.scrollIntoView({ block: "nearest" });
+    formRef.current.querySelector<HTMLElement>("textarea")?.focus({ preventScroll: true });
+  }, [sel, choosing]);
+  // Escape drops the current selection or form.
+  useEffect(() => {
+    if (!sel) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) clearSel(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [sel]);
   const patch = async (b: any) => {
     try { await api(`/documents/${doc.id}`, { method: "PATCH", body: b }); reload(); } catch (e: any) { setErr(e.message); }
   };
@@ -391,7 +434,7 @@ export function DocumentView() {
           <div className="row gap wrap doc-actions">
             {ai && write && doc.kind !== "image" && doc.kind !== "csv" && <button className="secondary" onClick={() => setAiOpen("details")}>Fill in details with AI</button>}
             {ai && write && doc.kind === "csv" && doc.transactions.length > 0 && <button className="secondary" onClick={() => setAiOpen("rows")}>Sort the rows with AI</button>}
-            <button disabled={!write} className="secondary" aria-pressed={!!doc.important} onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important" : "Mark as important"}</button>
+            <button disabled={!write} className="secondary" aria-pressed={!!doc.important} onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important document" : "Mark document as important"}</button>
             <label className="inl">Review<Help>Track your own reading: Unreviewed, In review, or Reviewed. Home lists documents not yet reviewed.</Help>
               <select disabled={!write} value={doc.review_status} onChange={(e) => patch({ review_status: e.target.value })}>
                 <option value="unreviewed">Unreviewed</option><option value="in_review">In review</option><option value="reviewed">Reviewed</option>
@@ -437,7 +480,7 @@ export function DocumentView() {
             {doc.pages.map((p: any) => (
               <div key={p.n} className="page">
                 <div className="pagehead"><span>{p.label}</span>{doc.kind === "pdf" && <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original <External size={12} /></a>}</div>
-                <PageText page={p} flow={doc.kind === "pdf"} evidence={doc.evidence.filter((e: any) => e.location.page === p.n && e.location.end > e.location.start)} />
+                <PageText page={p} flow={doc.kind === "pdf"} evidence={doc.evidence.filter((e: any) => e.location.page === p.n && e.location.end > e.location.start)} highlights={doc.highlights.filter((h: any) => h.page === p.n)} />
               </div>
             ))}
           </div>
@@ -446,9 +489,22 @@ export function DocumentView() {
 
       <aside className="evpane" aria-label="Evidence">
         {saved && !sel && <div className="okmsg" role="status">{saved}</div>}
-        {sel && (
-          <div className="card extract">
+        {sel && choosing && (
+          <div className="card selchoice" role="group" aria-labelledby="selchoice-title">
+            <div className="h3" id="selchoice-title">Selected text</div>
+            <blockquote className="clamp3">{sel.extract}</blockquote>
+            <div className="row gap wrap">
+              <button className="secondary imp-btn" disabled={saving} onClick={markImportant}><Star size={15} />{saving ? "Saving…" : "Mark as important"}</button>
+              <button disabled={saving} onClick={toEvidence}>Save as evidence</button>
+              <button className="link" onClick={clearSel}>Cancel</button>
+            </div>
+            <div className="small muted">Important marks your reading in blue. It stays out of claims and the dispute pack.</div>
+          </div>
+        )}
+        {sel && !choosing && (
+          <div className="card extract" ref={formRef}>
             <div className="h3">New evidence item</div>
+            {fromHl && <div className="small muted">From an important passage. Once saved, it shows as evidence.</div>}
             <blockquote>{sel.extract}</blockquote>
             <div className="small muted">Location: {sel.page_label}</div>
             {(doc.library === "contracts" || doc.library === "legal") && sel.end > sel.start && (
@@ -460,14 +516,31 @@ export function DocumentView() {
             <div className="h4">Link to claims <span className="opt">optional, can be added later</span></div>
             <LinkEditor claims={kase.claims} links={links} onChange={setLinks} />
             <div className="row gap mt">
-              <button disabled={saving} onClick={() => save((sel as any).row ? { row: (sel as any).row } : doc.kind === "image" ? { label: "Whole image" } : { page: sel.page, start: sel.start, end: sel.end, extract: sel.extract, clause: clause || undefined })}>{saving ? "Saving…" : "Save evidence"}</button>
-              <button className="secondary" onClick={() => { setSel(null); window.getSelection()?.removeAllRanges(); }}>Cancel</button>
+              <button disabled={saving} onClick={() => save((sel as any).row ? { row: (sel as any).row } : doc.kind === "image" ? { label: "Whole image" } : { page: sel.page, start: sel.start, end: sel.end, extract: sel.extract, clause: clause || undefined, highlight_id: fromHl ?? undefined })}>{saving ? "Saving…" : "Save evidence"}</button>
+              <button className="secondary" onClick={clearSel}>Cancel</button>
             </div>
           </div>
         )}
         <ErrorBox msg={err} />
         {write && !sel && doc.kind !== "image" && doc.kind !== "csv" && kase.claims.length > 0 && <FindPassages doc={doc} claims={kase.claims} caseId={kase.id}
-          onUse={(p) => { setSel({ page: p.page, start: p.start, end: p.end, extract: p.extract, page_label: doc.pages.find((x: any) => x.n === p.page)?.label ?? `Page ${p.page}` }); setExplanation(p.why); setLinks([{ claim_id: p.claim_id, point: p.why, relation: p.relation as any }]); setClause(""); setSaved(""); }} />}
+          onUse={(p) => { setSel({ page: p.page, start: p.start, end: p.end, extract: p.extract, page_label: doc.pages.find((x: any) => x.n === p.page)?.label ?? `Page ${p.page}` }); setChoosing(false); setFromHl(null); setExplanation(p.why); setLinks([{ claim_id: p.claim_id, point: p.why, relation: p.relation as any }]); setClause(""); setSaved(""); }} />}
+        {doc.highlights.length > 0 && <>
+          <div className="h3 panehead">Important passages <span className="count">{doc.highlights.length}</span></div>
+          <ul className="hllist">
+            {doc.highlights.map((h: any) => (
+              <li key={h.id} className="card hlcard">
+                <button className="ghost hl-jump" onClick={() => jumpTo(h)} aria-label={`Show in the document: ${h.extract.slice(0, 80)}`}><blockquote className="clamp3">{h.extract}</blockquote></button>
+                <div className="row between gap ev-foot">
+                  <span className="small muted">{doc.pages.find((x: any) => x.n === h.page)?.label ?? `Page ${h.page}`}</span>
+                  {write && <span className="row gap">
+                    <button className="link small" onClick={() => makeEvidence(h)}>Make evidence</button>
+                    <button className="link small danger" onClick={() => removeHighlight(h)} aria-label={`Remove important passage: ${h.extract.slice(0, 60)}`}>Remove</button>
+                  </span>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>}
         <div className="h3 panehead">Evidence from this document <span className="count">{doc.evidence.length}</span></div>
         {doc.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={reload} />)}
         {!doc.evidence.length && !sel && (write && doc.kind !== "csv" && doc.kind !== "image" ? (
@@ -475,6 +548,7 @@ export function DocumentView() {
             <li><span><b>Select</b> the words in the document that prove a point.</span></li>
             <li><span><b>Explain</b> what the passage shows, in one sentence.</span></li>
             <li><span><b>Link</b> it to the claim it supports or contradicts, then save.</span></li>
+            <li className="howto-note"><span>Not sure yet? Choose <b>Mark as important</b> to mark it in blue and decide later.</span></li>
             {kase.claims.length === 0 && <li className="howto-note"><span>No claim yet. <Link to={`/cases/${kase.id}/claims`}>Add a claim</Link> and the AI can point out the passages for you.</span></li>}
           </ol>
         ) : <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : "Use Extract this image as evidence below the image.") : "Nothing has been extracted from this document yet."}</div>)}
@@ -483,21 +557,29 @@ export function DocumentView() {
   );
 }
 
-function PageText({ page, evidence, flow }: { page: any; evidence: any[]; flow?: boolean }) {
+function PageText({ page, evidence, highlights = [], flow }: { page: any; evidence: any[]; highlights?: any[]; flow?: boolean }) {
   // split text into segments at highlight boundaries; container textContent must be as long as page.text
   // (flowText only swaps soft line breaks for spaces, so every offset still matches the stored text)
   const text = useMemo(() => (flow ? flowText(page.text) : page.text), [page, flow]);
   const parts = useMemo(() => {
     const cuts = new Set([0, page.text.length]);
     for (const e of evidence) { cuts.add(e.location.start); cuts.add(e.location.end); }
+    for (const h of highlights) { cuts.add(h.start); cuts.add(h.end); }
     const pts = [...cuts].sort((a, b) => a - b);
-    return pts.slice(0, -1).map((s, i) => ({ s, e: pts[i + 1], evs: evidence.filter((x) => x.location.start <= s && x.location.end >= pts[i + 1]) }));
-  }, [page, evidence]);
+    return pts.slice(0, -1).map((s, i) => ({ s, e: pts[i + 1],
+      evs: evidence.filter((x) => x.location.start <= s && x.location.end >= pts[i + 1]),
+      hls: highlights.filter((h) => h.start <= s && h.end >= pts[i + 1]) }));
+  }, [page, evidence, highlights]);
   return (
     <div className="pagetext" data-page={page.n}>
-      {parts.map((p) => p.evs.length
-        ? <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} title={p.evs.map((e) => e.ref).join(", ")}>{text.slice(p.s, p.e)}</mark>
-        : <span key={p.s}>{text.slice(p.s, p.e)}</span>)}
+      {parts.map((p) => {
+        // Where an important passage starts, the panel's "show in document" lands here.
+        const starts = p.hls.filter((h) => h.start === p.s).map((h) => h.id).join(" ") || undefined;
+        // Evidence stays yellow; an important passage is blue with a dashed underline (the underline also shows it on yellow).
+        if (p.evs.length) return <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} className={p.hls.length ? "imp-under" : undefined} data-hl={starts} tabIndex={starts ? -1 : undefined} title={p.evs.map((e) => e.ref).join(", ") + (p.hls.length ? " · important" : "")}>{text.slice(p.s, p.e)}</mark>;
+        if (p.hls.length) return <mark key={p.s} className="imp" data-hl={starts} tabIndex={starts ? -1 : undefined} title="Important passage">{text.slice(p.s, p.e)}</mark>;
+        return <span key={p.s}>{text.slice(p.s, p.e)}</span>;
+      })}
     </div>
   );
 }
