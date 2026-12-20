@@ -161,6 +161,16 @@ db.exec(`CREATE TABLE IF NOT EXISTS trash (
   id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL, kind TEXT NOT NULL, item_id INTEGER NOT NULL, label TEXT NOT NULL,
   extra TEXT NOT NULL DEFAULT '{}', deleted_by INTEGER, deleted_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`);
+// Important passages: a reader's own marks in a document's text. They are not evidence, so no claim or pack uses them;
+// they live and go with their document (hidden while it is in the Trash, removed when it is deleted forever).
+db.exec(`CREATE TABLE IF NOT EXISTS highlights (
+  id INTEGER PRIMARY KEY,
+  case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  page INTEGER NOT NULL, start INTEGER NOT NULL, "end" INTEGER NOT NULL, extract TEXT NOT NULL,
+  created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (document_id, page, start, "end")
+)`);
 
 export function all<T = any>(sql: string, ...p: any[]): T[] {
   return db.prepare(sql).all(...p) as T[];

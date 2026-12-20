@@ -180,6 +180,7 @@ const caseOf = {
   link: (id: any) => get("SELECT e.case_id FROM evidence_links l JOIN evidence e ON e.id=l.evidence_id JOIN claims c ON c.id=l.claim_id WHERE l.id=? AND e.deleted_at IS NULL AND c.deleted_at IS NULL", id)?.case_id,
   pack: (id: any) => get("SELECT case_id FROM packs WHERE id=?", id)?.case_id,
   event: (id: any) => get("SELECT case_id FROM events WHERE id=?", id)?.case_id,
+  highlight: (id: any) => get("SELECT h.case_id FROM highlights h JOIN documents d ON d.id=h.document_id WHERE h.id=? AND d.deleted_at IS NULL", id)?.case_id,
 };
 const cid = (req: Req) => Number(req.params.cid);
 
@@ -418,8 +419,9 @@ app.get("/api/documents/:id", (req: Req, res) => {
   if (!d) fail(404, "Not found");
   const role = need(req, d.case_id);
   const evidence = all("SELECT id FROM evidence WHERE document_id=? AND deleted_at IS NULL ORDER BY id", d.id).map((r) => evidenceView(r.id));
+  const highlights = all(`SELECT id, page, start, "end", extract FROM highlights WHERE document_id=? ORDER BY page, start`, d.id);
   res.json({
-    ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence,
+    ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence, highlights,
     versions: all("SELECT id, version_no, version_label, created_at FROM documents WHERE version_group=? ORDER BY version_no", d.version_group),
     thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? AND deleted_at IS NULL ORDER BY doc_date, id", d.case_id, d.thread_id) : [],
     attachments: all("SELECT id, title, kind FROM documents WHERE parent_id=? AND deleted_at IS NULL", d.id),
@@ -566,6 +568,41 @@ function addLinks(evId: number, links: any[] = []) {
   }
 }
 
+/* Important passages: one click, no form. They never reach claims or packs. */
+const MAX_HIGHLIGHTS = 1000;
+/** The page and the exact text at start..end, or a 400 when the request does not match the stored text. */
+function passageAt(pages: any[], b: any) {
+  const page = pages.find((p: any) => p.n === Number(b.page));
+  if (!page) fail(400, "Page not found");
+  const start = Number(b.start), end = Number(b.end);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || !(end > start)) fail(400, "Select some text first.");
+  if (end - start > 20_000) fail(400, "Mark a shorter passage (up to 20,000 characters).");
+  const extract = page.text.slice(start, end);
+  if (typeof b.extract !== "string" || extract !== b.extract || !extract.trim()) fail(400, "Selected text does not match the stored document text at that location.");
+  return { page: page.n, start, end, extract };
+}
+app.post("/api/documents/:id/highlights", (req: Req, res) => {
+  const d = get("SELECT id, case_id, kind, pages FROM documents WHERE id=? AND deleted_at IS NULL", req.params.id);
+  if (!d) fail(404, "Not found");
+  need(req, d.case_id, true);
+  if (d.kind === "image" || d.kind === "csv") fail(400, "Only text can be marked as important.");
+  const p = passageAt(J(d.pages, []), req.body);
+  const same = get(`SELECT id FROM highlights WHERE document_id=? AND page=? AND start=? AND "end"=?`, d.id, p.page, p.start, p.end);
+  if (same) { res.json({ id: same.id, ...p }); return; }
+  if ((get("SELECT COUNT(*) n FROM highlights WHERE document_id=?", d.id)?.n ?? 0) >= MAX_HIGHLIGHTS) fail(400, `A document can have up to ${MAX_HIGHLIGHTS} important passages.`);
+  const r = run(`INSERT INTO highlights (case_id, document_id, page, start, "end", extract, created_by) VALUES (?,?,?,?,?,?,?)`, d.case_id, d.id, p.page, p.start, p.end, p.extract, req.user.id);
+  audit(d.case_id, req.user.id, "highlight.create", { id: r.id, document_id: d.id, page: p.page });
+  res.json({ id: r.id, ...p });
+});
+app.delete("/api/highlights/:id", (req: Req, res) => {
+  const caseId = caseOf.highlight(req.params.id);
+  need(req, caseId, true);
+  const h = get("SELECT id, document_id, page FROM highlights WHERE id=?", req.params.id);
+  run("DELETE FROM highlights WHERE id=?", h.id);
+  audit(caseId, req.user.id, "highlight.delete", { id: h.id, document_id: h.document_id, page: h.page });
+  res.json({ ok: true });
+});
+
 app.get("/api/cases/:cid/evidence", (req: Req, res) => {
   need(req, cid(req));
   const q = req.query as Record<string, string>;
@@ -627,10 +664,16 @@ app.post("/api/cases/:cid/evidence", (req: Req, res) => {
     const r = run("INSERT INTO evidence (case_id, ref, kind, document_id, report_id, extract, location, explanation, created_by) VALUES (?,?,?,?,?,?,?,?,?)",
       cid(req), ref, kind, docId, repId, extract, JSON.stringify(location), b.explanation ?? null, req.user.id);
     addLinks(r.id, b.links);
+    // Made from an important passage: the passage becomes this evidence item, so the blue mark goes.
+    if (b.highlight_id != null) {
+      const h = get("SELECT id FROM highlights WHERE id=? AND document_id=?", b.highlight_id, docId);
+      if (!h) fail(400, "That important passage is not in this document.");
+      run("DELETE FROM highlights WHERE id=?", h.id);
+    }
     if (docId) run("UPDATE documents SET review_status=CASE WHEN review_status='unreviewed' THEN 'in_review' ELSE review_status END WHERE id=?", docId);
     return r.id;
   });
-  audit(cid(req), req.user.id, "evidence.create", { id });
+  audit(cid(req), req.user.id, "evidence.create", { id, ...(b.highlight_id != null ? { from_highlight: Number(b.highlight_id) } : {}) });
   res.json(evidenceView(id));
 });
 app.get("/api/evidence/:id", (req: Req, res) => { need(req, caseOf.evidence(req.params.id)); res.json(evidenceView(Number(req.params.id))); });

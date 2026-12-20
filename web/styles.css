@@ -1366,3 +1366,25 @@ button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):n
 dialog.dialog[open] { margin: auto; max-height: calc(100% - 2rem); overflow-y: auto; overscroll-behavior: contain; }
 dialog.dialog[open] > form { flex: none; max-height: none; }
 dialog.dialog[open] .modal-foot { position: sticky; bottom: 0; z-index: 1; }
+/* Important passages: the reader's own marks, light blue with a dashed underline so colour is not the only signal. Evidence stays yellow. */
+.pagetext mark.imp { background: #dbeafe; color: inherit; border-radius: 2px; padding: 1px 0; }
+.pagetext mark.imp, .pagetext mark.imp-under { text-decoration: underline dashed #2563eb; text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+.pagetext mark.imp.flash { animation: flash-imp 1.6s var(--ease-out); }
+@keyframes flash-imp { 0% { background: #93c5fd; box-shadow: 0 0 0 4px #93c5fd; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.pagetext mark:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.imp-btn { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
+.imp-btn:hover:not(:disabled) { background: #dbeafe !important; border-color: #93c5fd; }
+.selchoice { border-color: var(--line-strong); box-shadow: var(--shadow-md); display: grid; gap: .6rem; }
+.selchoice blockquote { margin: 0; }
+.clamp3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.hllist { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .5rem; }
+.hlcard { padding: .6rem .75rem; }
+button.ghost.hl-jump { display: block; width: 100%; min-height: 0; height: auto; padding: 0; border: 0; background: none; box-shadow: none; text-align: left; font: inherit; color: inherit; white-space: normal; }
+button.ghost.hl-jump:active { transform: none; }
+.hl-jump blockquote { margin: 0 0 .35rem; background: #eff6ff; border: 0; border-left: 3px solid #60a5fa; border-radius: 0 var(--r) var(--r) 0; font-size: .8125rem; line-height: 1.45; color: var(--heading); }
+button.hl-jump:hover blockquote { background: #dbeafe; }
+button.hl-jump:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: var(--r); }
+/* On a narrow screen the panel sits below the document, so the choice comes up from the bottom, next to the selection. */
+@media (max-width: 1100px) {
+  .selchoice { position: fixed; left: .75rem; right: .75rem; bottom: calc(.75rem + env(safe-area-inset-bottom)); z-index: 40; max-height: 50vh; overflow: auto; box-shadow: 0 -8px 30px rgba(15, 26, 46, .18), var(--shadow-md); }
+}
