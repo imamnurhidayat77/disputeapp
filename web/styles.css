@@ -1390,3 +1390,8 @@ button.hl-jump:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; 
 }
 /* Email footer after the last separator line: quieter, still selectable and readable (muted passes AA). */
 .pagetext .mailfoot { color: var(--muted); }
+/* A button with an explanation that shows on hover and keyboard focus (same look as Help). */
+.tipwrap { position: relative; display: inline-flex; }
+.tipwrap .help-tip { left: 0; top: calc(100% + 8px); bottom: auto; transform: translateY(-2px); z-index: 6; }
+.tipwrap:hover .help-tip, .tipwrap:focus-within .help-tip { opacity: 1; visibility: visible; transform: translateY(0); }
+.doc-actions .del { margin-left: .5rem; }

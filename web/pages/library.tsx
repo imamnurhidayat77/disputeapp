@@ -98,7 +98,7 @@ export function Library() {
                 <td>
                   {d.important ? <Star filled className="star inline-star" aria-label="Important" /> : null}
                   <Link className="strong" to={`/cases/${kase.id}/documents/${d.id}`}>{d.title}</Link>
-                  <div className="muted small">{d.parent_id ? "Attachment · " : ""}<span className="kind">{label(d.kind)}</span>{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
+                  <div className="muted small">{d.parent_id ? <>Attached to {d.parent_title || "an email"} · </> : ""}<span className="kind">{label(d.kind)}</span>{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
                 </td>
                 <td className="nowrap">{fmtDate(d.doc_date) || <span className="muted">—</span>}</td>
                 <td className="small">{lib === "correspondence" ? <>{d.sender}<div className="muted">{d.recipients}</div></> : d.parties.join(", ") || <span className="muted">—</span>}</td>
@@ -434,20 +434,26 @@ export function DocumentView() {
           <div className="row gap wrap doc-actions">
             {ai && write && doc.kind !== "image" && doc.kind !== "csv" && <button className="secondary" onClick={() => setAiOpen("details")}>Fill in details with AI</button>}
             {ai && write && doc.kind === "csv" && doc.transactions.length > 0 && <button className="secondary" onClick={() => setAiOpen("rows")}>Sort the rows with AI</button>}
-            <button disabled={!write} className="secondary" aria-pressed={!!doc.important} onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important document" : "Mark document as important"}</button>
+            <span className="tipwrap">
+              <button disabled={!write} className="secondary" aria-pressed={!!doc.important} aria-describedby="imp-doc-tip" onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important" : "Mark important"}</button>
+              <span className="help-tip" role="tooltip" id="imp-doc-tip">Stars the whole document, so Important only in its library finds it. To mark a sentence, select it in the text.</span>
+            </span>
             <label className="inl">Review<Help>Track your own reading: Unreviewed, In review, or Reviewed. Home lists documents not yet reviewed.</Help>
               <select disabled={!write} value={doc.review_status} onChange={(e) => patch({ review_status: e.target.value })}>
                 <option value="unreviewed">Unreviewed</option><option value="in_review">In review</option><option value="reviewed">Reviewed</option>
               </select>
             </label>
-            <a className="btn secondary" href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer"><External size={14} />Open original</a>
-            {/* Delete sits apart at the far end so it is not pressed by mistake among the everyday actions. */}
-            {write && <button className="secondary del del-apart" onClick={del}>Delete</button>}
+            {/* Open original and Delete wrap together, so Delete never ends up alone on a line; Delete still sits apart at the far end. */}
+            <span className="row gap nowrap del-apart">
+              <a className="btn secondary" href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer"><External size={14} />Open original</a>
+              {write && <button className="secondary del" onClick={del}>Delete</button>}
+            </span>
           </div>
         </div>
         {latest.id !== doc.id && <div className="notice small"><Alert size={14} /> You are viewing an older version. <Link to={`/cases/${kase.id}/documents/${latest.id}`}>Open the latest version ({latest.version_label})</Link></div>}
-        {(doc.kind === "email" || doc.versions.length > 1 || doc.thread.length > 1 || doc.attachments.length > 0) && <dl className="dl meta">
-          {doc.kind === "email" && <><dt>From</dt><dd>{doc.sender}</dd><dt>To</dt><dd>{doc.recipients}</dd></>}
+        {/* From and To are in the Message header below, so they are not repeated here. */}
+        {(doc.parent || doc.versions.length > 1 || doc.thread.length > 1 || doc.attachments.length > 0) && <dl className="dl meta">
+          {doc.parent && <><dt>Attached to</dt><dd><Link to={`/cases/${kase.id}/documents/${doc.parent.id}`}>{doc.parent.title}</Link></dd></>}
           {doc.versions.length > 1 && <><dt>Versions</dt><dd className="chips">{doc.versions.map((v: any) => <Link key={v.id} to={`/cases/${kase.id}/documents/${v.id}`} className={`chip ${v.id === doc.id ? "on" : ""}`}>{v.version_label}</Link>)}</dd></>}
           {doc.thread.length > 1 && <><dt>Email thread</dt><dd className="stack">{doc.thread.map((t: any) => t.id === doc.id ? <span key={t.id} className="cur">{t.title} (this message)</span> : <Link key={t.id} to={`/cases/${kase.id}/documents/${t.id}`}>{t.title}</Link>)}</dd></>}
           {doc.attachments.length > 0 && <><dt>Attachments</dt><dd className="stack">{doc.attachments.map((a: any) => <Link key={a.id} to={`/cases/${kase.id}/documents/${a.id}`}>{a.title}</Link>)}</dd></>}
