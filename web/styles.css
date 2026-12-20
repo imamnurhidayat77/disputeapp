@@ -1361,3 +1361,5 @@ button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):n
 .upload-status { margin: .75rem 0 0; font-size: .8125rem; color: var(--muted); }
 .droplist .warn-text { font-weight: 500; }
 @media (max-width: 560px) { .droplist .warn-text { flex-basis: 100%; order: 3; } }
+/* The page stack rules (.pad > * + * and the like) also hit a modal placed in the page and pinned it to the top: open modals stay centred. */
+dialog.dialog:modal { margin: auto; }
