@@ -557,6 +557,18 @@ export function DocumentView() {
   );
 }
 
+// An email's footer (unsubscribe, notification preferences) after its last separator line: shown dimmed, never changed.
+const SEPARATOR = /^[ \t]*(?:_{10,}|-{10,}|={10,})[ \t]*$/gm;
+const FOOTER = /unsubscribe|notification preferences|manage (?:your )?(?:email |subscription )?preferences|opt[ -]out|you (?:are )?receiv(?:ed|ing) this/i;
+function footerStart(page: any): number {
+  if (page.meta?.part !== "body") return -1;
+  const seps = [...page.text.matchAll(SEPARATOR)];
+  const last = seps[seps.length - 1];
+  if (!last) return -1;
+  const rest = page.text.slice(last.index! + last[0].length);
+  return FOOTER.test(rest) && rest.length < 4000 ? last.index! : -1;
+}
+
 function PageText({ page, evidence, highlights = [], flow }: { page: any; evidence: any[]; highlights?: any[]; flow?: boolean }) {
   // split text into segments at highlight boundaries; container textContent must be as long as page.text
   // (flowText only swaps soft line breaks for spaces, so every offset still matches the stored text)
@@ -565,8 +577,10 @@ function PageText({ page, evidence, highlights = [], flow }: { page: any; eviden
     const cuts = new Set([0, page.text.length]);
     for (const e of evidence) { cuts.add(e.location.start); cuts.add(e.location.end); }
     for (const h of highlights) { cuts.add(h.start); cuts.add(h.end); }
+    const foot = footerStart(page);
+    if (foot > 0) cuts.add(foot);
     const pts = [...cuts].sort((a, b) => a - b);
-    return pts.slice(0, -1).map((s, i) => ({ s, e: pts[i + 1],
+    return pts.slice(0, -1).map((s, i) => ({ s, e: pts[i + 1], foot: foot >= 0 && s >= foot,
       evs: evidence.filter((x) => x.location.start <= s && x.location.end >= pts[i + 1]),
       hls: highlights.filter((h) => h.start <= s && h.end >= pts[i + 1]) }));
   }, [page, evidence, highlights]);
@@ -578,7 +592,7 @@ function PageText({ page, evidence, highlights = [], flow }: { page: any; eviden
         // Evidence stays yellow; an important passage is blue with a dashed underline (the underline also shows it on yellow).
         if (p.evs.length) return <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} className={p.hls.length ? "imp-under" : undefined} data-hl={starts} tabIndex={starts ? -1 : undefined} title={p.evs.map((e) => e.ref).join(", ") + (p.hls.length ? " · important" : "")}>{text.slice(p.s, p.e)}</mark>;
         if (p.hls.length) return <mark key={p.s} className="imp" data-hl={starts} tabIndex={starts ? -1 : undefined} title="Important passage">{text.slice(p.s, p.e)}</mark>;
-        return <span key={p.s}>{text.slice(p.s, p.e)}</span>;
+        return <span key={p.s} className={p.foot ? "mailfoot" : undefined}>{text.slice(p.s, p.e)}</span>;
       })}
     </div>
   );

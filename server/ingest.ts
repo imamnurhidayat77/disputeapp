@@ -115,6 +115,29 @@ type Mail = {
   attachments: { filename: string; content: Buffer; contentType: string }[];
 };
 
+/** Plain-text email bodies made from HTML show each link as "text <url>". At import (only: stored text is never rewritten,
+ *  so saved evidence keeps its offsets) a <url> or <mailto:x> that repeats the text next to it is dropped, and any other
+ *  is shown without the angle brackets. */
+export function tidyLinks(text: string): string {
+  const bare = (s: string) => s.trim().toLowerCase().replace(/^mailto:/, "").replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const word = (s?: string) => (s ? bare(s.replace(/^[("'\[]+|[)"'\].,;:|]+$/g, "")) : "");
+  let out = "", last = 0;
+  for (const m of text.matchAll(/<(mailto:[^<>\n]+|https?:\/\/[^\s<>]+)>/gi)) {
+    const before = text.slice(last, m.index), end = m.index! + m[0].length, target = bare(m[1]);
+    const after = text.slice(end);
+    if (target && word(before.match(/(\S+)\s*$/)?.[1]) === target) {
+      // "www.site.nz <http://www.site.nz>" and "a@b.nz <mailto:a@b.nz>": keep the visible text only.
+      out += before.replace(/[ \t]+$/, ""); last = end; continue;
+    }
+    if (target && /^mailto:/i.test(m[1]) && word(after.match(/^\s*(\S+)/)?.[1]) === target) {
+      // "<mailto:a@b.nz> a@b.nz": the address follows, so drop the link and the space before it.
+      out += before; last = end + after.match(/^\s*/)![0].length; continue;
+    }
+    out += before + m[1].trim(); last = end;
+  }
+  return out + text.slice(last);
+}
+
 function fromEml(m: any): Mail {
   const dateLine = (m.headerLines || []).find((h: any) => h.key === "date")?.line?.replace(/^date:\s*/i, "");
   return {
@@ -193,7 +216,7 @@ async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, li
       subject: m.subject, message_id: m.messageId, thread_id: thread, in_reply_to: m.inReplyTo,
       pages: [
         { n: 1, label: "Message header", text: head, meta: { part: "header", message_id: m.messageId } },
-        { n: 2, label: "Message body", text: m.text.replace(/\r/g, "").trimEnd(), meta: { part: "body", message_id: m.messageId } },
+        { n: 2, label: "Message body", text: tidyLinks(m.text.replace(/\r/g, "")).trimEnd(), meta: { part: "body", message_id: m.messageId } },
       ],
     },
   };

@@ -923,7 +923,7 @@ a.tl-title:hover { text-decoration: underline; }
 .side .av { box-shadow: 0 0 0 2px var(--ink); }
 
 /* work area */
-.topbar { background: rgba(255, 255, 255, .92); border-bottom-color: var(--line); box-shadow: 0 1px 0 rgba(15, 26, 46, .02); }
+.topbar { background: var(--surface); border-bottom-color: var(--line); box-shadow: 0 1px 0 rgba(15, 26, 46, .02); }
 .card, .tbl, .stat, .casecard, .qs-card, .page, .notice, .nextbar { border-color: var(--line); box-shadow: var(--shadow); }
 .tbl th { background: #f3f6fa; color: #556178; }
 .tbl tbody tr:hover td { background: #f8faff; }
@@ -1388,3 +1388,5 @@ button.hl-jump:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; 
 @media (max-width: 1100px) {
   .selchoice { position: fixed; left: .75rem; right: .75rem; bottom: calc(.75rem + env(safe-area-inset-bottom)); z-index: 40; max-height: 50vh; overflow: auto; box-shadow: 0 -8px 30px rgba(15, 26, 46, .18), var(--shadow-md); }
 }
+/* Email footer after the last separator line: quieter, still selectable and readable (muted passes AA). */
+.pagetext .mailfoot { color: var(--muted); }
