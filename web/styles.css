@@ -1347,3 +1347,17 @@ button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):n
 @media (min-width: 801px) {
   .docpane:has(.page) { padding-inline: max(2rem, calc((100% - 760px) / 2)); }
 }
+/* Files dragged over a case: one clear target over the whole window. */
+.dropcover { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 1.5rem; background: rgba(24, 24, 27, .35); backdrop-filter: blur(2px); pointer-events: none; animation: page-in 160ms var(--ease-out); }
+.dropcover-box { display: grid; justify-items: center; gap: .4rem; max-width: 28rem; padding: 2rem 2.25rem; text-align: center; border: 2px dashed #e0a800; border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-md); color: var(--heading); }
+.dropcover-box b { font-size: 1.0625rem; }
+.dropcover-box span { font-size: .875rem; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .dropcover { animation: none; } }
+.dropzone.over { border-style: dashed; border-color: #e0a800; background: var(--brand-tint); color: var(--brand-ink); }
+/* A slim drop area on each library page; the whole strip is the file input, so it is keyboard reachable. */
+.dropzone.slim { display: flex; align-items: center; justify-content: flex-start; gap: .6rem; margin: 0 0 var(--stack-tight); padding: .7rem 1rem; text-align: left; }
+.dropzone.slim .dz-sub { font-size: .8125rem; }
+.dropzone:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.upload-status { margin: .75rem 0 0; font-size: .8125rem; color: var(--muted); }
+.droplist .warn-text { font-weight: 500; }
+@media (max-width: 560px) { .droplist .warn-text { flex-basis: 100%; order: 3; } }

@@ -26,6 +26,8 @@ app.use((req, _res, next) => {
   next();
 });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
+// The file types the import reads. Kept in step with OK_EXT in web/pages/library.tsx.
+const IMPORTABLE = /\.(eml|msg|pdf|txt|csv|png|jpe?g)$/i;
 
 import { fail } from "./errors.ts";
 import { text, oneOf, num, idsInCase, bodyIsSane } from "./validate.ts";
@@ -368,6 +370,9 @@ app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, re
   const lib = req.body.library as Library;
   if (!["correspondence", "contracts", "legal", "reports", "financial"].includes(lib)) fail(400, "Unknown library");
   if (req.body.version_of && caseOf.document(req.body.version_of) !== cid(req)) fail(400, "The earlier version is not a document in this case.");
+  // Check every file before importing any, so a bad one in a batch leaves nothing half done.
+  const refused = files.find((f) => !IMPORTABLE.test(f.originalname));
+  if (refused) fail(400, `${refused.originalname} cannot be imported. Use emails (.eml or Outlook .msg), PDF, text, CSV, or JPG/PNG images.`);
   const ids: number[] = [];
   for (const f of files)
     ids.push(await ingestFile({ caseId: cid(req), library: lib, userId: req.user.id, title: files.length === 1 ? req.body.title || undefined : undefined,
@@ -996,6 +1001,7 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
   if (status === 500) console.error(err);
   // Internal errors (SQL, file system...) are logged, never sent to the browser.
   if (status === 400 && /constraint failed/i.test(String(err.message)) && !(err instanceof HttpError)) return res.status(400).json({ error: "One of the values is not allowed. Check the form and try again." });
+  if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "A file is larger than 50 MB. Split it or save a smaller copy, then try again." });
   const known = err instanceof HttpError || err instanceof multer.MulterError || (status < 500 && err.expose);
   res.status(status).json({ error: known ? err.message : "Something went wrong on the server. Try again, and tell an administrator if it keeps happening." });
 });

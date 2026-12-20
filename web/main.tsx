@@ -1,14 +1,14 @@
 import React, { useCallback, useContext, useEffect, useState } from "react";
-import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Inbox, Plus, ChevronsUpDown, ChevronDown } from "./icons";
+import { Briefcase, Home, Mail, FileText, Scale, Clipboard, Coins, Lightbulb, Highlighter, Chart, PenLine, Package, Users, Sidebar, LogOut, Eye, Inbox, Plus, ChevronsUpDown, ChevronDown, Upload } from "./icons";
 import { SignIn, Setup, Account, Users as UsersPage } from "./pages/account";
-import { useLoad, MeCtx, CaseCtx, claimTask, endClaimTask, type Me } from "./shared";
+import { useLoad, MeCtx, CaseCtx, claimTask, endClaimTask, canWrite, type Me } from "./shared";
 import { AskAi } from "./assist";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Routes, Route, NavLink, Link, Outlet, Navigate, useNavigate, useParams, useLocation } from "react-router-dom";
 import { api, LIBS } from "./api";
 import "./styles.css";
 import { CaseList, CaseHome, Members } from "./pages/cases";
-import { Library, DocumentView } from "./pages/library";
+import { Library, DocumentView, AddDocuments } from "./pages/library";
 import { EvidenceRegister } from "./pages/evidence";
 import { Strategy, NotePage } from "./pages/strategy";
 import { Financial, ReportView, ScenarioPage } from "./pages/financial";
@@ -236,6 +236,45 @@ function ClaimTaskBar({ caseId, seg }: { caseId: number; seg?: string }) {
   );
 }
 
+/** Files dragged onto any page of a case (from Finder, Explorer or straight out of Outlook) open "Add documents" with them.
+ *  Drop targets that handle files themselves (the dropzones inside dialogs) keep their own behaviour. */
+function CaseDrop({ title, onDone, write }: { title: string; onDone: () => void; write: boolean }) {
+  const [over, setOver] = useState(false);
+  const [files, setFiles] = useState<File[] | null>(null);
+  useEffect(() => {
+    let depth = 0;
+    const files = (e: DragEvent) => [...(e.dataTransfer?.types || [])].includes("Files");
+    const ours = (e: DragEvent) => write && files(e) && !(e.target as Element | null)?.closest?.("dialog, .dropzone");
+    // A file dropped where nothing takes it would make the browser open it and leave the app.
+    const stray = (e: DragEvent) => files(e) && !ours(e) && !(e.target as Element | null)?.closest?.(".dropzone");
+    const enter = (e: DragEvent) => { if (!ours(e)) return; depth++; setOver(true); };
+    const leave = (e: DragEvent) => { if (!ours(e)) return; depth = Math.max(0, depth - 1); if (!depth) setOver(false); };
+    const dragOver = (e: DragEvent) => {
+      if (stray(e)) { e.preventDefault(); e.dataTransfer!.dropEffect = "none"; return; }
+      if (!ours(e)) return;
+      e.preventDefault(); e.dataTransfer!.dropEffect = "copy";
+    };
+    const drop = (e: DragEvent) => {
+      if (stray(e)) { e.preventDefault(); return; }
+      if (!ours(e)) return;
+      e.preventDefault(); depth = 0; setOver(false);
+      const list = [...(e.dataTransfer?.files || [])];
+      if (list.length) setFiles(list);
+    };
+    const end = () => { depth = 0; setOver(false); };
+    window.addEventListener("dragenter", enter); window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", dragOver); window.addEventListener("drop", drop); window.addEventListener("dragend", end);
+    return () => {
+      window.removeEventListener("dragenter", enter); window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", dragOver); window.removeEventListener("drop", drop); window.removeEventListener("dragend", end);
+    };
+  }, [write]);
+  return <>
+    {over && <div className="dropcover" aria-hidden="true"><div className="dropcover-box"><Upload size={28} /><b>Drop to add to {title}</b><span>Emails from Outlook (.msg or .eml), PDFs, text, photos and CSV ledgers. You choose where each goes next.</span></div></div>}
+    {files && <AddDocuments initial={files} onClose={() => setFiles(null)} onDone={onDone} />}
+  </>;
+}
+
 function CaseLayout() {
   const { cid } = useParams();
   const { pathname } = useLocation();
@@ -255,7 +294,7 @@ function CaseLayout() {
   return (
     <CaseCtx.Provider value={{ kase, reload }}>
       <Frame kase={kase} crumbs={crumbs} title={`${seg ? (lib ? LIBS[lib] : PAGE[seg] || seg) + " · " : ""}${kase.title}`}
-        note={kase.role === "viewer" ? <><Eye size={14} />Read-only access</> : undefined}><ClaimTaskBar caseId={kase.id} seg={seg} /><Outlet /></Frame>
+        note={kase.role === "viewer" ? <><Eye size={14} />Read-only access</> : undefined}><ClaimTaskBar caseId={kase.id} seg={seg} /><Outlet /><CaseDrop title={kase.title} onDone={reload} write={canWrite(kase.role)} /></Frame>
     </CaseCtx.Provider>
   );
 }
