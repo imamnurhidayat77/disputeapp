@@ -146,7 +146,9 @@ function fromEml(m: any): Mail {
     from: addrText(m.from), to: addrText(m.to), cc: addrText(m.cc),
     names: [...addrNames(m.from), ...addrNames(m.to), ...addrNames(m.cc)],
     text: m.text || "",
-    attachments: (m.attachments || []).map((a: any) => ({ filename: a.filename || "attachment.bin", content: a.content, contentType: a.contentType })),
+    // Inline images (a Content-ID the HTML body points to: logos, signatures) are left out, as for .msg.
+    attachments: (m.attachments || []).filter((a: any) => !(a.cid && typeof m.html === "string" && m.html.includes(`cid:${a.cid}`)))
+      .map((a: any) => ({ filename: a.filename || "attachment.bin", content: a.content, contentType: a.contentType })),
   };
 }
 
@@ -204,7 +206,8 @@ async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, li
   const day = m.sent?.day;
   const children: Prepared[] = [];
   for (const a of m.attachments) {
-    const child = await prepareFile(a.filename, a.content, a.contentType, library, `${a.filename} (attachment to: ${m.subject ?? ""})`, true);
+    // The title is the file name; the document page links back to its email ("Attached to").
+    const child = await prepareFile(a.filename, a.content, a.contentType, library, a.filename, true);
     Object.assign(child.doc, { thread_id: thread, sender: m.from, doc_date: child.doc.doc_date ?? day ?? null });
     children.push(child);
   }
@@ -226,7 +229,7 @@ async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, li
 async function prepareFile(name: string, buf: Buffer, mime: string, library: Library, title?: string, attachment = false): Promise<Prepared> {
   const ext = path.extname(name).toLowerCase();
   const base = { name, buf, sha256: sha(buf), library, children: [] as Prepared[] };
-  if (ext === ".eml" || mime === "message/rfc822") return prepareEmail(name, buf, "message/rfc822", fromEml(await simpleParser(buf)), library, title);
+  if (ext === ".eml" || mime === "message/rfc822") return prepareEmail(name, buf, "message/rfc822", fromEml(await simpleParser(buf, { keepCidLinks: true })), library, title);
   // Outlook "drag the email out" files (classic Outlook on Windows saves .msg).
   if (ext === ".msg" || mime === "application/vnd.ms-outlook") return prepareEmail(name, buf, "application/vnd.ms-outlook", fromMsg(buf, name), library, title);
   if (ext === ".pdf" || mime === "application/pdf") {
