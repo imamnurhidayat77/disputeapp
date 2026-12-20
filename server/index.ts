@@ -423,7 +423,7 @@ app.get("/api/documents/:id", (req: Req, res) => {
   res.json({
     ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence, highlights,
     versions: all("SELECT id, version_no, version_label, created_at FROM documents WHERE version_group=? ORDER BY version_no", d.version_group),
-    thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? AND deleted_at IS NULL ORDER BY doc_date, id", d.case_id, d.thread_id) : [],
+    thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? AND parent_id IS NULL AND deleted_at IS NULL ORDER BY doc_date, id", d.case_id, d.thread_id) : [],
     attachments: all("SELECT id, title, kind FROM documents WHERE parent_id=? AND deleted_at IS NULL", d.id),
     transactions: d.kind === "csv" ? all("SELECT * FROM transactions WHERE document_id=? ORDER BY row_no", d.id) : [],
   });
