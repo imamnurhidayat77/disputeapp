@@ -198,9 +198,11 @@ export async function ingestFile(c: Common, originalName: string, buf: Buffer, m
   if (/^image\//.test(mime) || [".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(ext)) {
     return insertDoc(c, { ...base, kind: "image", title: c.title || originalName, pages: [{ n: 1, label: "Image", text: "" }] });
   }
-  // plain text / markdown / anything else readable
-  const text = buf.toString("utf8").replace(/\r/g, "");
-  return insertDoc(c, { ...base, mime: mime || "text/plain", kind: "text", title: c.title || originalName, pages: [{ n: 1, label: "Text", text }] });
+  // Uploads are limited to readable types; an email attachment may be anything (Word, Excel, zip).
+  // Keep such a file, linked to its email, but do not show its bytes as text.
+  const readable = [".txt", ".md", ".log"].includes(ext) || /^text\//.test(mime);
+  const text = readable ? buf.toString("utf8").replace(/\r/g, "") : "This file type cannot be shown here. Use Open original to read it.";
+  return insertDoc(c, { ...base, mime: mime || "application/octet-stream", kind: "text", title: c.title || originalName, pages: [{ n: 1, label: readable ? "Text" : "Original file only", text }] });
 }
 
 export function docPages(docId: number): Page[] {

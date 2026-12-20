@@ -1354,3 +1354,10 @@ button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):n
 .dropcover-box span { font-size: .875rem; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .dropcover { animation: none; } }
 .dropzone.over { border-style: dashed; border-color: #e0a800; background: var(--brand-tint); color: var(--brand-ink); }
+/* A slim drop area on each library page; the whole strip is the file input, so it is keyboard reachable. */
+.dropzone.slim { display: flex; align-items: center; justify-content: flex-start; gap: .6rem; margin: 0 0 var(--stack-tight); padding: .7rem 1rem; text-align: left; }
+.dropzone.slim .dz-sub { font-size: .8125rem; }
+.dropzone:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.upload-status { margin: .75rem 0 0; font-size: .8125rem; color: var(--muted); }
+.droplist .warn-text { font-weight: 500; }
+@media (max-width: 560px) { .droplist .warn-text { flex-basis: 100%; order: 3; } }

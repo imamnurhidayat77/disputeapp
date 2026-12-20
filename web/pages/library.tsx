@@ -27,6 +27,8 @@ export function Library() {
   const [f, setF] = useState<Record<string, string>>({});
   const [url, setUrl] = useSearchParams();
   const [importing, setImporting] = useState(url.get("import") === "1");
+  const [dropped, setDropped] = useState<File[]>([]);
+  const [overLib, dragOnLib] = useDragOver();
   // ?import=1 (from the case overview) opens the import dialog straight away.
   useEffect(() => { if (url.get("import") === "1") { setImporting(true); setUrl({}, { replace: true }); } }, [url]);
   const qs = new URLSearchParams({ library: lib, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }).toString();
@@ -52,7 +54,7 @@ export function Library() {
       <PageHead icon={areaTile(lib!)} title={LIBS[lib]} lead={LEAD[lib]}>
         {write && <button onClick={() => setImporting(true)}><Upload size={15} />Import documents</button>}
       </PageHead>
-      {importing && <ImportForm lib={lib} docs={docs || []} onClose={() => setImporting(false)} onDone={() => { reload(); reloadCase(); }} />}
+      {importing && <ImportForm lib={lib} docs={docs || []} initial={dropped} onClose={() => { setImporting(false); setDropped([]); }} onDone={() => { reload(); reloadCase(); }} />}
       <div className="filters">
         <SearchInput className="grow" placeholder="Search title and text" label="Search documents" value={f.q || ""} onChange={(q) => setF({ ...f, q })} />
         <button type="button" className="secondary" aria-expanded={moreOpen || extra > 0} onClick={() => setMoreOpen(!moreOpen)}>More filters{extra > 0 && <span className="count-pill">{extra}</span>}</button>
@@ -72,6 +74,12 @@ export function Library() {
         </select>}
         <label className="inl chkbox"><input type="checkbox" checked={f.important === "1"} onChange={set("important")} /> Important only</label>
       </div>}
+      {write && <label className={`dropzone slim ${overLib ? "over" : ""}`} {...dragOnLib}>
+        <Upload size={16} />
+        <span><span className="dz-main">Drop files here</span> <span className="dz-sub">or choose them, to import into {LIBS[lib]} ({ACCEPT[lib].replaceAll(",", ", ")})</span></span>
+        <input type="file" multiple accept={ACCEPT[lib]} aria-label={`Import files into ${LIBS[lib]}`}
+          onChange={(e) => { const list = [...(e.target.files || [])]; e.target.value = ""; if (list.length) { setDropped(list); setImporting(true); } }} />
+      </label>}
       <ErrorBox msg={loadErr || ""} />
       {docs && (docs.length > 0 || filtered) && <div className="resultcount">{docs.length} {docs.length === 1 ? "document" : "documents"}{filtered ? " match the filters" : ""}</div>}
       {hiddenUndated > 0 && <div className="notice small row between gap wrap" role="status"><span><Alert size={14} /> {hiddenUndated === 1 ? "1 document has" : `${hiddenUndated} documents have`} no date, so the date filter hides {hiddenUndated === 1 ? "it" : "them"}.</span>
@@ -120,11 +128,12 @@ export function Library() {
   );
 }
 
-function ImportForm({ lib, docs, onDone, onClose }: { lib: string; docs: any[]; onDone: () => void; onClose: () => void }) {
+function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs: any[]; onDone: () => void; onClose: () => void; initial?: File[] }) {
   const { kase } = useCase();
   const { busy, err, run } = useAction();
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<File[]>(initial || []);
   const [over, dragOn] = useDragOver();
+  const bad = files.filter((f) => fileProblem(f, lib));
   const one = files.length === 1;
   const toast = useToast();
   return (
@@ -132,18 +141,21 @@ function ImportForm({ lib, docs, onDone, onClose }: { lib: string; docs: any[]; 
       description={<>Accepted: {ACCEPT[lib].replaceAll(",", ", ")}.{lib === "financial" && " CSV columns: date, reference, description, category, amount."} Up to 50 MB per file.</>}
       onSubmit={async (e) => {
         const fd = new FormData(e.currentTarget); fd.append("library", lib);
+        for (const f of files) fd.append("files", f);
         let note = "";
         const ok = await run(async () => { const r = await api(`/cases/${kase.id}/documents`, { body: fd }); note = `Imported ${r.ids.length} ${r.ids.length === 1 ? "document" : "documents"}${r.ids.length > files.length ? " (including email attachments)" : ""}.`; });
         if (ok) { toast(note); onDone(); onClose(); }
       }}
-      footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
+      footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length || bad.length > 0}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
       <ErrorBox msg={err} />
       <label className={`dropzone ${files.length ? "has-files" : ""} ${over ? "over" : ""}`} {...dragOn}>
         <Upload size={20} />
-        <span className="dz-main">{files.length ? files.map((f) => f.name).join(", ") : "Choose files or drop them here"}</span>
-        <span className="dz-sub">{files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} selected · click to change` : "You can select several at once."}</span>
-        <input type="file" name="files" multiple required accept={ACCEPT[lib]} onChange={(e) => setFiles([...(e.target.files || [])])} />
+        <span className="dz-main">{files.length ? `${plural(files.length)} selected` : "Choose files or drop them here"}</span>
+        <span className="dz-sub">{files.length ? "Click or drop to choose again" : "You can select several at once."}</span>
+        <input type="file" multiple accept={ACCEPT[lib]} onChange={(e) => setFiles([...(e.target.files || [])])} />
       </label>
+      <FileList files={files} problem={(f) => fileProblem(f, lib)} onRemove={(i) => setFiles(files.filter((_, j) => j !== i))} />
+      {busy && <UploadStatus n={files.length} />}
       <div className="grid2">
         {one && <label className="block">Title <span className="opt">optional</span><input name="title" placeholder={files[0].name.replace(/\.[^.]+$/, "")} /></label>}
         <label className="block">Document date <span className="opt">optional</span><DateInput name="doc_date" /></label>
@@ -180,7 +192,21 @@ function useDragOver() {
   return [over, { onDragEnter: () => setOver(true), onDragLeave: off, onDrop: off }] as const;
 }
 
+// Kept in step with IMPORTABLE in server/index.ts and the upload limit there.
 export const OK_EXT = /\.(eml|msg|pdf|txt|csv|png|jpe?g)$/i;
+const MAX_MB = 50;
+const extRe = (accept: string) => new RegExp(`(${accept.split(",").map((e) => "\\" + e).join("|")})$`, "i");
+/** Why a file cannot be imported, in words for the user, or null when it can. */
+function fileProblem(f: File, lib?: string): string | null {
+  if (!OK_EXT.test(f.name)) return "This type cannot be imported. Save it as PDF, or as .eml for an email.";
+  if (lib && !extRe(ACCEPT[lib]).test(f.name)) return `Not accepted in ${LIBS[lib]}: import it into ${LIBS[guessLibrary(f)]} instead.`;
+  if (f.size > MAX_MB * 1024 * 1024) return `Larger than ${MAX_MB} MB. Split it or save a smaller copy.`;
+  return null;
+}
+const plural = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
+function UploadStatus({ n }: { n: number }) {
+  return <p className="upload-status" role="status">Uploading {plural(n)} and reading {n === 1 ? "it" : "them"}. Large PDFs can take a minute: keep this window open.</p>;
+}
 
 /** Drop any mix of files: each goes to the library it most likely belongs in; with AI on, the AI then checks the library, title, date and parties. */
 export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void; onDone: () => void; initial?: File[] }) {
@@ -191,7 +217,7 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
   const [files, setFiles] = useState<{ f: File; lib: string }[]>(() => (initial || []).map((f) => ({ f, lib: guessLibrary(f) })));
   const [over, dragOn] = useDragOver();
   const [fresh, setFresh] = useState<any[] | null>(null);
-  const bad = files.filter((x) => !OK_EXT.test(x.f.name));
+  const bad = files.filter((x) => fileProblem(x.f));
   const pick = (list: FileList | null) => setFiles([...(list || [])].map((f) => ({ f, lib: guessLibrary(f) })));
   const submit = async () => {
     const ids: number[] = [];
@@ -225,17 +251,32 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
         {files.map((x, i) => (
           <li key={i}>
             <span className="dl-name">{x.f.name}</span>
-            {OK_EXT.test(x.f.name)
+            {!fileProblem(x.f)
               ? <select aria-label={`Library for ${x.f.name}`} value={x.lib} onChange={(e) => setFiles(files.map((y, j) => j === i ? { ...y, lib: e.target.value } : y))}>
                   {Object.entries(LIBS).filter(([k]) => k !== "strategy").map(([k, v]) => <option key={k} value={k}>{v as string}</option>)}
                 </select>
-              : <span className="warn-text small">This type cannot be read: save it as PDF.</span>}
+              : <span className="warn-text small"><Alert size={13} /> {fileProblem(x.f)}</span>}
             <button type="button" className="iconbtn sm" aria-label={`Remove ${x.f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}><X size={14} /></button>
           </li>
         ))}
       </ul>}
+      {busy && <UploadStatus n={files.length} />}
     </Modal>
   );
+}
+
+/** The chosen files, each with the reason it is refused (if any) and a way to drop it from the list. */
+function FileList({ files, problem, onRemove }: { files: File[]; problem: (f: File) => string | null; onRemove: (i: number) => void }) {
+  if (!files.length) return null;
+  return <ul className="droplist">
+    {files.map((f, i) => (
+      <li key={i}>
+        <span className="dl-name">{f.name}</span>
+        {problem(f) ? <span className="warn-text small"><Alert size={13} /> {problem(f)}</span> : <span className="muted small">{Math.max(1, Math.round(f.size / 1024))} KB</span>}
+        <button type="button" className="iconbtn sm" aria-label={`Remove ${f.name}`} onClick={() => onRemove(i)}><X size={14} /></button>
+      </li>
+    ))}
+  </ul>;
 }
 
 /* ------------------------------------------------------------------ document viewer + evidence extraction */
