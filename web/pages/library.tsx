@@ -18,7 +18,7 @@ const LEAD: Record<string, string> = {
   financial: "Invoices, statements and spreadsheets of amounts (CSV). The rows of a CSV file are what Financial scenarios add up.",
 };
 const ACCEPT: Record<string, string> = {
-  correspondence: ".eml,.pdf,.txt", contracts: ".pdf,.txt", legal: ".pdf,.txt", reports: ".pdf,.txt,.png,.jpg,.jpeg", financial: ".csv,.pdf,.txt",
+  correspondence: ".eml,.msg,.pdf,.txt", contracts: ".pdf,.txt", legal: ".pdf,.txt", reports: ".pdf,.txt,.png,.jpg,.jpeg", financial: ".csv,.pdf,.txt",
 };
 
 export function Library() {
@@ -30,7 +30,7 @@ export function Library() {
   // ?import=1 (from the case overview) opens the import dialog straight away.
   useEffect(() => { if (url.get("import") === "1") { setImporting(true); setUrl({}, { replace: true }); } }, [url]);
   const qs = new URLSearchParams({ library: lib, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }).toString();
-  const [docs, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/documents?${qs}`), [kase.id, qs]);
+  const [docs, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/documents?${qs}`), [kase, qs]);
   // A date filter drops documents that have no date: count them so the page can say so.
   const undatedQs = new URLSearchParams({ library: lib, nodate: "1", ...Object.fromEntries(Object.entries(f).filter(([k, v]) => v && k !== "from" && k !== "to")) }).toString();
   const [undated] = useLoad<any[]>(() => (f.from || f.to ? api(`/cases/${kase.id}/documents?${undatedQs}`) : Promise.resolve([])), [kase.id, undatedQs, !!(f.from || f.to)]);
@@ -124,6 +124,7 @@ function ImportForm({ lib, docs, onDone, onClose }: { lib: string; docs: any[]; 
   const { kase } = useCase();
   const { busy, err, run } = useAction();
   const [files, setFiles] = useState<File[]>([]);
+  const [over, dragOn] = useDragOver();
   const one = files.length === 1;
   const toast = useToast();
   return (
@@ -137,7 +138,7 @@ function ImportForm({ lib, docs, onDone, onClose }: { lib: string; docs: any[]; 
       }}
       footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
       <ErrorBox msg={err} />
-      <label className={`dropzone ${files.length ? "has-files" : ""}`}>
+      <label className={`dropzone ${files.length ? "has-files" : ""} ${over ? "over" : ""}`} {...dragOn}>
         <Upload size={20} />
         <span className="dz-main">{files.length ? files.map((f) => f.name).join(", ") : "Choose files or drop them here"}</span>
         <span className="dz-sub">{files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} selected · click to change` : "You can select several at once."}</span>
@@ -163,7 +164,7 @@ function ImportForm({ lib, docs, onDone, onClose }: { lib: string; docs: any[]; 
 // A first guess from the file itself; the person can change it, and the AI checks it after import.
 export function guessLibrary(f: File): string {
   const n = f.name.toLowerCase(), ext = n.split(".").pop() || "";
-  if (ext === "eml") return "correspondence";
+  if (ext === "eml" || ext === "msg") return "correspondence";
   if (ext === "csv") return "financial";
   if (["png", "jpg", "jpeg"].includes(ext)) return "reports";
   if (/contract|agreement|schedule|amend|deed|subcontract|terms/.test(n)) return "contracts";
@@ -172,15 +173,23 @@ export function guessLibrary(f: File): string {
   if (/act|regulation|decision|judg|ruling|statute|code|guidance/.test(n)) return "legal";
   return "correspondence";
 }
-const OK_EXT = /\.(eml|pdf|txt|csv|png|jpe?g)$/i;
+/** Highlights a dropzone while files are dragged over it (hover does not fire during a drag). */
+function useDragOver() {
+  const [over, setOver] = useState(false);
+  const off = () => setOver(false);
+  return [over, { onDragEnter: () => setOver(true), onDragLeave: off, onDrop: off }] as const;
+}
+
+export const OK_EXT = /\.(eml|msg|pdf|txt|csv|png|jpe?g)$/i;
 
 /** Drop any mix of files: each goes to the library it most likely belongs in; with AI on, the AI then checks the library, title, date and parties. */
-export function AddDocuments({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void; onDone: () => void; initial?: File[] }) {
   const { kase } = useCase();
   const ai = useAiOn();
   const toast = useToast();
   const { busy, err, run } = useAction();
-  const [files, setFiles] = useState<{ f: File; lib: string }[]>([]);
+  const [files, setFiles] = useState<{ f: File; lib: string }[]>(() => (initial || []).map((f) => ({ f, lib: guessLibrary(f) })));
+  const [over, dragOn] = useDragOver();
   const [fresh, setFresh] = useState<any[] | null>(null);
   const bad = files.filter((x) => !OK_EXT.test(x.f.name));
   const pick = (list: FileList | null) => setFiles([...(list || [])].map((f) => ({ f, lib: guessLibrary(f) })));
@@ -202,15 +211,15 @@ export function AddDocuments({ onClose, onDone }: { onClose: () => void; onDone:
   if (fresh) return <LibraryDetailsAi fresh docs={fresh} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;
   return (
     <Modal size="lg" title="Add documents" busy={!!busy} onClose={onClose}
-      description={<>Drop everything you have: emails (.eml), contracts and letters (PDF or text), reports and photos, and the ledger (CSV). Up to 50 MB per file.{ai && " After import the AI checks where each belongs and fills in the title, date and parties; you confirm."}</>}
+      description={<>Drop everything you have: emails (.eml, or drag them straight out of Outlook), contracts and letters (PDF or text), reports and photos, and the ledger (CSV). Up to 50 MB per file.{ai && " After import the AI checks where each belongs and fills in the title, date and parties; you confirm."}</>}
       onSubmit={(e) => { e.preventDefault(); submit(); }}
       footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length || bad.length > 0}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
       <ErrorBox msg={err} />
-      <label className={`dropzone ${files.length ? "has-files" : ""}`}>
+      <label className={`dropzone ${files.length ? "has-files" : ""} ${over ? "over" : ""}`} {...dragOn}>
         <Upload size={20} />
         <span className="dz-main">{files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} selected` : "Choose files or drop them here"}</span>
         <span className="dz-sub">{files.length ? "Click to choose again" : "Any mix of files at once."}</span>
-        <input type="file" multiple accept=".eml,.pdf,.txt,.csv,.png,.jpg,.jpeg" onChange={(e) => pick(e.target.files)} />
+        <input type="file" multiple accept=".eml,.msg,.pdf,.txt,.csv,.png,.jpg,.jpeg" onChange={(e) => pick(e.target.files)} />
       </label>
       {files.length > 0 && <ul className="droplist">
         {files.map((x, i) => (

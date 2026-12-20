@@ -4,6 +4,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { simpleParser } from "mailparser";
+import MsgReaderModule from "@kenjiuno/msgreader";
 import { run, get, J } from "./db.ts";
 import { saveBlob, localPath } from "./storage.ts";
 
@@ -86,34 +87,96 @@ const addrText = (a: any) => (a ? (Array.isArray(a) ? a : [a]).flatMap((x: any) 
 const addrNames = (a: any): string[] =>
   a ? (Array.isArray(a) ? a : [a]).flatMap((x: any) => x.value.map((v: any) => v.name || v.address)) : [];
 
+/** One email, whatever file it came from. */
+type Mail = {
+  subject?: string; date?: Date; messageId?: string; inReplyTo?: string; references: string[];
+  from: string; to: string; cc: string; names: string[]; text: string;
+  attachments: { filename: string; content: Buffer; contentType: string }[];
+};
+
+function fromEml(m: any): Mail {
+  return {
+    subject: m.subject, date: m.date, messageId: m.messageId, inReplyTo: m.inReplyTo,
+    references: (Array.isArray(m.references) ? m.references : m.references ? [m.references] : []) as string[],
+    from: addrText(m.from), to: addrText(m.to), cc: addrText(m.cc),
+    names: [...addrNames(m.from), ...addrNames(m.to), ...addrNames(m.cc)],
+    text: m.text || "",
+    attachments: (m.attachments || []).map((a: any) => ({ filename: a.filename || "attachment.bin", content: a.content, contentType: a.contentType })),
+  };
+}
+
+// The package is CommonJS: under ESM its class arrives as .default.
+const MsgReader: any = (MsgReaderModule as any).default ?? MsgReaderModule;
+const person = (name?: string, email?: string) => (name && email && name !== email ? `${name} <${email}>` : email || name || "");
+const header = (h: string | undefined, key: string) => h?.match(new RegExp(`^${key}:\\s*(.+(?:\\r?\\n[ \\t].+)*)`, "im"))?.[1].replace(/\r?\n[ \t]+/g, " ").trim();
+
+function fromMsg(buf: Buffer, name: string): Mail {
+  let r: any, d: any;
+  try {
+    // Hand the reader its own ArrayBuffer: a small Node Buffer is a view into a shared pool.
+    r = new MsgReader(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+    d = r.getFileData();
+  } catch {
+    throw new HttpError(400, `${name} is not an Outlook email that can be read. Save it as .eml or PDF and try again.`);
+  }
+  if (d?.error) throw new HttpError(400, `${name} is not an Outlook email that can be read. Save it as .eml or PDF and try again.`);
+  const recips = (d.recipients || []) as any[];
+  const list = (t: string) => recips.filter((x) => (x.recipType || "to") === t).map((x) => person(x.name, x.smtpAddress || x.email)).join(", ");
+  const h: string | undefined = d.headers;
+  const sent = d.messageDeliveryTime || d.clientSubmitTime || header(h, "Date");
+  const date = sent ? new Date(sent) : undefined;
+  const attachments: Mail["attachments"] = [];
+  for (const a of (d.attachments || []) as any[]) {
+    // Embedded emails and hidden inline images (signatures, logos) are left out.
+    if (a.innerMsgContent || a.attachmentHidden) continue;
+    const got = r.getAttachment(a);
+    if (!got?.content?.length) continue;
+    attachments.push({ filename: got.fileName || a.fileName || "attachment.bin", content: Buffer.from(got.content), contentType: a.attachMimeTag || "application/octet-stream" });
+  }
+  const refs = header(h, "References")?.split(/\s+/).filter(Boolean) ?? [];
+  return {
+    subject: d.subject, date: date && !isNaN(+date) ? date : undefined,
+    messageId: d.messageId || header(h, "Message-ID"), inReplyTo: d.inReplyToId || header(h, "In-Reply-To"), references: refs,
+    from: person(d.senderName, d.senderSmtpAddress || d.senderEmail), to: list("to"), cc: list("cc"),
+    names: [d.senderName || d.senderSmtpAddress || d.senderEmail, ...recips.map((x) => x.name || x.smtpAddress || x.email)].filter(Boolean),
+    text: d.body || "",
+    attachments,
+  };
+}
+
+async function ingestEmail(c: Common, base: { file_path: string; mime: string; sha256: string }, mime: string, m: Mail, fileName: string): Promise<number> {
+  const thread = m.references[0] || m.inReplyTo || m.messageId || null;
+  const head = `From: ${m.from}\nTo: ${m.to}${m.cc ? `\nCc: ${m.cc}` : ""}\nDate: ${m.date?.toISOString() ?? ""}\nSubject: ${m.subject ?? ""}`;
+  const body = m.text.replace(/\r/g, "").trimEnd();
+  const day = m.date ? m.date.toISOString().slice(0, 10) : undefined;
+  const id = insertDoc(c, {
+    ...base, mime, kind: "email", title: c.title || m.subject || fileName,
+    doc_date: day, parties: [...new Set(m.names)],
+    sender: m.from, recipients: [m.to, m.cc].filter(Boolean).join("; "),
+    subject: m.subject, message_id: m.messageId, thread_id: thread, in_reply_to: m.inReplyTo,
+    pages: [
+      { n: 1, label: "Message header", text: head, meta: { part: "header", message_id: m.messageId } },
+      { n: 2, label: "Message body", text: body, meta: { part: "body", message_id: m.messageId } },
+    ],
+  });
+  for (const a of m.attachments) {
+    await ingestFile({ ...c, title: `${a.filename} (attachment to: ${m.subject ?? ""})`, versionOf: null }, a.filename, a.content, a.contentType)
+      .then((aid) => run("UPDATE documents SET parent_id=?, thread_id=?, sender=?, doc_date=COALESCE(doc_date, ?) WHERE id=?", id, thread, m.from, day ?? null, aid));
+  }
+  return id;
+}
+
 export async function ingestFile(c: Common, originalName: string, buf: Buffer, mime: string): Promise<number> {
   const ext = path.extname(originalName).toLowerCase();
+  const isMsg = ext === ".msg" || mime === "application/vnd.ms-outlook";
+  // Read an Outlook file before storing it, so an unreadable one leaves nothing behind.
+  const outlook = isMsg ? fromMsg(buf, originalName) : null;
   const fp = await storeFile(c.caseId, originalName, buf);
   const base = { file_path: fp, mime, sha256: sha(buf) };
 
-  if (ext === ".eml" || mime === "message/rfc822") {
-    const m = await simpleParser(buf);
-    const refs = (Array.isArray(m.references) ? m.references : m.references ? [m.references] : []) as string[];
-    const thread = refs[0] || m.inReplyTo || m.messageId || null;
-    const header = `From: ${addrText(m.from)}\nTo: ${addrText(m.to)}${m.cc ? `\nCc: ${addrText(m.cc)}` : ""}\nDate: ${m.date?.toISOString() ?? ""}\nSubject: ${m.subject ?? ""}`;
-    const body = (m.text || "").replace(/\r/g, "").trimEnd();
-    const id = insertDoc(c, {
-      ...base, mime: "message/rfc822", kind: "email", title: c.title || m.subject || originalName,
-      doc_date: m.date ? m.date.toISOString().slice(0, 10) : undefined,
-      parties: [...new Set([...addrNames(m.from), ...addrNames(m.to), ...addrNames(m.cc)])],
-      sender: addrText(m.from), recipients: [addrText(m.to), addrText(m.cc)].filter(Boolean).join("; "),
-      subject: m.subject, message_id: m.messageId, thread_id: thread, in_reply_to: m.inReplyTo,
-      pages: [
-        { n: 1, label: "Message header", text: header, meta: { part: "header", message_id: m.messageId } },
-        { n: 2, label: "Message body", text: body, meta: { part: "body", message_id: m.messageId } },
-      ],
-    });
-    for (const a of m.attachments || []) {
-      await ingestFile({ ...c, title: `${a.filename || "attachment"} (attachment to: ${m.subject ?? ""})`, versionOf: null }, a.filename || "attachment.bin", a.content, a.contentType)
-        .then((aid) => run("UPDATE documents SET parent_id=?, thread_id=?, sender=?, doc_date=COALESCE(doc_date, ?) WHERE id=?", id, thread, addrText(m.from), m.date?.toISOString().slice(0, 10) ?? null, aid));
-    }
-    return id;
-  }
+  if (ext === ".eml" || mime === "message/rfc822") return ingestEmail(c, base, "message/rfc822", fromEml(await simpleParser(buf)), originalName);
+  // Outlook "drag the email out" files (classic Outlook on Windows saves .msg).
+  if (outlook) return ingestEmail(c, base, "application/vnd.ms-outlook", outlook, originalName);
   if (ext === ".pdf" || mime === "application/pdf") {
     return insertDoc(c, { ...base, mime: "application/pdf", kind: "pdf", title: c.title || originalName, pages: pdfPages((await localPath(fp))!) });
   }
