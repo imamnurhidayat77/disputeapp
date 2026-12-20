@@ -149,7 +149,7 @@ select.rel { padding: 0 .2rem; }
 .actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; padding: .6rem 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-bottom: 1rem; }
 .page { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); margin-bottom: 1rem; box-shadow: var(--shadow); }
 .pagehead { font-size: .75rem; color: var(--muted); padding: .45rem 1rem; border-bottom: 1px solid var(--line); background: #fafafa; border-radius: var(--r-lg) var(--r-lg) 0 0; }
-.pagetext { white-space: pre-wrap; padding: 1rem 1.25rem; font-family: Georgia, "Times New Roman", serif; font-size: 16px; line-height: 1.6; max-width: 80ch; }
+.pagetext { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem 1.25rem; font-family: Georgia, "Times New Roman", serif; font-size: 16px; line-height: 1.6; max-width: 80ch; }
 .pagetext mark { background: var(--hl); border-radius: 2px; padding: 1px 0; }
 .pagetext mark.flash, tr.flash td { animation: flash 1.6s var(--ease-out); }
 @keyframes flash { 0% { background: var(--hl-strong); box-shadow: 0 0 0 4px var(--hl-strong); } 100% { box-shadow: 0 0 0 0 transparent; } }
