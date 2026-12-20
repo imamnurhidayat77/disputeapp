@@ -5,7 +5,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
-import { ingestFile, clauseAt, docPages, type Library } from "./ingest.ts";
+import { ingestFile, ingestFiles, clauseAt, docPages, type Library } from "./ingest.ts";
 import { runScenario } from "./finance.ts";
 import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
@@ -367,19 +367,22 @@ app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, re
   need(req, cid(req), true);
   const files = (req.files as Express.Multer.File[]) || [];
   if (!files.length) fail(400, "No file uploaded");
-  const lib = req.body.library as Library;
-  if (!["correspondence", "contracts", "legal", "reports", "financial"].includes(lib)) fail(400, "Unknown library");
+  // One library for the whole batch, or one per file (Add documents sorts each file on its own).
+  const LIBRARIES = ["correspondence", "contracts", "legal", "reports", "financial"];
+  const perFile = req.body.libraries === undefined ? null : ([] as unknown[]).concat(req.body.libraries);
+  if (perFile && perFile.length !== files.length) fail(400, "Choose a library for each file.");
+  const libs = (perFile ?? files.map(() => req.body.library)) as Library[];
+  if (!libs.every((l) => typeof l === "string" && LIBRARIES.includes(l))) fail(400, "Unknown library");
   if (req.body.version_of && caseOf.document(req.body.version_of) !== cid(req)) fail(400, "The earlier version is not a document in this case.");
-  // Check every file before importing any, so a bad one in a batch leaves nothing half done.
+  // Check every file's type before reading any; ingestFiles then reads them all before storing anything.
   const refused = files.find((f) => !IMPORTABLE.test(f.originalname));
   if (refused) fail(400, `${refused.originalname} cannot be imported. Use emails (.eml or Outlook .msg), PDF, text, CSV, or JPG/PNG images.`);
-  const ids: number[] = [];
-  for (const f of files)
-    ids.push(await ingestFile({ caseId: cid(req), library: lib, userId: req.user.id, title: files.length === 1 ? req.body.title || undefined : undefined,
-      versionOf: req.body.version_of ? Number(req.body.version_of) : null, versionLabel: req.body.version_label || undefined, docDate: req.body.doc_date || undefined,
-      parties: req.body.parties ? String(req.body.parties).split(",").map((s) => s.trim()).filter(Boolean) : undefined }, f.originalname, f.buffer, f.mimetype));
-  audit(cid(req), req.user.id, "document.import", { ids });
-  res.json({ ids });
+  const { ids, skipped } = await ingestFiles({ caseId: cid(req), library: libs[0], userId: req.user.id, title: files.length === 1 ? req.body.title || undefined : undefined,
+    versionOf: req.body.version_of ? Number(req.body.version_of) : null, versionLabel: req.body.version_label || undefined, docDate: req.body.doc_date || undefined,
+    parties: req.body.parties ? String(req.body.parties).split(",").map((s) => s.trim()).filter(Boolean) : undefined },
+    files.map((f, i) => ({ name: f.originalname, buf: f.buffer, mime: f.mimetype, library: libs[i] })));
+  if (ids.length) audit(cid(req), req.user.id, "document.import", { ids, skipped: skipped.length ? skipped.map((x) => x.name) : undefined });
+  res.json({ ids, skipped });
 });
 
 // Suggests passages in a document that bear on a claim. Nothing is saved: the user reviews each one and saves it as evidence.

@@ -143,7 +143,7 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
         const fd = new FormData(e.currentTarget); fd.append("library", lib);
         for (const f of files) fd.append("files", f);
         let note = "";
-        const ok = await run(async () => { const r = await api(`/cases/${kase.id}/documents`, { body: fd }); note = `Imported ${r.ids.length} ${r.ids.length === 1 ? "document" : "documents"}${r.ids.length > files.length ? " (including email attachments)" : ""}.`; });
+        const ok = await run(async () => { note = importNote(await api(`/cases/${kase.id}/documents`, { body: fd })); });
         if (ok) { toast(note); onDone(); onClose(); }
       }}
       footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length || bad.length > 0}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
@@ -203,6 +203,14 @@ function fileProblem(f: File, lib?: string): string | null {
   if (f.size > MAX_MB * 1024 * 1024) return `Larger than ${MAX_MB} MB. Split it or save a smaller copy.`;
   return null;
 }
+type ImportResult = { ids: number[]; skipped: { name: string; reason: string }[] };
+/** What an import did, in one sentence: what came in, and any email left out because the case already has it. */
+function importNote(r: ImportResult) {
+  const docs = (n: number) => `${n} ${n === 1 ? "document" : "documents"}`;
+  const left = r.skipped.map((x) => `${x.name} is ${x.reason}`).join("; ");
+  if (!r.ids.length) return `Nothing new imported: ${left}.`;
+  return `Imported ${docs(r.ids.length)}.${left ? ` Skipped: ${left}.` : ""}`;
+}
 const plural = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 function UploadStatus({ n }: { n: number }) {
   return <p className="upload-status" role="status">Uploading {plural(n)} and reading {n === 1 ? "it" : "them"}. Large PDFs can take a minute: keep this window open.</p>;
@@ -220,18 +228,15 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
   const bad = files.filter((x) => fileProblem(x.f));
   const pick = (list: FileList | null) => setFiles([...(list || [])].map((f) => ({ f, lib: guessLibrary(f) })));
   const submit = async () => {
-    const ids: number[] = [];
-    const ok = await run(async () => {
-      for (const lib of new Set(files.map((x) => x.lib))) {
-        const fd = new FormData(); fd.append("library", lib);
-        for (const x of files.filter((y) => y.lib === lib)) fd.append("files", x.f);
-        ids.push(...(await api(`/cases/${kase.id}/documents`, { body: fd })).ids);
-      }
-    });
-    if (!ok) { if (ids.length) onDone(); return; }
-    toast(`Imported ${ids.length} ${ids.length === 1 ? "document" : "documents"}.`);
+    // One request for the whole batch: the server stores all of it or none of it.
+    const fd = new FormData();
+    for (const x of files) { fd.append("files", x.f); fd.append("libraries", x.lib); }
+    let r: ImportResult = { ids: [], skipped: [] };
+    if (!(await run(async () => { r = await api(`/cases/${kase.id}/documents`, { body: fd }); }))) return;
+    const ids = r.ids;
+    toast(importNote(r));
     onDone();
-    if (!ai) return onClose();
+    if (!ai || !ids.length) return onClose();
     setFresh(await Promise.all(ids.map((id) => api(`/documents/${id}`))));
   };
   if (fresh) return <LibraryDetailsAi fresh docs={fresh} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;

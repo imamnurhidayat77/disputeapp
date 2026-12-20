@@ -1,12 +1,14 @@
 import "./pdftools.ts";
 import { HttpError } from "./errors.ts";
 import path from "node:path";
+import fs from "node:fs";
+import os from "node:os";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { simpleParser } from "mailparser";
 import MsgReaderModule from "@kenjiuno/msgreader";
-import { run, get, J } from "./db.ts";
-import { saveBlob, localPath } from "./storage.ts";
+import { run, get, J, tx } from "./db.ts";
+import { saveBlob, deleteBlob } from "./storage.ts";
 
 export type Page = { n: number; label: string; text: string; meta?: any };
 export type Library = "correspondence" | "contracts" | "legal" | "reports" | "financial";
@@ -87,16 +89,36 @@ const addrText = (a: any) => (a ? (Array.isArray(a) ? a : [a]).flatMap((x: any) 
 const addrNames = (a: any): string[] =>
   a ? (Array.isArray(a) ? a : [a]).flatMap((x: any) => x.value.map((v: any) => v.name || v.address)) : [];
 
+// RFC 5322 obsolete zone names, in minutes from UTC.
+const ZONES: Record<string, number> = { UT: 0, UTC: 0, GMT: 0, Z: 0, EST: -300, EDT: -240, CST: -360, CDT: -300, MST: -420, MDT: -360, PST: -480, PDT: -420 };
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** When an email was sent, as the sender's own clock showed it (from the Date header), with its zone.
+ *  The day an email was sent is the sender's local day: a Friday morning email in Auckland is not a Thursday one. */
+export function senderTime(raw?: string | null): { at: Date; day: string; text: string } | null {
+  const v = (raw || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+  const at = new Date(v);
+  if (!v || isNaN(+at)) return null;
+  const num = v.match(/([+-])(\d{2}):?(\d{2})$/);
+  const name = v.match(/\b([A-Z]{1,3})$/)?.[1];
+  const off = num ? (num[1] === "-" ? -1 : 1) * (Number(num[2]) * 60 + Number(num[3])) : name && name in ZONES ? ZONES[name] : null;
+  if (off === null) return { at, day: at.toISOString().slice(0, 10), text: `${at.toISOString().slice(0, 19).replace("T", " ")} UTC (sender's time zone not given)` };
+  const local = new Date(at.getTime() + off * 60_000).toISOString();
+  const zone = `${off < 0 ? "-" : "+"}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
+  return { at, day: local.slice(0, 10), text: `${local.slice(0, 10)} ${local.slice(11, 19)} ${zone}` };
+}
+
 /** One email, whatever file it came from. */
 type Mail = {
-  subject?: string; date?: Date; messageId?: string; inReplyTo?: string; references: string[];
+  subject?: string; sent: ReturnType<typeof senderTime>; messageId?: string; inReplyTo?: string; references: string[];
   from: string; to: string; cc: string; names: string[]; text: string;
   attachments: { filename: string; content: Buffer; contentType: string }[];
 };
 
 function fromEml(m: any): Mail {
+  const dateLine = (m.headerLines || []).find((h: any) => h.key === "date")?.line?.replace(/^date:\s*/i, "");
   return {
-    subject: m.subject, date: m.date, messageId: m.messageId, inReplyTo: m.inReplyTo,
+    subject: m.subject, sent: senderTime(dateLine) ?? (m.date ? senderTime(m.date.toUTCString()) : null), messageId: m.messageId, inReplyTo: m.inReplyTo,
     references: (Array.isArray(m.references) ? m.references : m.references ? [m.references] : []) as string[],
     from: addrText(m.from), to: addrText(m.to), cc: addrText(m.cc),
     names: [...addrNames(m.from), ...addrNames(m.to), ...addrNames(m.cc)],
@@ -123,8 +145,9 @@ function fromMsg(buf: Buffer, name: string): Mail {
   const recips = (d.recipients || []) as any[];
   const list = (t: string) => recips.filter((x) => (x.recipType || "to") === t).map((x) => person(x.name, x.smtpAddress || x.email)).join(", ");
   const h: string | undefined = d.headers;
-  const sent = d.messageDeliveryTime || d.clientSubmitTime || header(h, "Date");
-  const date = sent ? new Date(sent) : undefined;
+  // The transport headers keep the sender's zone; Outlook's own times are UTC only.
+  const utc = senderTime(d.clientSubmitTime || d.messageDeliveryTime);
+  const sent = senderTime(header(h, "Date")) ?? (utc && { ...utc, text: utc.text.replace(/ \+00:00$/, " UTC (the sender's time zone is not in this file)") });
   const attachments: Mail["attachments"] = [];
   for (const a of (d.attachments || []) as any[]) {
     // Embedded emails and hidden inline images (signatures, logos) are left out.
@@ -135,7 +158,7 @@ function fromMsg(buf: Buffer, name: string): Mail {
   }
   const refs = header(h, "References")?.split(/\s+/).filter(Boolean) ?? [];
   return {
-    subject: d.subject, date: date && !isNaN(+date) ? date : undefined,
+    subject: d.subject, sent,
     messageId: d.messageId || header(h, "Message-ID"), inReplyTo: d.inReplyToId || header(h, "In-Reply-To"), references: refs,
     from: person(d.senderName, d.senderSmtpAddress || d.senderEmail), to: list("to"), cc: list("cc"),
     names: [d.senderName || d.senderSmtpAddress || d.senderEmail, ...recips.map((x) => x.name || x.smtpAddress || x.email)].filter(Boolean),
@@ -144,65 +167,132 @@ function fromMsg(buf: Buffer, name: string): Mail {
   };
 }
 
-async function ingestEmail(c: Common, base: { file_path: string; mime: string; sha256: string }, mime: string, m: Mail, fileName: string): Promise<number> {
+/** A file read and checked, ready to store. Nothing is written until every file in the batch is ready. */
+type Prepared = {
+  name: string; buf: Buffer; sha256: string; library: Library;
+  doc: Record<string, any>;            // documents row, without file, case, version or parent
+  rows?: string[][];                   // ledger rows of a CSV, as [date, reference, description, category, amount]
+  children: Prepared[];                // email attachments
+};
+
+async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, library: Library, title?: string): Promise<Prepared> {
   const thread = m.references[0] || m.inReplyTo || m.messageId || null;
-  const head = `From: ${m.from}\nTo: ${m.to}${m.cc ? `\nCc: ${m.cc}` : ""}\nDate: ${m.date?.toISOString() ?? ""}\nSubject: ${m.subject ?? ""}`;
-  const body = m.text.replace(/\r/g, "").trimEnd();
-  const day = m.date ? m.date.toISOString().slice(0, 10) : undefined;
-  const id = insertDoc(c, {
-    ...base, mime, kind: "email", title: c.title || m.subject || fileName,
-    doc_date: day, parties: [...new Set(m.names)],
-    sender: m.from, recipients: [m.to, m.cc].filter(Boolean).join("; "),
-    subject: m.subject, message_id: m.messageId, thread_id: thread, in_reply_to: m.inReplyTo,
-    pages: [
-      { n: 1, label: "Message header", text: head, meta: { part: "header", message_id: m.messageId } },
-      { n: 2, label: "Message body", text: body, meta: { part: "body", message_id: m.messageId } },
-    ],
-  });
+  const head = `From: ${m.from}\nTo: ${m.to}${m.cc ? `\nCc: ${m.cc}` : ""}\nDate: ${m.sent?.text ?? ""}\nSubject: ${m.subject ?? ""}`;
+  const day = m.sent?.day;
+  const children: Prepared[] = [];
   for (const a of m.attachments) {
-    await ingestFile({ ...c, title: `${a.filename} (attachment to: ${m.subject ?? ""})`, versionOf: null }, a.filename, a.content, a.contentType)
-      .then((aid) => run("UPDATE documents SET parent_id=?, thread_id=?, sender=?, doc_date=COALESCE(doc_date, ?) WHERE id=?", id, thread, m.from, day ?? null, aid));
+    const child = await prepareFile(a.filename, a.content, a.contentType, library, `${a.filename} (attachment to: ${m.subject ?? ""})`, true);
+    Object.assign(child.doc, { thread_id: thread, sender: m.from, doc_date: child.doc.doc_date ?? day ?? null });
+    children.push(child);
   }
-  return id;
+  return {
+    name, buf, sha256: sha(buf), library, children,
+    doc: {
+      mime, kind: "email", title: title || m.subject || name, doc_date: day, parties: [...new Set(m.names)],
+      sender: m.from, recipients: [m.to, m.cc].filter(Boolean).join("; "),
+      subject: m.subject, message_id: m.messageId, thread_id: thread, in_reply_to: m.inReplyTo,
+      pages: [
+        { n: 1, label: "Message header", text: head, meta: { part: "header", message_id: m.messageId } },
+        { n: 2, label: "Message body", text: m.text.replace(/\r/g, "").trimEnd(), meta: { part: "body", message_id: m.messageId } },
+      ],
+    },
+  };
 }
 
-export async function ingestFile(c: Common, originalName: string, buf: Buffer, mime: string): Promise<number> {
-  const ext = path.extname(originalName).toLowerCase();
-  const isMsg = ext === ".msg" || mime === "application/vnd.ms-outlook";
-  // Read an Outlook file before storing it, so an unreadable one leaves nothing behind.
-  const outlook = isMsg ? fromMsg(buf, originalName) : null;
-  const fp = await storeFile(c.caseId, originalName, buf);
-  const base = { file_path: fp, mime, sha256: sha(buf) };
-
-  if (ext === ".eml" || mime === "message/rfc822") return ingestEmail(c, base, "message/rfc822", fromEml(await simpleParser(buf)), originalName);
+/** Reads one file into pages and fields. Writes nothing; throws HttpError when the file cannot be read. */
+async function prepareFile(name: string, buf: Buffer, mime: string, library: Library, title?: string, attachment = false): Promise<Prepared> {
+  const ext = path.extname(name).toLowerCase();
+  const base = { name, buf, sha256: sha(buf), library, children: [] as Prepared[] };
+  if (ext === ".eml" || mime === "message/rfc822") return prepareEmail(name, buf, "message/rfc822", fromEml(await simpleParser(buf)), library, title);
   // Outlook "drag the email out" files (classic Outlook on Windows saves .msg).
-  if (outlook) return ingestEmail(c, base, "application/vnd.ms-outlook", outlook, originalName);
+  if (ext === ".msg" || mime === "application/vnd.ms-outlook") return prepareEmail(name, buf, "application/vnd.ms-outlook", fromMsg(buf, name), library, title);
   if (ext === ".pdf" || mime === "application/pdf") {
-    return insertDoc(c, { ...base, mime: "application/pdf", kind: "pdf", title: c.title || originalName, pages: pdfPages((await localPath(fp))!) });
+    // pdftotext needs a real file: a private temporary one, removed straight after.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ingest-"));
+    try {
+      const file = path.join(dir, "in.pdf");
+      fs.writeFileSync(file, buf);
+      let pages: Page[];
+      try { pages = pdfPages(file); } catch { throw new HttpError(400, `${name} is not a PDF that can be read. Save it again as PDF and try again.`); }
+      return { ...base, doc: { mime: "application/pdf", kind: "pdf", title: title || name, pages } };
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
   if (ext === ".csv" || mime === "text/csv") {
-    const rows = parseCsv(buf.toString("utf8"));
-    const [head, ...data] = rows;
-    const text = rows.map((r) => r.join(" | ")).join("\n");
-    const id = insertDoc(c, { ...base, mime: "text/csv", kind: "csv", title: c.title || originalName, pages: [{ n: 1, label: "Table", text, meta: { header: head } }] });
+    const all = parseCsv(buf.toString("utf8"));
+    const [head = [], ...data] = all;
     const h = head.map((x) => x.trim().toLowerCase());
     const col = (n: string) => h.indexOf(n);
-    if (col("date") >= 0 && col("amount") >= 0) {
-      data.forEach((r, i) => {
-        run("INSERT INTO transactions (case_id, document_id, row_no, tx_date, reference, description, category, amount) VALUES (?,?,?,?,?,?,?,?)",
-          c.caseId, id, i + 2, r[col("date")], r[col("reference")] ?? "", r[col("description")] ?? "", (r[col("category")] ?? "uncategorised").trim(), Number(r[col("amount")]));
-      });
-    }
-    return id;
+    const rows = col("date") >= 0 && col("amount") >= 0
+      ? data.map((r) => [r[col("date")], r[col("reference")] ?? "", r[col("description")] ?? "", (r[col("category")] ?? "uncategorised").trim(), r[col("amount")]])
+      : undefined;
+    return { ...base, rows, doc: { mime: "text/csv", kind: "csv", title: title || name, pages: [{ n: 1, label: "Table", text: all.map((r) => r.join(" | ")).join("\n"), meta: { header: head } }] } };
   }
   if (/^image\//.test(mime) || [".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(ext)) {
-    return insertDoc(c, { ...base, kind: "image", title: c.title || originalName, pages: [{ n: 1, label: "Image", text: "" }] });
+    return { ...base, doc: { mime, kind: "image", title: title || name, pages: [{ n: 1, label: "Image", text: "" }] } };
   }
   // Uploads are limited to readable types; an email attachment may be anything (Word, Excel, zip).
   // Keep such a file, linked to its email, but do not show its bytes as text.
-  const readable = [".txt", ".md", ".log"].includes(ext) || /^text\//.test(mime);
+  const readable = [".txt", ".md", ".log"].includes(ext) || /^text\//.test(mime) || (!attachment && !ext);
   const text = readable ? buf.toString("utf8").replace(/\r/g, "") : "This file type cannot be shown here. Use Open original to read it.";
-  return insertDoc(c, { ...base, mime: mime || "application/octet-stream", kind: "text", title: c.title || originalName, pages: [{ n: 1, label: readable ? "Text" : "Original file only", text }] });
+  return { ...base, doc: { mime: mime || "application/octet-stream", kind: "text", title: title || name, pages: [{ n: 1, label: readable ? "Text" : "Original file only", text }] } };
+}
+
+export type Upload = { name: string; buf: Buffer; mime: string; library: Library };
+export type Skipped = { name: string; reason: string };
+
+/**
+ * Imports a batch of files as one step: every file is read and checked first, and nothing is
+ * stored unless all of them can be. An email already in the case (same SHA-256) is skipped.
+ */
+export async function ingestFiles(c: Common, uploads: Upload[]): Promise<{ ids: number[]; skipped: Skipped[] }> {
+  const ready: Prepared[] = [];
+  const skipped: Skipped[] = [];
+  const seen = new Set<string>();
+  for (const u of uploads) {
+    const p = await prepareFile(u.name, u.buf, u.mime, u.library, uploads.length === 1 ? c.title : undefined);
+    if (p.doc.kind === "email") {
+      const dup = seen.has(p.sha256) ? { deleted_at: null, title: "" } : get("SELECT title, deleted_at FROM documents WHERE case_id=? AND sha256=? AND kind='email' AND parent_id IS NULL ORDER BY deleted_at IS NOT NULL LIMIT 1", c.caseId, p.sha256);
+      if (dup) {
+        skipped.push({ name: u.name, reason: seen.has(p.sha256) ? "a copy of another email in this import" : dup.deleted_at ? `already in this case, in the Trash ("${dup.title}")` : `already in this case ("${dup.title}")` });
+        continue;
+      }
+      seen.add(p.sha256);
+    }
+    ready.push(p);
+  }
+  // Store the files, then write every row in one transaction. If anything fails, remove what was stored.
+  const stored: string[] = [];
+  const keys = new Map<Prepared, string>();
+  try {
+    const store = async (p: Prepared) => {
+      const key = await storeFile(c.caseId, p.name, p.buf);
+      stored.push(key); keys.set(p, key);
+      for (const ch of p.children) await store(ch);
+    };
+    for (const p of ready) await store(p);
+    const ids = tx(() => {
+      const write = (p: Prepared, cc: Common, parent: number | null): number => {
+        const id = insertDoc({ ...cc, library: p.library }, { ...p.doc, file_path: keys.get(p), sha256: p.sha256, parent_id: parent });
+        (p.rows ?? []).forEach((r, i) =>
+          run("INSERT INTO transactions (case_id, document_id, row_no, tx_date, reference, description, category, amount) VALUES (?,?,?,?,?,?,?,?)",
+            c.caseId, id, i + 2, r[0], r[1], r[2], r[3], Number(r[4])));
+        for (const ch of p.children) write(ch, { ...cc, versionOf: null, versionLabel: undefined }, id);
+        return id;
+      };
+      return ready.map((p) => write(p, c, null));
+    });
+    return { ids, skipped };
+  } catch (e) {
+    for (const k of stored) await deleteBlob(k).catch(() => {});
+    throw e;
+  }
+}
+
+/** One file on its own (the sample case). */
+export async function ingestFile(c: Common, originalName: string, buf: Buffer, mime: string): Promise<number> {
+  const r = await ingestFiles(c, [{ name: originalName, buf, mime, library: c.library }]);
+  if (!r.ids.length) throw new HttpError(400, `${originalName} is already in this case.`);
+  return r.ids[0];
 }
 
 export function docPages(docId: number): Page[] {
