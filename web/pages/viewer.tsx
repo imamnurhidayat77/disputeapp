@@ -96,7 +96,8 @@ export function PageRail({ docId, pages, current, onJump }: { docId: number; pag
   useEffect(() => {
     const r = rail.current, el = r?.querySelector<HTMLElement>(`[data-n="${current}"]`);
     if (!r || !el) return;
-    const top = el.offsetTop - r.offsetTop;
+    // Measured on screen: offsetTop of a sticky panel counts the page's own scroll, which sent the panel to the top.
+    const top = el.getBoundingClientRect().top - r.getBoundingClientRect().top + r.scrollTop;
     if (top < r.scrollTop || top + el.offsetHeight > r.scrollTop + r.clientHeight) r.scrollTo({ top: top - r.clientHeight / 3 });
   }, [current]);
   return (
