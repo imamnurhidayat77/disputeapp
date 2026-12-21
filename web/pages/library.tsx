@@ -748,23 +748,24 @@ function DocumentPage() {
     catch (e: any) { setSummary({ err: e.message }); }
   };
   const [selRange, setSelRange] = useState<Range | null>(null);
-  // Text or Page image for every page of a PDF; Text by default, remembered for each document on this browser.
-  const viewKey = `dp-doc-view-${id}`;
-  const [view, setViewState] = useState<"text" | "image">(() => (localStorage.getItem(viewKey) === "image" ? "image" : "text"));
+  // How a PDF's pages show: Auto (text, except the pages below), all Text, or all Page image. Auto by default,
+  // remembered for each document on this browser.
+  const viewKey = `dp-doc-pages-${id}`;
+  const [view, setViewState] = useState<"auto" | "text" | "image">(() => { const v = localStorage.getItem(viewKey); return v === "text" || v === "image" ? v : "auto"; });
   // A page the user switched with its own button (Show text / Select area) keeps that choice.
   const [own, setOwn] = useState<Record<number, boolean>>({});
   // Pages whose image is turned to stand upright (sideways or upside down as stored), as they are checked.
   const [turned, setTurned] = useState<Set<number>>(() => new Set());
   const onTurn = (n: number, t: number) => { if (t) setTurned((s) => (s.has(n) ? s : new Set(s).add(n))); };
-  const setView = (v: "text" | "image") => {
+  const setView = (v: "auto" | "text" | "image") => {
     setViewState(v); setOwn({});
     try { localStorage.setItem(viewKey, v); } catch { /* private mode: not remembered */ }
   };
-  // In Text view a page still opens as its image when its text reads badly as text: it lies sideways, it is a
-  // table, or it has areas marked on it. Every other page shows its text.
+  // In Auto a page opens as its image when its text reads badly as text: it lies sideways, it is a table, or it
+  // has areas marked on it. Every other page shows its text.
   const areaPages = useMemo(() => new Set<number>(doc?.kind !== "pdf" ? [] : doc.pages.map((p: any) => p.n).filter((n: number) => {
     if (n in own) return own[n];
-    if (view === "image") return true;
+    if (view !== "auto") return view === "image";
     const p = doc.pages.find((x: any) => x.n === n);
     return turned.has(n) || p?.meta?.layout === "table" || areaMarks(doc, n).length > 0;
   })), [doc, view, own, turned]);
@@ -971,7 +972,8 @@ function DocumentPage() {
           <FindBar query={query} onQuery={setQuery} hits={hits.length} cur={cur} onStep={step} inputRef={findInput}
             pages={rail ? doc.pages : undefined} onJump={(n) => goTo(n)}>
             {doc.kind === "pdf" && <span className="docview-mode"><Segmented label="Show pages as" value={view} onChange={setView}
-              options={[{ value: "text", label: "Text" }, { value: "image", label: "Page image" }]} /></span>}
+              options={[{ value: "auto", label: "Auto" }, { value: "text", label: "Text" }, { value: "image", label: "Page image" }]} />
+              {view === "auto" && turned.size + doc.pages.filter((p: any) => p.meta?.layout === "table").length > 0 && <span className="small muted docview-note">Sideways pages, tables and marked areas show as images</span>}</span>}
           </FindBar>
           <div ref={viewer} onMouseUp={write ? onMouseUp : undefined}>
             <DocPages doc={doc} hits={hits} cur={cur} force={force} onPage={setCurrent} areaPages={areaPages} onAreaPage={toggleArea} onTurn={onTurn}

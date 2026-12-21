@@ -1592,6 +1592,6 @@ ul.attlib > li:first-child { border-top: 0; }
 .also-in { display: inline-block; margin-right: .4rem; padding: 0 .35rem; border-radius: 4px; background: var(--brand-tint); color: var(--brand-ink); font-size: .6875rem; font-weight: 600; }
 @media (max-width: 480px) { .attlib-row select { width: 100%; } .attlib-why { margin-left: 0; } }
 /* Text / Page image switch at the end of the find bar; a page image waits in a page-shaped box. */
-.findbar .docview-mode { margin-left: auto; }
+.findbar .docview-mode { margin-left: auto; display: inline-flex; align-items: center; gap: .6rem; flex-wrap: wrap-reverse; justify-content: flex-end; }
 .area-wrap.loading { aspect-ratio: 1 / 1.414; background: var(--panel); border-radius: 6px; }
 @media (max-width: 480px) { .findbar .docview-mode { margin-left: 0; } }

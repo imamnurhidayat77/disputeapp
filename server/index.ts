@@ -591,7 +591,7 @@ app.get("/api/documents/:id/turn", async (req: Req, res) => {
   need(req, d.case_id);
   const n = Number(req.query.page);
   if (!Number.isInteger(n) || !(d.kind === "image" ? n === 1 : J(d.pages, []).some((p: any) => p.n === n))) fail(400, "Page not found");
-  res.json({ turn: d.file_path ? await pageTurn(d.id, d.file_path, d.kind, n) : 0 });
+  res.json({ turn: d.file_path ? await pageTurn(d.id, d.file_path, d.kind, n, true) : 0 });
 });
 // Only a caption for the user to check: the area's image is the evidence.
 app.post("/api/documents/:id/area-text", async (req: Req, res) => {

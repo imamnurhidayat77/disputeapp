@@ -20,8 +20,9 @@ const DPI = "24";
 // Several thumbnails are asked for at once while scrolling: render two at a time so the server stays responsive.
 let active = 0;
 const waiting: (() => void)[] = [];
-async function slot<T>(fn: () => Promise<T>): Promise<T> {
-  if (active >= 2) await new Promise<void>((r) => waiting.push(r));
+// A page being looked at (urgent) goes ahead of the thumbnails waiting in the page panel.
+async function slot<T>(fn: () => Promise<T>, urgent = false): Promise<T> {
+  if (active >= 2) await new Promise<void>((r) => (urgent ? waiting.unshift(r) : waiting.push(r)));
   active++;
   try { return await fn(); } finally { active--; waiting.shift()?.(); }
 }
@@ -59,7 +60,7 @@ async function rawPage(dir: string, file: string, kind: string, n: number) {
  * How far page n of a PDF must be turned (degrees clockwise) to stand upright, from the OCR orientation check
  * (--psm 0) on the page image; 0 for images, when OCR is not installed, or when the check is unsure. Cached.
  */
-export async function pageTurn(docId: number, key: string, kind: string, n: number): Promise<number> {
+export async function pageTurn(docId: number, key: string, kind: string, n: number, urgent = false): Promise<number> {
   if (kind !== "pdf" || !ocrAvailable()) return 0;
   const dir = path.join(DIR, String(docId)), out = path.join(dir, `${n}.turn`);
   if (fs.existsSync(out)) return Number(fs.readFileSync(out, "utf8")) || 0;
@@ -70,7 +71,7 @@ export async function pageTurn(docId: number, key: string, kind: string, n: numb
     const turn = await orientation(await rawPage(dir, file, kind, n));
     fs.writeFileSync(out, String(turn));
     return turn;
-  });
+  }, urgent);
 }
 
 /** The small PNG of page n of a stored PDF, turned upright, rendered once. Null when the stored file is missing. */

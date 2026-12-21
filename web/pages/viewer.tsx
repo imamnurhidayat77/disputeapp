@@ -111,7 +111,7 @@ export function PageRail({ docId, pages, current, onJump }: { docId: number; pag
             <li key={p.n}>
               <button type="button" className={`ghost thumb ${p.n === current ? "on" : ""}`} data-n={p.n} aria-current={p.n === current ? "page" : undefined}
                 aria-label={`Page ${p.n}, ${STATE_LABEL[st].toLowerCase()}`} onClick={() => onJump(p.n)}>
-                <img src={fileUrl(`/documents/${docId}/thumbs/${p.n}`)} alt="" loading="lazy" decoding="async" width={84} height={119} />
+                <img src={fileUrl(`/documents/${docId}/thumbs/${p.n}?upright=1`)} alt="" loading="lazy" decoding="async" width={84} height={119} />
                 <span className="thumb-meta"><span>{p.n}</span><span className={`pmark ${st}`}>{STATE_LABEL[st]}</span></span>
               </button>
             </li>
