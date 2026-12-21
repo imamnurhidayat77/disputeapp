@@ -20,8 +20,9 @@ const DPI = "24";
 // Several thumbnails are asked for at once while scrolling: render two at a time so the server stays responsive.
 let active = 0;
 const waiting: (() => void)[] = [];
-async function slot<T>(fn: () => Promise<T>): Promise<T> {
-  if (active >= 2) await new Promise<void>((r) => waiting.push(r));
+// A page being looked at (urgent) goes ahead of the thumbnails waiting in the page panel.
+async function slot<T>(fn: () => Promise<T>, urgent = false): Promise<T> {
+  if (active >= 2) await new Promise<void>((r) => (urgent ? waiting.unshift(r) : waiting.push(r)));
   active++;
   try { return await fn(); } finally { active--; waiting.shift()?.(); }
 }
@@ -55,11 +56,20 @@ async function rawPage(dir: string, file: string, kind: string, n: number) {
   return page;
 }
 
+/** Page n at AREA_DPI turned clockwise by `turn`, cached. Call inside a slot. */
+async function uprightPage(dir: string, file: string, kind: string, n: number, turn: number) {
+  const page = await rawPage(dir, file, kind, n);
+  if (!turn) return page;
+  const upright = path.join(dir, `${n}@${AREA_DPI}-t${turn}.png`);
+  if (!fs.existsSync(upright)) { fs.writeFileSync(`${upright}.tmp`, encodePng(rotatePng(decodePng(fs.readFileSync(page)), turn))); fs.renameSync(`${upright}.tmp`, upright); }
+  return upright;
+}
+
 /**
  * How far page n of a PDF must be turned (degrees clockwise) to stand upright, from the OCR orientation check
  * (--psm 0) on the page image; 0 for images, when OCR is not installed, or when the check is unsure. Cached.
  */
-export async function pageTurn(docId: number, key: string, kind: string, n: number): Promise<number> {
+export async function pageTurn(docId: number, key: string, kind: string, n: number, urgent = false): Promise<number> {
   if (kind !== "pdf" || !ocrAvailable()) return 0;
   const dir = path.join(DIR, String(docId)), out = path.join(dir, `${n}.turn`);
   if (fs.existsSync(out)) return Number(fs.readFileSync(out, "utf8")) || 0;
@@ -70,7 +80,7 @@ export async function pageTurn(docId: number, key: string, kind: string, n: numb
     const turn = await orientation(await rawPage(dir, file, kind, n));
     fs.writeFileSync(out, String(turn));
     return turn;
-  });
+  }, urgent);
 }
 
 /** The small PNG of page n of a stored PDF, turned upright, rendered once. Null when the stored file is missing. */
@@ -105,15 +115,109 @@ export async function areaFile(docId: number, key: string, kind: string, n: numb
   if (!file) return null;
   return slot(async () => {
     if (fs.existsSync(out)) return out;
-    let page = await rawPage(dir, file, kind, n);
-    if (turn) {
-      const upright = path.join(dir, `${n}@${AREA_DPI}-t${turn}.png`);
-      if (!fs.existsSync(upright)) { fs.writeFileSync(`${upright}.tmp`, encodePng(rotatePng(decodePng(fs.readFileSync(page)), turn))); fs.renameSync(`${upright}.tmp`, upright); }
-      page = upright;
-    }
+    const page = await uprightPage(dir, file, kind, n, turn);
     fs.writeFileSync(`${out}.tmp`, encodePng(cropPng(decodePng(fs.readFileSync(page)), r)));
     fs.renameSync(`${out}.tmp`, out);
     return out;
+  });
+}
+
+export type WordBox = { x: number; y: number; w: number; h: number; t: string };
+export type PlacedWord = WordBox & { s: number; e: number };
+
+/**
+ * The words of page n of a PDF with their boxes, in fractions of the upright page image, each tied to the page's
+ * stored text. They come from the PDF's own text layer (pdftotext -bbox-layout, turned with the page) when it is
+ * good, and from OCR (tesseract) of the upright image for scanned pages or a broken text layer. Cached per page.
+ */
+export async function pageWords(docId: number, key: string, n: number, text: string, scanned: boolean): Promise<{ turn: number; words: PlacedWord[] }> {
+  const turn = await pageTurn(docId, key, "pdf", n, true);
+  const dir = path.join(DIR, String(docId)), out = path.join(dir, `${n}-t${turn}.words2.json`);
+  const cached = () => (fs.existsSync(out) ? { turn, words: JSON.parse(fs.readFileSync(out, "utf8")) as PlacedWord[] } : null);
+  const hit = cached();
+  if (hit) return hit;
+  const file = await localPath(key);
+  if (!file) return { turn, words: [] };
+  return slot(async () => {
+    const again = cached();
+    if (again) return again;
+    let words = scanned ? null : await layerWords(dir, file, n, turn, text);
+    if (!words && ocrAvailable()) words = alignWords(await ocrWords(dir, file, n, turn), text);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(`${out}.tmp`, JSON.stringify(words ?? []));
+    fs.renameSync(`${out}.tmp`, out);
+    return { turn, words: words ?? [] };
+  }, true);
+}
+
+/** One quarter turn clockwise of a box given in fractions of the page, `turn` degrees in all. */
+function turnBox(b: WordBox, turn: number): WordBox {
+  let r = b;
+  for (let q = 0; q < turn / 90; q++) r = { ...r, x: 1 - (r.y + r.h), y: r.x, w: r.h, h: r.w };
+  return r;
+}
+
+const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+/**
+ * Words from the PDF's text layer, or null when that layer is missing or does not match the page as shown (too
+ * few words, boxes off the page, or words that are not in the stored text): OCR is used then.
+ */
+async function layerWords(dir: string, file: string, n: number, turn: number, text: string): Promise<PlacedWord[] | null> {
+  // The frame of pdftotext's boxes is the page as pdftoppm draws it, so the raw image gives its size in points.
+  const raw = pngSize(fs.readFileSync(await rawPage(dir, file, "pdf", n)));
+  const W = (raw.w * 72) / AREA_DPI, H = (raw.h * 72) / AREA_DPI;
+  let stdout = "";
+  try { ({ stdout } = await exec("pdftotext", ["-bbox-layout", "-f", String(n), "-l", String(n), file, "-"], { timeout: 60_000, maxBuffer: 32 * 1024 * 1024 })); }
+  catch { return null; }
+  const boxes: WordBox[] = [];
+  let off = 0;
+  for (const m of stdout.matchAll(/<word xMin="([-\d.e]+)" yMin="([-\d.e]+)" xMax="([-\d.e]+)" yMax="([-\d.e]+)">([^<]*)<\/word>/g)) {
+    const [x0, y0, x1, y1] = m.slice(1, 5).map(Number), t = m[5].replace(/&(amp|lt|gt|quot|apos);/g, (_, e) => ENT[e]).trim();
+    if (!t) continue;
+    if (x1 < 0 || y1 < 0 || x0 > W || y0 > H) { off++; continue; }
+    boxes.push(turnBox({ x: x0 / W, y: y0 / H, w: (x1 - x0) / W, h: (y1 - y0) / H, t }, turn));
+  }
+  if (boxes.length < 3 || off > boxes.length / 5) return null;
+  const words = alignWords(boxes, text);
+  return words.filter((w) => w.s >= 0).length >= words.length * 0.6 ? words : null;
+}
+
+/** Words read by OCR (tesseract, TSV) from the upright page image. Call inside a slot. */
+async function ocrWords(dir: string, file: string, n: number, turn: number): Promise<WordBox[]> {
+  const img = await uprightPage(dir, file, "pdf", n, turn);
+  const { w: W, h: H } = pngSize(fs.readFileSync(img));
+  const { stdout } = await exec("tesseract", [img, "-", "--psm", "4", "-l", "eng", "tsv"], { timeout: 180_000, maxBuffer: 32 * 1024 * 1024 });
+  const words: WordBox[] = [];
+  for (const line of stdout.split("\n").slice(1)) {
+    const c = line.split("\t");
+    // level 5 is a word: left, top, width, height, confidence, text
+    if (c[0] !== "5" || !c[11]?.trim()) continue;
+    const [l, t, w, h] = c.slice(6, 10).map(Number);
+    words.push({ x: l / W, y: t / H, w: w / W, h: h / H, t: c[11].trim() });
+  }
+  return words;
+}
+
+/** Width and height of a PNG, from its header. */
+function pngSize(buf: Buffer) { return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) }; }
+
+const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "");
+/**
+ * Ties each OCR word to the same word in the page's stored text (start and end offsets), in reading order, so a
+ * search hit, a quote or a selection on the image maps to the text the evidence is saved from. A word that is not
+ * found close ahead (misread, or not in the text) stays untied (s = -1).
+ */
+export function alignWords(words: WordBox[], text: string): PlacedWord[] {
+  const tokens = [...text.matchAll(/\S+/g)].map((m) => ({ s: m.index!, e: m.index! + m[0].length, k: norm(m[0]) }));
+  let j = 0;
+  return words.map((w) => {
+    const k = norm(w.t);
+    if (!k) return { ...w, s: -1, e: -1 };
+    for (let i = j; i < Math.min(tokens.length, j + 40); i++) {
+      const t = tokens[i];
+      if (t.k && (t.k === k || (k.length >= 4 && t.k.length >= 4 && (t.k.startsWith(k) || k.startsWith(t.k))))) { j = i + 1; return { ...w, s: t.s, e: t.e }; }
+    }
+    return { ...w, s: -1, e: -1 };
   });
 }
 
