@@ -94,7 +94,42 @@ export function outerHop(headerText: string): Hop {
   return { from: field("From"), to: field("To"), cc: field("Cc"), sent, day: sent.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? null, subject: field("Subject") };
 }
 
-const names = (h: Hop) => [h.from, h.to, h.cc].join(", ").split(/,\s*/).map((p) => p.replace(/\s*<[^>]*>$/, "").trim()).filter(Boolean);
+const names = (h: Hop) => [h.from, h.to, h.cc].join(", ").split(/,\s*/).map((p) => p.replace(/\s*<[^>]*>$/, "").replace(/^['"]+|['"]+$/g, "").trim()).filter(Boolean);
+
+/** The people in some headers, each as its lower-case name and address (either may be empty). */
+function people(hops: Hop[]) {
+  return hops.flatMap((h) => [h.from, h.to, h.cc]).filter(Boolean).join(", ").split(/,\s*(?=[^,]*(?:<|@))|;\s*/).map((p) => {
+    const email = (p.match(/[^\s<>"']+@[^\s<>"']+/)?.[0] ?? "").toLowerCase();
+    const name = p.replace(/<[^>]*>/g, "").replace(/[^\s<>"']+@[^\s<>"']+/g, "").replace(/['"()]/g, "").trim().toLowerCase();
+    return { name: name.length >= 3 ? name : "", email };
+  }).filter((x) => x.name || x.email);
+}
+const mentions = (party: string, x: { name: string; email: string }) => {
+  const p = party.toLowerCase();
+  return (!!x.email && p.includes(x.email)) || (!!x.name && p.includes(x.name));
+};
+
+/**
+ * Parties of a forwarded email: people who appear only in the chain of forwards (whoever forwarded it, and to
+ * whom) are not parties to it; the original's sender and recipients are.
+ */
+export function partiesOfForward(parties: string[], f: { original: Hop; chain: Hop[] }): string[] {
+  const orig = people([f.original]);
+  const chainOnly = people(f.chain).filter((c) => !orig.some((o) => (c.email && c.email === o.email) || (c.name && c.name === o.name)));
+  const kept = parties.filter((p) => orig.some((o) => mentions(p, o)) || !chainOnly.some((c) => mentions(p, c)));
+  return [...new Set([...names(f.original), ...kept])].filter((p, i, all) => !all.some((q, j) => j !== i && q.length > p.length && q.toLowerCase().includes(p.toLowerCase())));
+}
+
+/** Forwards checked before partiesOfForward existed kept the forwarders as parties: take them out once. */
+export function cleanForwardParties() {
+  for (const d of all<{ id: number; case_id: number; parties: string; forwarded: string }>("SELECT id, case_id, parties, forwarded FROM documents WHERE forwarded LIKE '{%'")) {
+    const f = J(d.forwarded, null) as (Forward & { partiesChecked?: boolean }) | null;
+    if (!f || f.partiesChecked) continue;
+    const before = J(d.parties, []) as string[], after = partiesOfForward(before, f);
+    run("UPDATE documents SET parties = ?, forwarded = ? WHERE id = ?", JSON.stringify(after), JSON.stringify({ ...f, partiesChecked: true }), d.id);
+    if (JSON.stringify(before) !== JSON.stringify(after)) audit(d.case_id, null, "document.forward_parties", { document: d.id, removed: before.filter((p) => !after.includes(p)) });
+  }
+}
 
 /**
  * Emails imported before this existed: fill in the original's fields once (forwarded is NULL until checked).
@@ -110,7 +145,7 @@ export function applyForwards() {
     const f = outer && body && outer.from === (d.sender ?? "") && outer.subject === (d.subject ?? "") ? forwardOf(outer, body.text) : null;
     if (!f) { run("UPDATE documents SET forwarded = '' WHERE id = ?", d.id); continue; }
     const fwd: Forward = { ...f, outer: { sender: d.sender, recipients: d.recipients, doc_date: d.doc_date, subject: d.subject } };
-    setOriginal(d.id, fwd, [...new Set([...J(d.parties, []), ...names(f.original)])]);
+    setOriginal(d.id, { ...fwd, partiesChecked: true } as Forward, partiesOfForward(J(d.parties, []), f));
     audit(d.case_id, null, "document.forward_original", { document: d.id, sender: f.original.from, date: f.original.day });
   }
 }
@@ -132,6 +167,6 @@ export function forwardFields(outer: Hop, body: string, doc: { sender: string; r
   const fwd: Forward = { ...f, outer: { sender: doc.sender, recipients: doc.recipients, doc_date: doc.doc_date, subject: doc.subject } };
   return {
     sender: o.from, recipients: [o.to, o.cc].filter(Boolean).join("; "), doc_date: o.day ?? doc.doc_date, subject: o.subject,
-    parties: [...new Set([...doc.parties, ...names(o)])], forwarded: JSON.stringify(fwd),
+    parties: partiesOfForward(doc.parties, f), forwarded: JSON.stringify({ ...fwd, partiesChecked: true }),
   };
 }

@@ -122,13 +122,13 @@ function insertDoc(c: Common, f: Record<string, any>) {
   const v = nextVersion(c.versionOf);
   const r = run(
     `INSERT INTO documents (case_id, library, title, kind, file_path, mime, sha256, version_group, version_no, version_label, parent_id,
-      doc_date, parties, sender, recipients, subject, message_id, thread_id, in_reply_to, pages, created_by, from_zip, forwarded)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      doc_date, parties, sender, recipients, subject, message_id, thread_id, in_reply_to, pages, created_by, from_zip, forwarded, size)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     c.caseId, c.library, f.title, f.kind, f.file_path ?? null, f.mime ?? null, f.sha256 ?? null, v.group, v.no,
     c.versionLabel || (v.no > 1 ? `v${v.no}` : "v1"), f.parent_id ?? null, f.doc_date ?? c.docDate ?? null,
     JSON.stringify(f.parties ?? c.parties ?? []), f.sender ?? null, f.recipients ?? null, f.subject ?? null,
     f.message_id ?? null, f.thread_id ?? null, f.in_reply_to ?? null, JSON.stringify(f.pages ?? []), c.userId, f.from_zip ?? null,
-    f.kind === "email" ? f.forwarded ?? "" : null,
+    f.kind === "email" ? f.forwarded ?? "" : null, f.size ?? null,
   );
   if (!v.group) run("UPDATE documents SET version_group=? WHERE id=?", r.id, r.id);
   return r.id;
@@ -439,7 +439,7 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
     const ids = tx(() => {
       const written = new Map<Prepared, number>();   // a zip is written before the files unpacked from it
       const write = (p: Prepared, cc: Common, parent: number | null): number => {
-        const id = insertDoc({ ...cc, library: p.library }, { ...p.doc, file_path: keys.get(p), sha256: p.sha256, parent_id: parent,
+        const id = insertDoc({ ...cc, library: p.library }, { ...p.doc, file_path: keys.get(p), sha256: p.sha256, size: p.buf.length, parent_id: parent,
           from_zip: p.zipOf ? written.get(p.zipOf) : p.doc.from_zip });
         written.set(p, id);
         (p.rows ?? []).forEach((r, i) =>

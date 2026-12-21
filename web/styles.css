@@ -272,16 +272,36 @@ label.block > input, label.block > select, label.block > textarea { margin-top: 
 .fwd-chain > summary:hover { color: var(--heading); }
 .fwd-chain ol { margin: .4rem 0 0; padding-left: 1.2rem; display: grid; gap: .3rem; overflow-wrap: anywhere; }
 .fwd-by { font-size: .75rem; }
+/* A forwarded email's own header page, folded into one line that opens. */
+.paper-fold > summary { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; padding: .7rem 1rem; list-style-position: inside; font-size: .8125rem; color: var(--muted); }
+.paper-fold > summary:hover { color: var(--heading); }
+.paper-fold > summary::-webkit-details-marker { display: none; }
+.paper-fold > summary { list-style: none; align-items: center; }
+.paper-fold .fold-chev { flex: none; transition: transform 150ms ease; }
+.paper-fold[open] .fold-chev { transform: rotate(90deg); }
+.paper-fold > summary .paper-no { font-weight: 600; color: var(--heading); }
+.paper-fold .fold-sum { overflow-wrap: anywhere; }
 /* An email's attachments: one tile per file, wrapping, each opening its document. */
 .attlist-title { display: flex; align-items: center; gap: .4rem; margin: 0 0 .5rem; font-size: .8125rem; font-weight: 600; color: var(--heading); }
 .attlist-title .muted { font-weight: 500; }
-.attlist ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .5rem; }
-.attlist li { min-width: 0; max-width: 100%; }
-.attlist a { display: flex; align-items: center; gap: .6rem; padding: .45rem .75rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--heading); text-decoration: none; font-size: .875rem; transition: border-color 150ms ease, background-color 150ms ease; }
-.attlist a:hover { border-color: var(--line-strong, #a1a1aa); background: var(--panel); }
-.attlist a:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
-.attlist-name { font-weight: 500; overflow-wrap: anywhere; }
-.attlist-kind { flex: none; font-size: .6875rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.attlist > ul, .att-zip { list-style: none; margin: 0; padding: 0; }
+.attlist > ul { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.attlist > ul > li + li { border-top: 1px solid var(--line); }
+.att-zip { position: relative; margin: 0 0 .4rem 1.65rem; padding-left: .75rem; border-left: 2px solid var(--line); }
+.att-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .3rem .7rem; padding: .55rem .85rem; color: var(--heading); text-decoration: none; transition: background-color 150ms ease; }
+.att-zip .att-row { padding: .4rem .6rem; }
+.att-row:hover { background: var(--panel); }
+.att-row:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+.att-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--panel); color: var(--muted); }
+.att-name { font-size: .875rem; font-weight: 500; overflow-wrap: anywhere; }
+.att-facts { font-size: .75rem; color: var(--muted); white-space: nowrap; display: inline-flex; align-items: center; gap: .25rem; }
+.att-ocr { display: inline-flex; align-items: center; gap: .25rem; }
+.att-ocr.pending { color: #b45309; }
+@media (max-width: 640px) {
+  .att-row { grid-template-columns: auto minmax(0, 1fr); }
+  .att-facts { grid-column: 2; white-space: normal; flex-wrap: wrap; }
+  .att-zip { margin-left: .9rem; }
+}
 .dd, .stack { display: grid; gap: .15rem; }
 .stack .cur { color: var(--heading); font-weight: 500; }
 .chips { display: flex; flex-wrap: wrap; gap: .35rem; }

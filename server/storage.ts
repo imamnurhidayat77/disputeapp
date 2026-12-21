@@ -49,6 +49,11 @@ export async function deleteBlob(key: string) {
 }
 
 /** A path on this machine for tools that need a real file (pdftotext, pdftoppm). Null when the file is missing. */
+/** The size of a stored file when it is on this machine (always for the local store), else null. */
+export function sizeOnDisk(key: string): number | null {
+  try { return fs.statSync(diskPath(key)).size; } catch { return null; }
+}
+
 export async function localPath(key: string): Promise<string | null> {
   const file = diskPath(key);
   if (fs.existsSync(file)) return file;

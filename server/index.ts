@@ -9,7 +9,7 @@ import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRAR
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
 import { thumbFile } from "./thumbs.ts";
-import { applyForwards } from "./forward.ts";
+import { applyForwards, cleanForwardParties } from "./forward.ts";
 import { runScenario } from "./finance.ts";
 import { documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
@@ -17,7 +17,7 @@ import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, ga
 import { issuePack } from "./pack.ts";
 import { caseTodo } from "./todo.ts";
 import { trashDocument, trashEvidence, trashClaim, trashScenario, trashCase, listTrash, restore, purge, trashCaseOf } from "./trash.ts";
-import { sendBlob, displayName, localPath } from "./storage.ts";
+import { sendBlob, displayName, localPath, sizeOnDisk } from "./storage.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
   passwordProblem, DUMMY_HASH, needsRehash, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
 
@@ -476,6 +476,14 @@ app.post("/api/claims/:id/find-evidence", async (req: Req, res) => {
   audit(c, req.user.id, "ai.find_passages", { claim: claim.id, documents: docs.length, engine: results[0].engine, found });
   res.json({ engine: results[0].engine, documents: docs.length, results: results.filter((r) => r.passages.length) });
 });
+/** One attachment row on its email's page: type, size, pages and how its text was read, without the text itself. */
+function attachmentView(a: any) {
+  const pages = J(a.pages, []) as any[];
+  const count = (s: string) => pages.filter((p) => p.meta?.ocr === s).length;
+  const ocr = a.kind !== "pdf" ? null : count("pending") ? { state: "pending", pages: count("pending") }
+    : count("done") ? { state: "done", pages: count("done") } : count("none") ? { state: "none", pages: count("none") } : null;
+  return { id: a.id, title: a.title, kind: a.kind, size: a.size, from_zip: a.from_zip, page_count: a.kind === "pdf" ? pages.length : null, ocr };
+}
 app.get("/api/documents/:id", (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
   if (!d) fail(404, "Not found");
@@ -487,7 +495,7 @@ app.get("/api/documents/:id", (req: Req, res) => {
     forwarded: d.forwarded ? J(d.forwarded, null) : null,
     versions: all("SELECT id, version_no, version_label, created_at FROM documents WHERE version_group=? ORDER BY version_no", d.version_group),
     thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? AND parent_id IS NULL AND deleted_at IS NULL ORDER BY doc_date, id", d.case_id, d.thread_id) : [],
-    attachments: all("SELECT id, title, kind FROM documents WHERE parent_id=? AND deleted_at IS NULL", d.id),
+    attachments: all("SELECT id, title, kind, size, from_zip, pages FROM documents WHERE parent_id=? AND deleted_at IS NULL ORDER BY id", d.id).map(attachmentView),
     parent: d.parent_id ? get("SELECT id, title FROM documents WHERE id=? AND deleted_at IS NULL", d.parent_id) ?? null : null,
     // A .zip attached to an email (not one that came out of another zip) can be unpacked once.
     zip: d.parent_id && !d.from_zip && /\.zip$/i.test(String(d.title).replace(/ \(attachment to: [^]*\)$/, ""))
@@ -561,8 +569,8 @@ app.patch("/api/documents/:id", (req: Req, res) => {
 
 app.post("/api/documents/:id/ai-details", async (req: Req, res) => {
   const c = caseOf.document(req.params.id); need(req, c, true);
-  const d = get("SELECT title, library, kind, pages FROM documents WHERE id=?", req.params.id);
-  const r = await documentDetails({ ...d, pages: J(d.pages, []) });
+  const d = get("SELECT title, library, kind, pages, forwarded FROM documents WHERE id=?", req.params.id);
+  const r = await documentDetails({ ...d, pages: J(d.pages, []), forwarded: d.forwarded ? J(d.forwarded, null) : null });
   audit(c, req.user.id, "ai.document_details", { document: Number(req.params.id) });
   res.json(r);
 });
@@ -1175,7 +1183,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   // Log and keep serving on a stray promise rejection; crash (and let the supervisor restart) on anything worse.
   process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
   try { tx(resumeOcr); } catch (e) { console.error("queueing OCR failed", e); }
-  try { tx(applyForwards); } catch (e) { console.error("reading forwarded emails failed", e); }
+  try { tx(applyForwards); tx(cleanForwardParties); } catch (e) { console.error("reading forwarded emails failed", e); }
+  // Files imported before sizes were kept: fill in the size of each one found on this machine.
+  try { tx(() => { for (const r of all("SELECT id, file_path FROM documents WHERE size IS NULL AND file_path IS NOT NULL")) { const n = sizeOnDisk(r.file_path); if (n !== null) run("UPDATE documents SET size=? WHERE id=?", n, r.id); } }); } catch (e) { console.error("reading file sizes failed", e); }
   const port = Number(process.env.PORT || 3001);
   app.listen(port, () => console.log(`Dispute platform API on http://localhost:${port} (AI: ${aiEnabled() ? MODEL : "offline template"})`));
 }
