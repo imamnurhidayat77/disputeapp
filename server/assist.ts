@@ -170,7 +170,7 @@ export async function draftExecSummary(caseId: number, kase: any) {
   return { engine: MODEL, text: String(out.text ?? "") };
 }
 
-const ATTACHMENT_LIBS = ["correspondence", "contracts", "legal", "reports", "financial"];
+const ALL_LIBS = ["correspondence", "contracts", "legal", "reports", "financial"];
 // Without AI, a few words in the file name are a fair first guess; the person confirms every one.
 const NAME_HINTS: [RegExp, string, string][] = [
   [/contract|agreement|variation|deed|lease|terms|conditions|subcontract|purchase order/i, "contracts", "the file name looks like a contract or agreement"],
@@ -180,22 +180,23 @@ const NAME_HINTS: [RegExp, string, string][] = [
 ];
 function libraryFromName(title: string) {
   const hit = NAME_HINTS.find(([re]) => re.test(title));
-  return hit ? { library: hit[1], why: `Suggested because ${hit[2]}.` } : { library: "correspondence", why: "Nothing in the name points elsewhere, so it stays under its email." };
+  return hit ? { library: hit[1], why: `Suggested because ${hit[2]}.` } : { library: "", why: "" };
 }
 
-/** Which library each email attachment also belongs in: by the AI when it is set up, else from the file name. */
-export async function attachmentLibraries(items: { id: number; title: string; kind: string; pages: Page[] }[]) {
-  const byName = () => items.map((d) => ({ id: d.id, ...libraryFromName(d.title), engine: "name" }));
+/** The library each document best belongs in (besides where it is): by the AI when it is set up, else from the file name. */
+export async function suggestLibraries(items: { id: number; title: string; kind: string; library: string; pages: Page[] }[]) {
+  const named = (d: { title: string; library: string }) => { const n = libraryFromName(d.title); return n.library ? n : { library: d.library, why: "" }; };
+  const byName = () => items.map((d) => ({ id: d.id, ...named(d), engine: "name" }));
   if (!aiEnabled() || !items.length) return byName();
   try {
-    const docs = items.slice(0, 20).map((d) => `<attachment id="${d.id}" file="${attr(d.title)}" kind="${d.kind}">\n${fence(d.pages.map((p) => p.text).join("\n").slice(0, 1500))}\n</attachment>`).join("\n");
-    const out = await ask("You sort the files attached to emails in one dispute into the case's libraries.",
-      "For each attachment, choose the library it also belongs in: contracts (contracts, variations, agreements, loan terms), legal (pleadings, submissions, legal advice, formal notices), reports (expert or technical reports, valuations, programmes, plans, photos), financial (invoices, statements, ledgers, loan or account figures), or correspondence when it is just part of the email (a letter, a reply, a signature image). Say in one short sentence why.",
-      docs, obj({ items: arr(obj({ id: { type: "integer" }, library: { type: "string", enum: ATTACHMENT_LIBS }, why: str })) }));
+    const docs = items.slice(0, 20).map((d) => `<attachment id="${d.id}" file="${attr(d.title)}" kind="${d.kind}" now_in="${d.library}">\n${fence(d.pages.map((p) => p.text).join("\n").slice(0, 1500))}\n</attachment>`).join("\n");
+    const out = await ask("You sort the documents of one dispute into the case's libraries.",
+      "For each document (given in <attachment> tags, with the library it is in now), choose the library it best belongs in: contracts (contracts, variations, agreements, loan terms), legal (pleadings, submissions, legal advice, formal notices), reports (expert or technical reports, valuations, programmes, plans, photos), financial (invoices, statements, ledgers, loan or account figures), or correspondence (letters, emails, a reply, a signature image). Choose the library it is in now when that already fits. Say in one short sentence why.",
+      docs, obj({ items: arr(obj({ id: { type: "integer" }, library: { type: "string", enum: ALL_LIBS }, why: str })) }));
     const got = new Map<number, any>((out.items ?? []).map((x: any) => [Number(x.id), x]));
     return items.map((d) => {
       const x = got.get(d.id);
-      return x && ATTACHMENT_LIBS.includes(x.library) ? { id: d.id, library: x.library, why: String(x.why ?? "").slice(0, 300), engine: MODEL } : { id: d.id, ...libraryFromName(d.title), engine: "name" };
+      return x && ALL_LIBS.includes(x.library) ? { id: d.id, library: x.library, why: String(x.why ?? "").slice(0, 300), engine: MODEL } : { id: d.id, ...named(d), engine: "name" };
     });
   } catch (e) {
     console.error("attachment library suggestion failed", (e as Error).message);

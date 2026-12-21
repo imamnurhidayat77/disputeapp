@@ -214,8 +214,9 @@ export function Library() {
                   {d.important ? <Star filled className="star inline-star" aria-label="Important" /> : null}
                   {nested && <span className="attclip" aria-label={depth === 2 ? "File from the zip" : "Attachment"}>{depth === 2 ? <span className="zipline" /> : <Paperclip size={14} />}</span>}
                   <Link className="strong" to={`/cases/${kase.id}/documents/${d.id}`}>{shortTitle(d)}</Link>
-                  <div className="muted small">{d.parent_id && !nested ? <span className="from-email">From email: <Link to={`/cases/${kase.id}/documents/${d.parent_id}`}>{d.parent_title || "an email"}</Link>{d.parent_date ? `, ${fmtDate(d.parent_date)}` : ""} · </span> : ""}
-                    {nested && d.library !== "correspondence" && <span className="also-in">Also in {LIBS[d.library]}</span>}<span className="kind">{zipDoc(d) ? "ZIP" : label(d.kind)}</span>
+                  <div className="muted small">{d.parent_id && !nested ? <span className="from-email">From email: <Link to={`/cases/${kase.id}/documents/${d.parent_id}`}>{d.parent_title || "an email"}</Link>{d.parent_date ? `, ${fmtDate(d.parent_date)}` : ""} · </span>
+                      : d.library !== lib ? <span className="from-email">{d.zip_name ? `From ${d.zip_name}, in ${LIBS[d.library]}` : `From ${LIBS[d.library]}`} · </span> : ""}
+                    {d.also_library && d.also_library !== lib && <span className="also-in">Also in {LIBS[d.also_library]}</span>}<span className="kind">{zipDoc(d) ? "ZIP" : label(d.kind)}</span>
                     {d.attachment_count > 0 && <> · <button type="button" className="link small att-toggle" aria-expanded={open} onClick={() => setOpenEmails({ ...openEmails, [d.id]: !open })}>
                       <Paperclip size={12} aria-hidden="true" />{d.attachment_count} {d.attachment_count === 1 ? "attachment" : "attachments"}<ChevronDown size={12} className="chev" aria-hidden="true" /></button></>}
                     {missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
@@ -258,7 +259,7 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
   const toast = useToast();
   const imp = useImport();
   const [filed, setFiled] = useState<number[] | null>(null);
-  if (filed) return <AttachmentLibraries ids={filed} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;
+  if (filed) return <ShowInLibrary ids={filed} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;
   return (
     <>
     <Modal size="lg" title={`Import into ${LIBS[lib]}`} busy={!!busy} onClose={onClose}
@@ -272,7 +273,7 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
         if (!ok) return;
         toast(importNote(r)); onDone();
         // Emails with attachments: offer to file the attachments in other libraries too.
-        if (lib === "correspondence" && r.ids.length) setFiled(r.ids); else onClose();
+        if (r.ids.length) setFiled(r.ids); else onClose();
       }}
       footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length || bad.length > 0}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
       <ErrorBox msg={err} />
@@ -301,14 +302,14 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
   );
 }
 
-const ATT_LIBS: [string, string][] = [["correspondence", "Only under its email"], ["contracts", "Contracts"], ["legal", "Legal"], ["reports", "Reports"], ["financial", "Financial ledger"]];
+const ALL_LIBS = ["correspondence", "contracts", "legal", "reports", "financial"];
 /**
- * Where else email attachments show: each stays under its email in Correspondence and can also show in one other
- * library. It is the same document (one file, one review, the same evidence and OCR), not a copy. The suggestion
- * comes from the AI when it is set up, else from the file name; nothing changes until the user saves.
- * `ids` are emails (standing for their attachments) or attachments. With `manual`, the current choice is kept.
+ * Show in library: a document stays in its own library (an attachment under its email) and can also show in one
+ * more. It is the same document (one file, one review, the same evidence and OCR), not a copy. The suggestion comes
+ * from the AI when it is set up, else from the file name; nothing changes until the user saves. `ids` are documents
+ * (an email stands for its attachments). After an import it opens only when there is a suggestion; `manual` always.
  */
-export function AttachmentLibraries({ ids, manual, onClose, onDone }: { ids: number[]; manual?: boolean; onClose: () => void; onDone: () => void }) {
+export function ShowInLibrary({ ids, manual, onClose, onDone }: { ids: number[]; manual?: boolean; onClose: () => void; onDone: () => void }) {
   const { kase } = useCase();
   const toast = useToast();
   const { busy, err, run } = useAction();
@@ -316,35 +317,38 @@ export function AttachmentLibraries({ ids, manual, onClose, onDone }: { ids: num
   const [pick, setPick] = useState<Record<number, string>>({});
   const [loadErr, setLoadErr] = useState("");
   useEffect(() => {
-    api(`/cases/${kase.id}/attachment-libraries`, { body: { ids } }).then((r: any[]) => {
-      if (!r.length) return onClose();
-      setItems(r);
-      setPick(Object.fromEntries(r.map((x) => [x.id, manual ? x.current : x.library])));
+    api(`/cases/${kase.id}/library-suggestions`, { body: { ids } }).then((r: any[]) => {
+      if (!r.length || (!manual && !r.some((x) => x.suggest && x.suggest !== x.current))) return onClose();
+      // Those with a suggestion first: they are the ones to look at.
+      setItems(manual ? r : [...r].sort((a, b) => Number(!!b.suggest) - Number(!!a.suggest)));
+      setPick(Object.fromEntries(r.map((x) => [x.id, manual ? x.current : x.suggest || x.current])));
     }, (e) => setLoadErr(e.message));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const changed = (items || []).filter((x) => pick[x.id] !== x.current);
   const save = () => run(async () => {
-    for (const x of changed) await api(`/documents/${x.id}`, { method: "PATCH", body: { library: pick[x.id] } });
-    toast(changed.length ? `${changed.length} ${changed.length === 1 ? "attachment" : "attachments"} filed. ${changed.length === 1 ? "It stays" : "They stay"} under the email too.` : "Nothing changed.");
+    for (const x of changed) await api(`/documents/${x.id}`, { method: "PATCH", body: { also_library: pick[x.id] } });
+    toast(changed.length ? `${changed.length === 1 ? "1 document" : `${changed.length} documents`} also shown in ${changed.length === 1 && pick[changed[0].id] ? LIBS[pick[changed[0].id]] : "another library"}. ${changed.length === 1 ? "It stays" : "They stay"} where ${changed.length === 1 ? "it was" : "they were"} too.` : "Nothing changed.");
     onDone();
   });
   if (!items && !loadErr) return null;
   const one = items?.length === 1;
+  const home = (x: any) => (x.attachment ? "Only under its email" : `Only in ${LIBS[x.library]}`);
   return (
-    <Modal title={manual && one ? "Show in library" : "Where else should these attachments show?"} busy={!!busy} onClose={onClose}
-      description={<>{one ? "It stays" : "Each one stays"} under {one ? "its" : "the"} email in Correspondence. Choose a library to show {one ? "it" : "it"} there as well: it is the same file, with the same review, evidence and OCR, not a copy.</>}
+    <Modal title={manual && one ? "Show in library" : "Where else should these show?"} busy={!!busy} onClose={onClose}
+      description={<>{one ? "It stays where it is" : "Each one stays where it is"}{items?.some((x) => x.attachment) ? " (an attachment under its email)" : ""}. Choose a library to show {one ? "it" : "it"} there as well: the same file, with the same review, evidence and OCR, not a copy.</>}
       onSubmit={(e) => { e.preventDefault(); save(); }}
       footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>{manual ? "Cancel" : "Not now"}</Button><Button loading={!!busy} disabled={!items}>{changed.length ? `Save ${changed.length === 1 ? "1 change" : `${changed.length} changes`}` : "Done"}</Button></>}>
       <ErrorBox msg={loadErr || err} />
       {items && <ul className="attlib">{items.map((x) => (
         <li key={x.id}>
           <label className="attlib-row">
-            <span className="attlib-name"><span className="att-icon" aria-hidden="true">{fileIcon(x)}</span>{shortTitle({ ...x, parent_id: 1 })}</span>
-            <select value={pick[x.id]} onChange={(e) => setPick({ ...pick, [x.id]: e.target.value })} aria-label={`Library for ${x.title}`}>
-              {ATT_LIBS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            <span className="attlib-name"><span className="att-icon" aria-hidden="true">{fileIcon(x)}</span>{shortTitle({ ...x, parent_id: x.attachment ? 1 : null })}</span>
+            <select value={pick[x.id]} onChange={(e) => setPick({ ...pick, [x.id]: e.target.value })} aria-label={`Also show ${x.title} in`}>
+              <option value="">{home(x)}</option>
+              {ALL_LIBS.filter((l) => l !== x.library).map((l) => <option key={l} value={l}>Also in {LIBS[l]}</option>)}
             </select>
           </label>
-          {(!manual || x.library !== x.current) && x.why && !(x.engine === "name" && x.library === "correspondence") && <p className="attlib-why small muted"><span className="sugg-tag">{manual ? `${x.engine === "name" ? "File name" : "AI"} suggests ${LIBS[x.library] ?? x.library}` : x.engine === "name" ? "From the file name" : "AI suggestion"}</span> {x.why}</p>}
+          {x.suggest && x.why && <p className="attlib-why small muted"><span className="sugg-tag">{x.engine === "name" ? "From the file name" : "AI"}: {LIBS[x.suggest]}</span> {x.why}</p>}
         </li>
       ))}</ul>}
     </Modal>
@@ -357,7 +361,7 @@ function UnpackZip({ doc, write, onDone }: { doc: any; write: boolean; onDone: (
   const toast = useToast();
   const zip = useZipPassword();
   const [filed, setFiled] = useState<number[] | null>(null);
-  if (filed) return <AttachmentLibraries ids={filed} onClose={() => { setFiled(null); onDone(); }} onDone={() => { setFiled(null); onDone(); }} />;
+  if (filed) return <ShowInLibrary ids={filed} onClose={() => { setFiled(null); onDone(); }} onDone={() => { setFiled(null); onDone(); }} />;
   if (doc.zip.unpacked) return <p className="muted small">This zip is unpacked: its files are listed with the email's attachments.</p>;
   if (!write) return null;
   const unpack = () => run(async () => {
@@ -551,7 +555,7 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
   };
   // After the details, the attachments of imported emails: where else they should show.
   const [filed, setFiled] = useState<number[] | null>(null);
-  if (filed) return <AttachmentLibraries ids={filed} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;
+  if (filed) return <ShowInLibrary ids={filed} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;
   if (fresh) return <LibraryDetailsAi fresh docs={fresh} onClose={() => setFiled(fresh.map((d) => d.id))} onDone={() => { onDone(); setFiled(fresh.map((d) => d.id)); }} />;
   return (
     <>
@@ -865,7 +869,7 @@ export function DocumentView() {
     ...(write ? [
       { label: doc.important ? "Remove the star" : "Star this document", icon: <Star size={15} filled={!!doc.important} />, onSelect: () => patch({ important: !doc.important }) },
       ...(isPdf && !ocrPending ? [{ label: "Read again", icon: <ScanText size={15} />, onSelect: ocrAgain }] : []),
-      ...(doc.parent && !/\.zip$/i.test(doc.title) ? [{ label: "Show in library", icon: <FileText size={15} />, onSelect: () => setShowIn(true) }] : []),
+      ...(!(doc.parent && /\.zip$/i.test(doc.title)) ? [{ label: "Show in library", icon: <FileText size={15} />, onSelect: () => setShowIn(true) }] : []),
       doc.review_status === "in_review"
         ? { label: "Mark unreviewed", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "unreviewed" }) }
         : { label: "Mark in review", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "in_review" }) },
@@ -888,6 +892,7 @@ export function DocumentView() {
               <span>{label(doc.kind)}{doc.parent_id ? " attachment" : ""} · {doc.version_label}{doc.versions.length > 1 ? ` of ${doc.versions.length} versions` : ""}{isPdf ? ` · ${doc.pages.length} ${doc.pages.length === 1 ? "page" : "pages"}` : ""}</span>
               <span>{doc.doc_date ? fmtDate(doc.doc_date) : <i>No date</i>}</span>
               {doc.parties.length > 0 && <span className="docmeta-parties">{doc.parties.join(", ")}</span>}
+              {doc.also_library && <span className="docmeta-flag">Also in <Link to={`/cases/${kase.id}/library/${doc.also_library}`}>{LIBS[doc.also_library]}</Link></span>}
               {!!doc.important && <span className="docmeta-flag"><Star size={13} filled /> Starred</span>}
               {doc.review_status !== "unreviewed" && <span className="docmeta-flag">{reviewed ? <><Check size={13} /> Reviewed</> : "In review"}</span>}
             </p>
@@ -910,7 +915,7 @@ export function DocumentView() {
         {doc.attachments.length > 0 && <AttachmentList caseId={kase.id} emailId={doc.id} items={doc.attachments} />}
         {doc.zip && <UnpackZip doc={doc} write={write} onDone={() => { reload(); reloadCase(); }} />}
 
-        {showIn && <AttachmentLibraries ids={[doc.id]} manual onClose={() => setShowIn(false)} onDone={() => { setShowIn(false); reload(); reloadCase(); }} />}
+        {showIn && <ShowInLibrary ids={[doc.id]} manual onClose={() => setShowIn(false)} onDone={() => { setShowIn(false); reload(); reloadCase(); }} />}
         {aiOpen === "details" && <DocDetailsAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
         {aiOpen === "rows" && <CategoriesAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
 

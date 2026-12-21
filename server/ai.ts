@@ -20,7 +20,7 @@ export function evidenceView(evId: number) {
   const loc = J(e.location, {});
   let source: any = null;
   if (e.document_id) {
-    const d = get("SELECT id, title, library, version_label, version_no, version_group, doc_date, sender, recipients, kind FROM documents WHERE id=?", e.document_id);
+    const d = get("SELECT id, title, library, also_library, version_label, version_no, version_group, doc_date, sender, recipients, kind FROM documents WHERE id=?", e.document_id);
     const latest = get("SELECT MAX(version_no) m FROM documents WHERE version_group=?", d.version_group)?.m;
     source = { type: "document", ...d, newer_version_available: latest > d.version_no };
   }
