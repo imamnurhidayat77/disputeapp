@@ -1,7 +1,8 @@
 // Optional AI helpers. Each one only proposes: nothing here writes case data. The routes return the proposals and a person decides what to keep.
+import crypto from "node:crypto";
 import { aiEnabled, callClaude, locate, MODEL, type Page } from "./ai.ts";
-import { all, J } from "./db.ts";
-import { fail } from "./errors.ts";
+import { all, J, run, tx } from "./db.ts";
+import { fail, HttpError } from "./errors.ts";
 import { GUARD, fence } from "./guard.ts";
 import { partiesOfForward } from "./forward.ts";
 
@@ -22,9 +23,9 @@ async function ask(system: string, instruction: string, materials: string, schem
 
 type Doc = { id: number; title: string; library: string; doc_date: string | null; pages: Page[] };
 /** Latest version of every readable document in the case, oldest first. */
-export function caseDocs(caseId: number): Doc[] {
+export function caseDocs(caseId: number, limit = 30): Doc[] {
   return all(`SELECT id, title, library, doc_date, pages FROM documents d WHERE case_id=? AND deleted_at IS NULL AND kind NOT IN ('image','csv')
-    AND version_no=(SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group) ORDER BY COALESCE(doc_date, created_at), id LIMIT 30`, caseId)
+    AND version_no=(SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group) ORDER BY COALESCE(doc_date, created_at), id LIMIT ?`, caseId, limit)
     .map((d) => ({ ...d, pages: J(d.pages, []).filter((p: Page) => p.text?.trim()) }));
 }
 function docsBlock(docs: Doc[], budget = 170_000) {
@@ -113,18 +114,96 @@ export async function suggestCategories(caseId: number, documentId: number) {
 }
 
 /* d. chronology */
-export async function suggestEvents(caseId: number) {
-  const docs = caseDocs(caseId);
-  if (!docs.length) fail(400, "Import some documents first, so the AI has something to read.");
-  const have = all("SELECT event_date, title FROM events WHERE case_id=?", caseId).map((e) => `${e.event_date} ${e.title}`).join("; ");
-  const out = await ask("You build the chronology of a dispute.",
-    "List the key events the documents record (notices, instructions, deadlines, payments, delays, meetings), up to 30, in date order. Each has the date it happened (YYYY-MM-DD), a short title (under 12 words), the id of the document and page it comes from, and a quote copied EXACTLY from that page that shows it. Skip events already in the chronology.",
-    `<chronology_already>${have || "none"}</chronology_already>\n${docsBlock(docs)}`,
+type CaseEvent = { date: string; title: string; document_id: number; document: string; page: number; extract: string };
+type Part = { doc: Doc; pages: Page[]; key: string };
+const EVENTS_ASK = "For each document, list the dated events in it that matter to the dispute (notices, instructions, deadlines, payments, delays, meetings, decisions), up to 8 per document. Leave out routine messages where nothing happened. Each has the date it happened (YYYY-MM-DD), a short title (under 12 words), the id of the document and page it comes from, and a quote copied EXACTLY from that page that shows it. Return an empty list if there are none.";
+const PART_CHARS = 40_000, PART_DOCS = 8;
+// Cloudflare ends a request after 100 seconds, so one request reads a few batches and the browser asks again for the rest.
+const BATCHES_PER_REQUEST = 5;
+
+/** A document in pieces small enough to read in one go. The key changes when the text, the model or the question does. */
+function partsOf(doc: Doc): Part[] {
+  const groups: Page[][] = [];
+  let size = Infinity;
+  for (const p of doc.pages) {
+    if (size + p.text.length > PART_CHARS) { groups.push([]); size = 0; }
+    groups[groups.length - 1].push(p);
+    size += p.text.length;
+  }
+  return groups.map((pages) => ({ doc, pages,
+    key: crypto.createHash("sha256").update(JSON.stringify([MODEL, EVENTS_ASK, doc.doc_date, pages.map((p) => [p.n, p.text])])).digest("hex") }));
+}
+
+function batchesOf(parts: Part[]): Part[][] {
+  const out: Part[][] = [];
+  let size = Infinity;
+  for (const p of parts) {
+    const n = p.pages.reduce((t, x) => t + x.text.length, 0);
+    if (size + n > PART_CHARS || out[out.length - 1].length >= PART_DOCS) { out.push([]); size = 0; }
+    out[out.length - 1].push(p);
+    size += n;
+  }
+  return out;
+}
+
+/** Reads a batch. When the model declines it or runs out of room, each document is read alone, so one cannot hold back the rest. */
+async function readBatch(batch: Part[]) {
+  try { await readEvents(batch); } catch (e) {
+    if (batch.length < 2 || !(e instanceof HttpError)) throw e;
+    const alone = await Promise.allSettled(batch.map((p) => readEvents([p])));
+    if (alone.every((r) => r.status === "rejected")) throw e;
+  }
+}
+
+async function readEvents(batch: Part[]) {
+  const docs = batch.map((p) => ({ ...p.doc, pages: p.pages }));
+  const out = await ask("You build the chronology of a dispute.", EVENTS_ASK, docsBlock(docs),
     obj({ events: arr(obj({ date: str, title: str, document_id: { type: "integer" }, page: { type: "integer" }, quote: str })) }));
-  const events = (out.events ?? []).filter((e: any) => ISO.test(e.date))
-    .map((e: any) => { const s = source(docs, e.document_id, e.page, e.quote); return s && { date: e.date, title: String(e.title).slice(0, 300), ...s }; })
-    .filter(Boolean).slice(0, 30);
-  return { engine: MODEL, events };
+  tx(() => {
+    for (const p of batch) {
+      const found = (out.events ?? []).filter((e: any) => e.document_id === p.doc.id && ISO.test(e.date)).flatMap((e: any) => {
+        const at = locate(p.pages, e.page, String(e.quote ?? ""));
+        return at ? [{ date: e.date, title: String(e.title).slice(0, 300), page: at.page, extract: at.extract }] : [];
+      });
+      run("INSERT OR REPLACE INTO event_reads (document_id, part_key, events) VALUES (?,?,?)", p.doc.id, p.key, JSON.stringify(found));
+    }
+  });
+}
+
+const words = (s: unknown) => String(s ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** The same event told twice: same day, and one quote contains the other (an email quoted again in its reply). */
+const sameEvent = (a: { date: string; extract: string }, b: { date: string; extract: string }) => {
+  const x = words(a.extract), y = words(b.extract);
+  return a.date === b.date && !!x && !!y && (x.includes(y) || y.includes(x));
+};
+
+/** Reads the documents not read yet, and proposes the events of all of them. What the AI found in a document is kept, so
+ *  asking again gives the same list until a document is added or its text changes. */
+export async function suggestEvents(caseId: number) {
+  needAi();
+  const parts = caseDocs(caseId, 5000).flatMap(partsOf);
+  if (!parts.length) fail(400, "Import some documents first, so the AI has something to read.");
+  const reads = () => new Map(all("SELECT r.document_id, r.part_key, r.events FROM event_reads r JOIN documents d ON d.id=r.document_id WHERE d.case_id=?", caseId)
+    .map((r) => [`${r.document_id}:${r.part_key}`, r.events]));
+  const id = (p: Part) => `${p.doc.id}:${p.key}`;
+  const before = reads();
+  const results = await Promise.allSettled(batchesOf(parts.filter((p) => !before.has(id(p)))).slice(0, BATCHES_PER_REQUEST).map(readBatch));
+  const failed = results.filter((r) => r.status === "rejected");
+  for (const f of failed) console.error("reading events failed", f.reason?.message);
+  const done = reads();
+  if (failed.length && !done.size) throw failed[0].reason;
+  const unread = parts.filter((p) => !done.has(id(p)));
+
+  const events: CaseEvent[] = [];
+  const have = all("SELECT event_date date, quote extract FROM events WHERE case_id=?", caseId) as { date: string; extract: string }[];
+  for (const p of parts) for (const e of J(done.get(id(p)), []))
+    if (![...have, ...events].some((x) => sameEvent(x, e))) events.push({ ...e, document_id: p.doc.id, document: p.doc.title });
+  return {
+    engine: MODEL, events: events.sort((a, b) => a.date.localeCompare(b.date)),
+    total: new Set(parts.map((p) => p.doc.id)).size, unread: [...new Map(unread.map((p) => [p.doc.id, p.doc.title])).values()],
+    // Nothing more was read this time, so asking again straight away would not help.
+    finished: !unread.length || failed.length === results.length,
+  };
 }
 
 /* e. check before issuing the pack */

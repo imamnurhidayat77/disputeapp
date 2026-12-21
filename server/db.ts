@@ -145,6 +145,13 @@ CREATE TABLE IF NOT EXISTS events (
   document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL, page INTEGER, quote TEXT,
   created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- What the AI found when it read a document for the chronology, so asking again gives the same answer.
+-- part_key is a fingerprint of the text that was read: changed text is read again.
+CREATE TABLE IF NOT EXISTS event_reads (
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  part_key TEXT NOT NULL, events TEXT NOT NULL,
+  PRIMARY KEY (document_id, part_key)
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY, case_id INTEGER, user_id INTEGER, action TEXT NOT NULL, detail TEXT,
   at TEXT NOT NULL DEFAULT (datetime('now'))

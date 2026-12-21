@@ -9,9 +9,9 @@ import { ArrowUp, Sparkle, Copy, Check, Plus, Alert } from "./icons";
 
 export const useAiOn = () => !!useContext(MeCtx)?.ai.enabled;
 
-/** Loads AI proposals, shows them ticked, and saves the ones the person keeps. */
-function AiPick<T>({ title, intro, load, item, save, addLabel, none, onClose, onDone }: {
-  title: string; intro: string; load: () => Promise<T[]>; item: (x: T) => React.ReactNode; save: (keep: T[]) => Promise<string>;
+/** Loads AI proposals, shows them ticked, and saves the ones the person keeps. `say` shows progress while loading, or a note that stays. */
+function AiPick<T>({ title, intro, load, item, group, save, addLabel, none, onClose, onDone }: {
+  title: string; intro: string; load: (say: (status: string) => void) => Promise<T[]>; item: (x: T) => React.ReactNode; group?: (x: T) => string; save: (keep: T[]) => Promise<string>;
   addLabel: (n: number) => string; none: string; onClose: () => void; onDone: () => void;
 }) {
   const toast = useToast();
@@ -19,7 +19,9 @@ function AiPick<T>({ title, intro, load, item, save, addLabel, none, onClose, on
   const [pick, setPick] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  useEffect(() => { load().then((r) => { setItems(r); setPick(r.map((_, i) => i)); }).catch((x) => setErr(x.message)); }, []);
+  const [status, setStatus] = useState("");
+  const open = useRef(true);
+  useEffect(() => { open.current = true; load((s) => { if (!open.current) throw new Error("closed"); setStatus(s); }).then((r) => { setItems(r); setPick(r.map((_, i) => i)); }).catch((x) => setErr(x.message)); return () => { open.current = false; }; }, []);
   const submit = async () => {
     setBusy(true); setErr("");
     try { toast(await save(pick.map((i) => items![i]))); onDone(); } catch (x: any) { setErr(x.message); setBusy(false); }
@@ -29,14 +31,24 @@ function AiPick<T>({ title, intro, load, item, save, addLabel, none, onClose, on
       description={items?.length ? "Untick anything that is wrong or not useful, then keep the rest." : intro}
       footer={<><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button>{!!items?.length && <Button type="submit" loading={busy} disabled={!pick.length}>{addLabel(pick.length)}</Button>}</>}>
       <ErrorBox msg={err} />
-      {!items && !err && <div className="finding" role="status"><span className="spinner" aria-hidden="true" />The AI is reading. This takes a few seconds.</div>}
+      {!items && !err && <div className="finding" role="status"><span className="spinner" aria-hidden="true" />{status || "The AI is reading. This takes a few seconds."}</div>}
+      {items && status && <div className="notice" role="status">{status}</div>}
       {items && !items.length && <div className="empty small">{none}</div>}
-      {!!items?.length && <fieldset className="pick-list"><legend>Suggestions</legend>
-        {items.map((x, i) => (
-          <label key={i} className="chk"><input type="checkbox" checked={pick.includes(i)} onChange={() => setPick(pick.includes(i) ? pick.filter((p) => p !== i) : [...pick, i])} />
-            <span>{item(x)}</span></label>
-        ))}
-      </fieldset>}
+      {!!items?.length && <>
+        <div className="pick-bar">
+          <span role="status">{pick.length} of {items.length} ticked</span>
+          {items.length > 1 && <button type="button" className="link" onClick={() => setPick(pick.length ? [] : items.map((_, i) => i))}>{pick.length ? "Untick all" : "Tick all"}</button>}
+        </div>
+        <fieldset className="pick-list pick-full"><legend className="sr-only">Suggestions</legend>
+          {items.map((x, i) => (
+            <React.Fragment key={i}>
+              {group && (!i || group(x) !== group(items[i - 1])) && <h3 className="pick-group">{group(x)}</h3>}
+              <label className="chk"><input type="checkbox" checked={pick.includes(i)} onChange={() => setPick(pick.includes(i) ? pick.filter((p) => p !== i) : [...pick, i])} />
+                <span>{item(x)}</span></label>
+            </React.Fragment>
+          ))}
+        </fieldset>
+      </>}
     </Modal>
   );
 }
@@ -136,13 +148,25 @@ export function CategoriesAi({ doc, onClose, onDone }: { doc: any; onClose: () =
 
 /* d. chronology */
 export function EventsAi({ caseId, onClose, onDone }: { caseId: number; onClose: () => void; onDone: () => void }) {
-  return <AiPick<any> title="Build the chronology with AI" intro="The AI reads every document and lists the key events, each with the quote that shows it."
+  return <AiPick<any> title="Build the chronology with AI" intro="The AI reads every document once and lists the key events, each with the quote that shows it. Next time it only reads what is new."
     none="The AI found no new dated events in the documents."
-    load={async () => (await api(`/cases/${caseId}/ai-events`, { method: "POST" })).events}
+    load={async (say) => {
+      for (;;) {
+        const r = await api(`/cases/${caseId}/ai-events`, { method: "POST" });
+        if (r.finished) {
+          say(r.unread.length ? `The AI could not read ${r.unread.length} of ${r.total} documents, so their events are missing: ${r.unread.slice(0, 5).join(", ")}${r.unread.length > 5 ? "…" : ""}. Open this again to retry.` : "");
+          return r.events;
+        }
+        say(`The AI has read ${r.total - r.unread.length} of ${r.total} documents. You can close this and come back: what it has read is kept.`);
+      }
+    }}
     item={(e) => <Item head={`${fmtDate(e.date)} · ${e.title}`} sub={e.document} body={<>“{e.extract}”</>} />}
+    group={(e) => e.date.slice(0, 4)}
     addLabel={(n) => `Add ${n} ${n === 1 ? "event" : "events"}`}
     save={async (keep) => {
-      await api(`/cases/${caseId}/events`, { body: { events: keep.map((e) => ({ date: e.date, title: e.title, document_id: e.document_id, page: e.page, quote: e.extract })) } });
+      // The server takes at most 50 events at a time.
+      for (let i = 0; i < keep.length; i += 50)
+        await api(`/cases/${caseId}/events`, { body: { events: keep.slice(i, i + 50).map((e) => ({ date: e.date, title: e.title, document_id: e.document_id, page: e.page, quote: e.extract })) } });
       return `${keep.length} ${keep.length === 1 ? "event" : "events"} added to the chronology.`;
     }}
     onClose={onClose} onDone={onDone} />;

@@ -696,7 +696,7 @@ app.patch("/api/documents/:id/categories", (req: Req, res) => {
 app.post("/api/cases/:cid/ai-events", async (req: Req, res) => {
   need(req, cid(req), true);
   const r = await suggestEvents(cid(req));
-  audit(cid(req), req.user.id, "ai.suggest_events", { suggested: r.events.length });
+  if (r.finished) audit(cid(req), req.user.id, "ai.suggest_events", { suggested: r.events.length });
   res.json(r);
 });
 app.post("/api/cases/:cid/events", (req: Req, res) => {

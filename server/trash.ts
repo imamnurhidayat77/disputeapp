@@ -140,8 +140,9 @@ export async function purge(trashId: number, userId: number) {
   tx(() => {
     // The fingerprint goes too: a document deleted forever is no longer a duplicate of anything imported later.
     if (docs.length) run(`UPDATE documents SET file_path=NULL, sha256=NULL, pages='[]' WHERE id IN (${inList(docs.map((d) => d.id))})`, ...docs.map((d) => d.id));
-    // Important passages quote the document text, so they go with it.
+    // Important passages and the AI's event list quote the document text, so they go with it.
     if (docIds.length) run(`DELETE FROM highlights WHERE document_id IN (${inList(docIds)})`, ...docIds);
+    if (docIds.length) run(`DELETE FROM event_reads WHERE document_id IN (${inList(docIds)})`, ...docIds);
     run("DELETE FROM trash WHERE id=?", trashId);
     audit(t.case_id, userId, `${t.kind}.purge`, { id: t.item_id, label: t.label, files: docs.filter((d) => d.file_path).length });
   });
