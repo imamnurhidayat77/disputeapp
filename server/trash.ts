@@ -4,6 +4,7 @@
 import { all, get, run, tx, audit, J } from "./db.ts";
 import { fail } from "./errors.ts";
 import { deleteBlob } from "./storage.ts";
+import { dropThumbs } from "./thumbs.ts";
 
 export type TrashKind = "case" | "document" | "evidence" | "claim" | "scenario";
 const inList = (ids: number[]) => ids.map(() => "?").join(",") || "NULL";
@@ -135,7 +136,7 @@ export async function purge(trashId: number, userId: number) {
   const docIds: number[] = t.kind === "case" ? all("SELECT id FROM documents WHERE case_id=?", t.case_id).map((d) => d.id) : t.kind === "document" ? x.documents || [] : [];
   const docs = docIds.length ? all(`SELECT id, file_path FROM documents WHERE id IN (${inList(docIds)})`, ...docIds) : [];
   // Files first: a failure leaves the item in the Trash, and a retry is safe because a missing file is not an error.
-  for (const d of docs) if (d.file_path) await deleteBlob(d.file_path);
+  for (const d of docs) { if (d.file_path) await deleteBlob(d.file_path); dropThumbs(d.id); }
   tx(() => {
     if (docs.length) run(`UPDATE documents SET file_path=NULL, pages='[]' WHERE id IN (${inList(docs.map((d) => d.id))})`, ...docs.map((d) => d.id));
     // Important passages quote the document text, so they go with it.

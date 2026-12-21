@@ -2,7 +2,7 @@
 // Native elements are used wherever they carry the right semantics (select, checkbox, dialog);
 // they are styled in styles.css so every page looks the same even without these wrappers.
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Calendar, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, ChevronsUpDown, Search, X } from "./icons";
+import { Calendar, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, ChevronsUpDown, Dots, Search, X } from "./icons";
 
 /* ------------------------------------------------------------------ Button */
 
@@ -70,12 +70,12 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
 });
 
 /** Search box with a magnifier and a clear button. */
-export function SearchInput({ value, onChange, placeholder = "Search", label = "Search", className = "" }: { value: string; onChange: (v: string) => void; placeholder?: string; label?: string; className?: string }) {
+export function SearchInput({ value, onChange, placeholder = "Search", label = "Search", className = "", onKeyDown, inputRef }: { value: string; onChange: (v: string) => void; placeholder?: string; label?: string; className?: string; onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void; inputRef?: React.Ref<HTMLInputElement> }) {
   return (
     <span className={`inputwrap has-icon search ${className}`}>
       <span className="inputicon" aria-hidden="true"><Search size={15} /></span>
-      <input type="search" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Escape" && value) { e.preventDefault(); onChange(""); } }} />
+      <input ref={inputRef} type="search" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Escape" && value) { e.preventDefault(); onChange(""); return; } onKeyDown?.(e); }} />
       {value && <button type="button" className="inputclear" aria-label="Clear search" onClick={() => onChange("")}><X size={13} /></button>}
     </span>
   );
@@ -599,5 +599,49 @@ export function PageSkeleton({ kind = "table" }: { kind?: "table" | "cards" | "d
           <div className="card sk-body"><Bone w="25%" h="1rem" /><Bone w="92%" /><Bone w="55%" /></div></div>}
       </>}
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ menu: the ⋯ button for secondary actions */
+
+export type MenuItem = { label: React.ReactNode; onSelect?: () => void; href?: string; icon?: React.ReactNode; danger?: boolean; disabled?: boolean } | "sep";
+/**
+ * A "More actions" button with a small menu: arrow keys move, Escape closes and returns focus to the button,
+ * a click outside closes. Links (href) open in a new tab, for files such as the original document.
+ */
+export function Menu({ items, label = "More actions" }: { items: MenuItem[]; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null), btn = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
+  const entries = () => [...(list.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not([aria-disabled=true])") ?? [])];
+  useEffect(() => {
+    if (!open) return;
+    entries()[0]?.focus();
+    const off = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", off);
+    return () => document.removeEventListener("pointerdown", off);
+  }, [open]);
+  const close = (refocus = true) => { setOpen(false); if (refocus) btn.current?.focus(); };
+  const onKey = (e: React.KeyboardEvent) => {
+    const all = entries(), i = all.indexOf(document.activeElement as HTMLElement);
+    const go = (j: number) => { e.preventDefault(); all[(j + all.length) % all.length]?.focus(); };
+    if (e.key === "ArrowDown") go(i + 1);
+    else if (e.key === "ArrowUp") go(i - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(all.length - 1);
+    else if (e.key === "Escape") { e.preventDefault(); close(); }
+    else if (e.key === "Tab") close(false);
+  };
+  return (
+    <span className="menuwrap" ref={wrap}>
+      <button ref={btn} type="button" className="secondary menubtn" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen(!open)}><Dots size={18} /></button>
+      {open && (
+        <div className="menu" role="menu" aria-label={label} ref={list} onKeyDown={onKey}>
+          {items.map((it, i) => it === "sep" ? <div key={i} className="menu-sep" role="separator" /> : it.href
+            ? <a key={i} role="menuitem" className="menu-item" href={it.href} target="_blank" rel="noreferrer" onClick={() => close(false)}>{it.icon}{it.label}</a>
+            : <button key={i} type="button" role="menuitem" className={`ghost menu-item ${it.danger ? "menu-bad" : ""}`} aria-disabled={it.disabled || undefined}
+                onClick={() => { if (it.disabled) return; close(); it.onSelect?.(); }}>{it.icon}{it.label}</button>)}
+        </div>
+      )}
+    </span>
   );
 }

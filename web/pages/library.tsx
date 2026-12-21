@@ -1,5 +1,5 @@
 import { areaTile } from "../areas";
-import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, Help, PageSkeleton, SkeletonRows } from "../ui";
+import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, PageSkeleton, SkeletonRows, SkeletonLines, Menu, type MenuItem } from "../ui";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, apiUpload, fileUrl, money, LIBS, fmtDate, label } from "../api";
@@ -7,8 +7,8 @@ import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask, u
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
-import { flowText } from "../flowText";
-import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, ScanText } from "../icons";
+import { DocPages, FindBar, PageRail, SelectionPopover, findHits, pageElement, useNarrow } from "./viewer";
+import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash } from "../icons";
 
 const LEAD: Record<string, string> = {
   correspondence: "Emails, letters and messages between the parties. Email attachments are imported with their message.",
@@ -489,13 +489,80 @@ export function DocumentView() {
     if (await trash(`/documents/${doc.id}`, "this document", body)) { reloadCase(); nav(`/cases/${kase.id}/library/${doc.library}`); }
   };
   const [aiOpen, setAiOpen] = useState<"" | "details" | "rows">("");
+  const aiRead = useAiOn();
   const viewer = useRef<HTMLDivElement>(null);
+  const isPdf = doc?.kind === "pdf";
+
+  // Pages render as they come into view; a page someone jumps to (or a match in it) is drawn first.
+  const [force, setForce] = useState<Set<number>>(() => new Set());
+  const draw = (n: number) => setForce((f) => (f.has(n) ? f : new Set(f).add(n)));
+  const [current, setCurrent] = useState(1);
+  const jump = useRef(0);
+  // The reader's own scrolling wins over a jump still settling.
+  useEffect(() => {
+    const stop = () => { jump.current++; };
+    const keys = (e: KeyboardEvent) => { if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "].includes(e.key) && !(e.target as HTMLElement)?.closest?.("input, select, textarea, [role=menu]")) stop(); };
+    window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("touchmove", stop, { passive: true });
+    window.addEventListener("keydown", keys);
+    return () => { window.removeEventListener("wheel", stop); window.removeEventListener("touchmove", stop); window.removeEventListener("keydown", keys); };
+  }, []);
+  /** Draws page n if needed, then scrolls to it (or to the element `sel` inside it). */
+  const goTo = (n: number, sel?: string, block: ScrollLogicalPosition = "start", flash = true) => {
+    draw(n);
+    // Pages above the target draw as the view passes them and change height, so the jump repeats until the target holds still.
+    const me = ++jump.current;
+    let tries = 0, still = 0, last = NaN, flashed = false;
+    const settle = () => {
+      if (me !== jump.current) return;
+      const el = (sel && document.querySelector<HTMLElement>(sel)) || pageElement(doc.pages, isPdf, n);
+      if (el) {
+        const top = el.getBoundingClientRect().top;
+        still = Math.abs(top - last) < 1 ? still + 1 : 0;
+        last = top;
+        if (still === 0) el.scrollIntoView({ block: sel ? "center" : block });
+        if (sel && flash && !flashed) { flashed = true; el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+      }
+      if (still < 4 && ++tries < 40) requestAnimationFrame(settle);
+    };
+    requestAnimationFrame(settle);
+  };
+
+  // Find in document: every match is counted, the current one is drawn and brought into view.
+  const [query, setQuery] = useState("");
+  const [cur, setCur] = useState(0);
+  const findInput = useRef<HTMLInputElement>(null);
+  const hits = useMemo(() => (doc ? findHits(doc.pages, doc.kind === "pdf", query) : []), [doc, query]);
+  useEffect(() => { setCur(0); }, [query]);
+  // No flash here: stepping through matches is a keyboard action, and the current match is already solid amber.
+  useEffect(() => { if (hits[cur]) goTo(hits[cur].page, `[data-hit="${cur}"]`, "center", false); }, [hits, cur]); // eslint-disable-line react-hooks/exhaustive-deps
+  const step = (d: 1 | -1) => hits.length && setCur((c) => (c + d + hits.length) % hits.length);
+  // Ctrl/Cmd+F searches the whole document here: the browser's own find cannot see pages not drawn yet.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f" && !document.querySelector("dialog[open]")) { e.preventDefault(); findInput.current?.focus(); findInput.current?.select(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     if (!doc || !focusEv) return;
-    const el = document.getElementById(`ev-${focusEv}`);
-    if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); }
-  }, [doc, focusEv]);
+    const ev = doc.evidence.find((e: any) => e.id === focusEv);
+    if (ev?.location?.page) goTo(ev.location.page, `#ev-${focusEv}`);
+    else document.getElementById(`ev-${focusEv}`)?.scrollIntoView({ block: "center" });
+  }, [doc?.id, focusEv]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A summary by AI, only when asked for: shown as a suggestion with links to pages, never saved.
+  const [summary, setSummary] = useState<{ busy?: boolean; points?: any[]; err?: string } | null>(null);
+  const narrow = useNarrow();
+  const summarise = async () => {
+    setSummary({ busy: true });
+    requestAnimationFrame(() => document.getElementById("doc-summary")?.scrollIntoView({ block: "nearest" }));
+    try { const r = await api(`/documents/${doc.id}/ai-summary`, { method: "POST", body: {} }); setSummary({ points: r.points }); }
+    catch (e: any) { setSummary({ err: e.message }); }
+  };
+  const [selRange, setSelRange] = useState<Range | null>(null);
 
   const onMouseUp = () => {
     const s = window.getSelection();
@@ -508,6 +575,7 @@ export function DocumentView() {
     const page = doc.pages.find((p: any) => p.n === Number(a.dataset.page));
     setErr("");
     setSel({ page: page.n, start, end, extract: page.text.slice(start, end), page_label: page.label });
+    setSelRange(r.cloneRange());
     setChoosing(true); setFromHl(null); setSaved("");
     // Arriving from a claim: that claim is already chosen in the link list.
     const task = claimTask(kase.id);
@@ -542,7 +610,7 @@ export function DocumentView() {
     } catch (e: any) { setErr(e.message); }
     setSaving(false);
   };
-  const clearSel = () => { setSel(null); setChoosing(false); setFromHl(null); window.getSelection()?.removeAllRanges(); };
+  const clearSel = () => { setSel(null); setChoosing(false); setFromHl(null); setSelRange(null); window.getSelection()?.removeAllRanges(); };
   const markImportant = async () => {
     if (!sel) return;
     setSaving(true);
@@ -552,7 +620,7 @@ export function DocumentView() {
     } catch (e: any) { setErr(e.message); }
     setSaving(false);
   };
-  const toEvidence = () => { setChoosing(false); setExplanation(""); setClause(""); };
+  const toEvidence = () => { setChoosing(false); setSelRange(null); setExplanation(""); setClause(""); };
   const makeEvidence = (h: any) => {
     setSel({ page: h.page, start: h.start, end: h.end, extract: h.extract, page_label: doc.pages.find((x: any) => x.n === h.page)?.label ?? `Page ${h.page}` });
     setChoosing(false); setFromHl(h.id); setExplanation(""); setClause(""); setLinks([]); setSaved(""); setErr("");
@@ -561,11 +629,8 @@ export function DocumentView() {
     try { await api(`/highlights/${h.id}`, { method: "DELETE" }); setSaved("Important passage removed."); setErr(""); reload(); } catch (e: any) { setErr(e.message); }
   };
   const jumpTo = (h: any) => {
-    const el = document.querySelector<HTMLElement>(`[data-hl~="${h.id}"]`);
-    if (!el) return;
-    el.scrollIntoView({ block: "center", behavior: "smooth" });
-    el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
-    el.focus({ preventScroll: true });
+    goTo(h.page, `[data-hl~="${h.id}"]`);
+    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hl~="${h.id}"]`)?.focus({ preventScroll: true })));
   };
   // Opening the evidence form (from the choice or from an important passage) brings it into view, with the cursor in it.
   useEffect(() => {
@@ -575,48 +640,61 @@ export function DocumentView() {
   }, [sel, choosing]);
   // Escape drops the current selection or form.
   useEffect(() => {
-    if (!sel) return;
+    if (!sel || choosing) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) clearSel(); };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [sel]);
+  }, [sel, choosing]);
   const patch = async (b: any) => {
     try { await api(`/documents/${doc.id}`, { method: "PATCH", body: b }); reload(); } catch (e: any) { setErr(e.message); }
   };
 
   if (!doc) return <PageSkeleton kind="doc" />;
   const latest = doc.versions[doc.versions.length - 1];
+  const reviewed = doc.review_status === "reviewed";
+  const hasText = doc.pages.some((p: any) => p.text?.trim());
+  const textual = doc.kind !== "image" && doc.kind !== "csv";
+  const rail = isPdf && doc.pages.length > 1;
+  const original = fileUrl(`/documents/${doc.id}/file`);
+  // One main action (finish reading: Mark reviewed; for readers, Open original); everything else sits in the ⋯ menu.
+  const menu: MenuItem[] = [
+    ...(write ? [{ label: "Open original", href: original, icon: <External size={15} /> }] : []),
+    ...(aiRead && textual && hasText ? [{ label: "Summarise with AI", icon: <Sparkle size={15} />, onSelect: summarise }] : []),
+    ...(ai && textual ? [{ label: "Fill in details with AI", icon: <Sparkle size={15} />, onSelect: () => setAiOpen("details") }] : []),
+    ...(ai && doc.kind === "csv" && doc.transactions.length > 0 ? [{ label: "Sort the rows with AI", icon: <Sparkle size={15} />, onSelect: () => setAiOpen("rows") }] : []),
+    ...(write ? [
+      { label: doc.important ? "Remove the star" : "Star this document", icon: <Star size={15} filled={!!doc.important} />, onSelect: () => patch({ important: !doc.important }) },
+      doc.review_status === "in_review"
+        ? { label: "Mark unreviewed", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "unreviewed" }) }
+        : { label: "Mark in review", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "in_review" }) },
+      "sep" as const,
+      { label: "Delete document", icon: <Trash size={15} />, danger: true, onSelect: del },
+    ] : []),
+  ];
+  const summaryCard = summary && <DocSummary state={summary} onClose={() => setSummary(null)}
+    pageLabel={(n) => doc.pages.find((x: any) => x.n === n)?.label ?? `Page ${n}`} onGo={(pt) => goTo(pt.page)} />;
   return (
-    <div className="docview">
+    <div className={`docview ${rail ? "has-rail" : ""}`}>
+      {rail && <PageRail docId={doc.id} pages={doc.pages} current={current} onJump={(n) => goTo(n)} />}
       <div className="docpane">
         <Link className="backlink" to={`/cases/${kase.id}/library/${doc.library}`}><ArrowLeft size={14} />{LIBS[doc.library]}</Link>
         <div className="pagetitle">
           <div>
             <h1>{shortTitle(doc)}{missingDetails(doc) && <span className="missing-tag">Details missing</span>}</h1>
-            {/* One compact line: what it is, which version, when and between whom. */}
+            {/* One compact line: what it is, which version, when and between whom, and the reader's own marks. */}
             <p className="muted docmeta">
-              <span>{label(doc.kind)}{doc.parent_id ? " attachment" : ""} · {doc.version_label}{doc.versions.length > 1 ? ` of ${doc.versions.length} versions` : ""}</span>
+              <span>{label(doc.kind)}{doc.parent_id ? " attachment" : ""} · {doc.version_label}{doc.versions.length > 1 ? ` of ${doc.versions.length} versions` : ""}{isPdf ? ` · ${doc.pages.length} ${doc.pages.length === 1 ? "page" : "pages"}` : ""}</span>
               <span>{doc.doc_date ? fmtDate(doc.doc_date) : <i>No date</i>}</span>
               {doc.parties.length > 0 && <span className="docmeta-parties">{doc.parties.join(", ")}</span>}
+              {!!doc.important && <span className="docmeta-flag"><Star size={13} filled /> Starred</span>}
+              {doc.review_status !== "unreviewed" && <span className="docmeta-flag">{reviewed ? <><Check size={13} /> Reviewed</> : "In review"}</span>}
             </p>
           </div>
-          <div className="row gap wrap doc-actions">
-            {ai && write && doc.kind !== "image" && doc.kind !== "csv" && <button className="secondary" onClick={() => setAiOpen("details")}>Fill in details with AI</button>}
-            {ai && write && doc.kind === "csv" && doc.transactions.length > 0 && <button className="secondary" onClick={() => setAiOpen("rows")}>Sort the rows with AI</button>}
-            <span className="tipwrap">
-              <button disabled={!write} className="secondary" aria-pressed={!!doc.important} aria-describedby="imp-doc-tip" onClick={() => patch({ important: !doc.important })}><Star filled={!!doc.important} size={15} /> {doc.important ? "Important" : "Mark important"}</button>
-              <span className="help-tip" role="tooltip" id="imp-doc-tip">Stars the whole document, so Important only in its library finds it. To mark a sentence, select it in the text.</span>
-            </span>
-            <label className="inl">Review<Help>Track your own reading: Unreviewed, In review, or Reviewed. Home lists documents not yet reviewed.</Help>
-              <select disabled={!write} value={doc.review_status} onChange={(e) => patch({ review_status: e.target.value })}>
-                <option value="unreviewed">Unreviewed</option><option value="in_review">In review</option><option value="reviewed">Reviewed</option>
-              </select>
-            </label>
-            {/* Open original and Delete wrap together, so Delete never ends up alone on a line; Delete still sits apart at the far end. */}
-            <span className="row gap nowrap del-apart">
-              <a className="btn secondary" href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer"><External size={14} />Open original</a>
-              {write && <button className="secondary del" onClick={del}>Delete</button>}
-            </span>
+          <div className="row gap nowrap doc-actions">
+            {write
+              ? <Button variant={reviewed ? "secondary" : "primary"} icon={<Check size={15} />} aria-pressed={reviewed} onClick={() => patch({ review_status: reviewed ? "unreviewed" : "reviewed" })}>{reviewed ? "Reviewed" : "Mark reviewed"}</Button>
+              : <a className="btn" href={original} target="_blank" rel="noreferrer"><External size={14} />Open original</a>}
+            {menu.length > 0 && <Menu items={menu} label="More actions for this document" />}
           </div>
         </div>
         {latest.id !== doc.id && <div className="notice small"><Alert size={14} /> You are viewing an older version. <Link to={`/cases/${kase.id}/documents/${latest.id}`}>Open the latest version ({latest.version_label})</Link></div>}
@@ -651,39 +729,26 @@ export function DocumentView() {
             })}</tbody>
           </table>
         )}
-        {doc.kind !== "image" && doc.kind !== "csv" && (
+        {summary && narrow && summaryCard}
+        {textual && <>
+          <FindBar query={query} onQuery={setQuery} hits={hits.length} cur={cur} onStep={step} inputRef={findInput}
+            pages={rail ? doc.pages : undefined} onJump={(n) => goTo(n)} />
           <div ref={viewer} onMouseUp={write ? onMouseUp : undefined}>
-            {doc.pages.map((p: any) => (
-              <div key={p.n} className="page">
-                <div className="pagehead"><span>{p.label}{p.meta?.ocr === "done" && <span className="ocr-tag" title="Text read from a scanned image">OCR</span>}</span>{doc.kind === "pdf" && <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original <External size={12} /></a>}</div>
-                {p.meta?.ocr === "done" && <p className="ocr-note"><ScanText size={13} /> Text read from a scanned image (OCR). Check names, dates and amounts against the original.</p>}
-                {p.meta?.part === "body" && !p.text.trim()
-                  ? <p className="pagetext muted">This email has no readable text. Use <a href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer">Open original</a>.</p>
-                  : doc.kind === "pdf" && !p.text.trim()
-                  ? <p className="pagetext muted" role={p.meta?.ocr === "pending" ? "status" : undefined}>{p.meta?.ocr === "pending"
-                      ? "This page is a scanned image. Its text is being read (OCR); it appears here in a minute or two."
-                      : <>No text on this page: it is probably a scanned image{p.meta?.ocr === "none" ? " with no words the OCR could read" : ""}. Use <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original</a> to read it.</>}</p>
-                  : <PageText page={p} flow={doc.kind === "pdf"} evidence={doc.evidence.filter((e: any) => e.location.page === p.n && e.location.end > e.location.start)} highlights={doc.highlights.filter((h: any) => h.page === p.n)} />}
-              </div>
-            ))}
+            <DocPages doc={doc} hits={hits} cur={cur} force={force} onPage={setCurrent} />
           </div>
+        </>}
+        {sel && choosing && selRange && (
+          <SelectionPopover range={selRange} onClose={clearSel}>
+            <button type="button" className="ghost selpop-btn" disabled={saving} onClick={markImportant}><Star size={14} />Important</button>
+            <button type="button" className="ghost selpop-btn main" disabled={saving} onClick={toEvidence}><PenLine size={14} />Save as evidence</button>
+            <button type="button" className="ghost selpop-btn icon" aria-label="Cancel the selection" title="Cancel (Esc)" onClick={clearSel}><X size={14} /></button>
+          </SelectionPopover>
         )}
       </div>
 
       <aside className="evpane" aria-label="Evidence">
         {saved && !sel && <div className="okmsg" role="status">{saved}</div>}
-        {sel && choosing && (
-          <div className="card selchoice" role="group" aria-labelledby="selchoice-title">
-            <div className="h3" id="selchoice-title">Selected text</div>
-            <blockquote className="clamp3">{sel.extract}</blockquote>
-            <div className="row gap wrap">
-              <button className="secondary imp-btn" disabled={saving} onClick={markImportant}><Star size={15} />{saving ? "Saving…" : "Mark as important"}</button>
-              <button disabled={saving} onClick={toEvidence}>Save as evidence</button>
-              <button className="link" onClick={clearSel}>Cancel</button>
-            </div>
-            <div className="small muted">Important marks your reading in blue. It stays out of claims and the dispute pack.</div>
-          </div>
-        )}
+        {summary && !narrow && summaryCard}
         {sel && !choosing && (
           <div className="card extract" ref={formRef}>
             <div className="h3">New evidence item</div>
@@ -736,70 +801,6 @@ export function DocumentView() {
           </ol>
         ) : <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : "Use Extract this image as evidence below the image.") : "Nothing has been extracted from this document yet."}</div>)}
       </aside>
-    </div>
-  );
-}
-
-// An email's footer (unsubscribe, notification preferences) after its last separator line: shown dimmed, never changed.
-const SEPARATOR = /^[ \t]*(?:_{10,}|-{10,}|={10,})[ \t]*$/gm;
-const FOOTER = /unsubscribe|notification preferences|manage (?:your )?(?:email |subscription )?preferences|opt[ -]out|you (?:are )?receiv(?:ed|ing) this/i;
-function footerStart(page: any): number {
-  if (page.meta?.part !== "body") return -1;
-  const seps = [...page.text.matchAll(SEPARATOR)];
-  const last = seps[seps.length - 1];
-  if (!last) return -1;
-  const rest = page.text.slice(last.index! + last[0].length);
-  return FOOTER.test(rest) && rest.length < 4000 ? last.index! : -1;
-}
-
-/**
- * Email bodies, above all Outlook forwards, carry runs of empty lines. On screen a run shows as one blank line
- * (and blank lines before the first words not at all). The extra lines stay in the page, hidden, so the stored
- * text is not changed and offsets of evidence, marks and new selections still match it.
- */
-function squeezeBlank(s: string, atStart: boolean): React.ReactNode {
-  const out: React.ReactNode[] = [];
-  let last = 0;
-  const lead = atStart ? /^(?:[^\S\n]*\n)+/.exec(s) : null;
-  if (lead) { out.push(<span key="lead" className="sq">{lead[0]}</span>); last = lead[0].length; }
-  // A run of two or more blank lines: the first line break and one blank line stay, the rest is hidden.
-  const base = last;
-  for (const m of s.slice(base).matchAll(/\n[^\S\n]*\n(?:[^\S\n]*\n)+/g)) {
-    const at = base + m.index!, keep = m[0].indexOf("\n", 1) + 1;
-    out.push(s.slice(last, at + keep), <span key={at} className="sq">{m[0].slice(keep)}</span>);
-    last = at + m[0].length;
-  }
-  if (!out.length) return s;
-  out.push(s.slice(last));
-  return out;
-}
-
-function PageText({ page, evidence, highlights = [], flow }: { page: any; evidence: any[]; highlights?: any[]; flow?: boolean }) {
-  // split text into segments at highlight boundaries; container textContent must be as long as page.text
-  // (flowText only swaps soft line breaks for spaces, so every offset still matches the stored text)
-  const text = useMemo(() => (flow ? flowText(page.text) : page.text), [page, flow]);
-  const show = (s: number, e: number) => (page.meta?.part === "body" ? squeezeBlank(text.slice(s, e), s === 0) : text.slice(s, e));
-  const parts = useMemo(() => {
-    const cuts = new Set([0, page.text.length]);
-    for (const e of evidence) { cuts.add(e.location.start); cuts.add(e.location.end); }
-    for (const h of highlights) { cuts.add(h.start); cuts.add(h.end); }
-    const foot = footerStart(page);
-    if (foot > 0) cuts.add(foot);
-    const pts = [...cuts].sort((a, b) => a - b);
-    return pts.slice(0, -1).map((s, i) => ({ s, e: pts[i + 1], foot: foot >= 0 && s >= foot,
-      evs: evidence.filter((x) => x.location.start <= s && x.location.end >= pts[i + 1]),
-      hls: highlights.filter((h) => h.start <= s && h.end >= pts[i + 1]) }));
-  }, [page, evidence, highlights]);
-  return (
-    <div className="pagetext" data-page={page.n}>
-      {parts.map((p) => {
-        // Where an important passage starts, the panel's "show in document" lands here.
-        const starts = p.hls.filter((h) => h.start === p.s).map((h) => h.id).join(" ") || undefined;
-        // Evidence stays yellow; an important passage is blue with a dashed underline (the underline also shows it on yellow).
-        if (p.evs.length) return <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} className={p.hls.length ? "imp-under" : undefined} data-hl={starts} tabIndex={starts ? -1 : undefined} title={p.evs.map((e) => e.ref).join(", ") + (p.hls.length ? " · important" : "")}>{show(p.s, p.e)}</mark>;
-        if (p.hls.length) return <mark key={p.s} className="imp" data-hl={starts} tabIndex={starts ? -1 : undefined} title="Important passage">{show(p.s, p.e)}</mark>;
-        return <span key={p.s} className={p.foot ? "mailfoot" : undefined}>{show(p.s, p.e)}</span>;
-      })}
     </div>
   );
 }
@@ -857,6 +858,36 @@ export function Citation({ e }: { e: any }) {
 }
 
 /** Lets the AI (or, offline, a word match) point out passages for a claim, so the user does not have to read the whole document. */
+/** The AI's summary of one document: only when asked for, each point linked to the page it quotes. Nothing is saved. */
+function DocSummary({ state, onClose, onGo, pageLabel }: {
+  state: { busy?: boolean; points?: any[]; err?: string }; onClose: () => void;
+  onGo: (pt: any) => void; pageLabel: (n: number) => string;
+}) {
+  return (
+    <div className="card sumcard" id="doc-summary" aria-busy={state.busy || undefined}>
+      <div className="row between gap">
+        <div className="h3">Summary by AI <span className="sugg-tag">Suggestion</span></div>
+        <button type="button" className="iconbtn sm" aria-label="Close the summary" onClick={onClose}><X size={14} /></button>
+      </div>
+      {state.busy && <SkeletonLines lines={4} label="Summarising" />}
+      {state.err && <ErrorBox msg={state.err} />}
+      {state.points && (state.points.length
+        ? <>
+            <ol className="sumlist">
+              {state.points.map((pt, i) => (
+                <li key={i}>
+                  <span>{pt.text}</span>
+                  <button type="button" className="link small" onClick={() => onGo(pt)} title={`"${pt.extract}"`}>{pageLabel(pt.page)}</button>
+                </li>
+              ))}
+            </ol>
+            <p className="small muted">Written by AI from the text. Open each page to check the point before you rely on it; nothing here is saved.</p>
+          </>
+        : <p className="small muted">The AI found no points it could tie to words on the pages.</p>)}
+    </div>
+  );
+}
+
 function FindPassages({ doc, claims, caseId, onUse }: { doc: any; claims: any[]; caseId: number; onUse: (p: any) => void }) {
   const task = claimTask(caseId);
   const [claimId, setClaimId] = useState<number>(task?.claimId ?? claims[0].id);

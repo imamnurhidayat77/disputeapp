@@ -8,8 +8,9 @@ import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, ingestFiles, clauseAt, docPages, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { resumeOcr, startOcr } from "./ocr.ts";
+import { thumbFile } from "./thumbs.ts";
 import { runScenario } from "./finance.ts";
-import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
+import { documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
 import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims, suggestArguments } from "./ai.ts";
 import { issuePack } from "./pack.ts";
@@ -502,6 +503,18 @@ app.get("/api/documents/:id/file", async (req: Req, res) => {
   res.setHeader("Content-Disposition", `${safe ? "inline" : "attachment"}; filename="${displayName(d.file_path)}"`);
   await sendBlob(res, d.file_path);
 });
+// The page panel's small page images (PDFs only). Rendered once, then cached; the browser keeps them a day.
+app.get("/api/documents/:id/thumbs/:n", async (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c);
+  const n = Number(req.params.n);
+  if (!Number.isInteger(n) || n < 1 || n > 100_000) fail(400, "The page number is not valid.");
+  const d = get("SELECT id, kind, file_path, pages FROM documents WHERE id=?", req.params.id);
+  if (d.kind !== "pdf" || !d.file_path || !J(d.pages, []).some((p: any) => p.n === n)) fail(404, "There is no such page.");
+  const file = await thumbFile(d.id, d.file_path, n);
+  if (!file) fail(404, "The stored file is missing.");
+  res.setHeader("Cache-Control", "private, max-age=86400");
+  res.type("png").sendFile(file!);
+});
 app.patch("/api/documents/:id", (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
   if (!d) fail(404, "Not found");
@@ -525,6 +538,14 @@ app.post("/api/documents/:id/ai-details", async (req: Req, res) => {
   const d = get("SELECT title, library, kind, pages FROM documents WHERE id=?", req.params.id);
   const r = await documentDetails({ ...d, pages: J(d.pages, []) });
   audit(c, req.user.id, "ai.document_details", { document: Number(req.params.id) });
+  res.json(r);
+});
+// A summary only shows; nothing is saved, so readers may ask for one too.
+app.post("/api/documents/:id/ai-summary", async (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c);
+  const d = get("SELECT title, library, pages FROM documents WHERE id=?", req.params.id);
+  const r = await documentSummary({ ...d, pages: J(d.pages, []) });
+  audit(c, req.user.id, "ai.document_summary", { document: Number(req.params.id), points: r.points.length });
   res.json(r);
 });
 app.post("/api/cases/:cid/ai-notes", async (req: Req, res) => {

@@ -1374,8 +1374,6 @@ dialog.dialog[open] .modal-foot { position: sticky; bottom: 0; z-index: 1; }
 .pagetext mark:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .imp-btn { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
 .imp-btn:hover:not(:disabled) { background: #dbeafe !important; border-color: #93c5fd; }
-.selchoice { border-color: var(--line-strong); box-shadow: var(--shadow-md); display: grid; gap: .6rem; }
-.selchoice blockquote { margin: 0; }
 .clamp3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .hllist { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .5rem; }
 .hlcard { padding: .6rem .75rem; }
@@ -1413,3 +1411,91 @@ button.hl-jump:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; 
 /* Extra blank lines of an email body: hidden on screen, kept in the page so text offsets match the stored text. */
 .pagetext .sq { display: none; }
 .ocr-tag { margin-left: .45rem; padding: 0 .35rem; border-radius: 4px; border: 1px solid var(--line); background: var(--surface); font-size: .6875rem; font-weight: 600; letter-spacing: .02em; color: var(--muted); }
+
+/* ------------------------------------------------------------------ document viewer */
+/* Page panel | document | evidence. The panel goes below 1100 px, where "Go to page" in the find bar takes over. */
+.docview.has-rail { grid-template-columns: 116px minmax(0, 1fr) 400px; }
+.pagerail { position: sticky; top: var(--top); height: calc(100vh - var(--top)); overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); padding: .75rem .5rem 2rem; scrollbar-width: thin; }
+.pagerail ol { list-style: none; margin: 0; padding: 0; display: grid; gap: .65rem; }
+button.thumb { display: grid; gap: .3rem; width: 100%; padding: 4px; border: 1px solid transparent; border-radius: 8px; background: none; box-shadow: none; min-height: 0; height: auto; color: var(--muted); }
+.thumb img { display: block; width: 84px; height: auto; aspect-ratio: 84 / 119; object-fit: contain; margin: 0 auto; background: #fff; border-radius: 2px; box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(15, 26, 46, .08); }
+button.thumb:hover { background: var(--surface); border-color: var(--line); }
+button.thumb.on { background: var(--surface); border-color: var(--line-strong); box-shadow: var(--shadow); }
+.thumb.on img { box-shadow: 0 0 0 2px var(--accent); }
+.thumb-meta { display: flex; justify-content: space-between; align-items: center; gap: .25rem; padding: 0 2px; font-size: .6875rem; font-variant-numeric: tabular-nums; }
+.thumb.on .thumb-meta > span:first-child { color: var(--heading); font-weight: 600; }
+.pmark { padding: 0 .3rem; border-radius: 4px; font-size: .625rem; font-weight: 600; line-height: 1.5; letter-spacing: .01em; }
+.pmark.text { color: #4d5a70; background: #e3e8f0; }
+.pmark.ocr { color: #1d4ed8; background: #dbe6fe; }
+.pmark.pending { color: #8a5a00; background: #fdf0c8; }
+.pmark.empty { color: var(--muted); background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+/* Find bar: stays reachable while reading. */
+.findbar { position: sticky; top: var(--top); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; max-width: 720px; padding: .55rem 0; background: var(--bg); }
+.findbar .search { flex: 1 1 220px; max-width: 360px; }
+.findcount { font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 4.5rem; }
+.findbar .pagejump { display: none; width: auto; }
+@media (max-width: 1100px) { .docview.has-rail { grid-template-columns: 1fr; } .pagerail { display: none; } .findbar .pagejump { display: block; } }
+
+/* Pages as paper: a readable measure, a soft shadow, the page number small in the corner. */
+.pages { max-width: 720px; }
+.paper { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; margin: 0 0 1.25rem; box-shadow: 0 1px 2px rgba(15, 26, 46, .05), 0 6px 20px -10px rgba(15, 26, 46, .16); scroll-margin-top: calc(var(--top) + 64px); }
+.paper-head { display: flex; justify-content: flex-end; align-items: center; gap: .35rem; min-height: 32px; padding: .35rem .5rem 0 1rem; font-size: .6875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.paper-no { letter-spacing: .02em; }
+.paper .pagetext { font-family: inherit; font-size: .9375rem; line-height: 1.7; color: var(--text); max-width: none; padding: .25rem 2.5rem 2.25rem; }
+.paper .pagetext.muted { color: var(--muted); }
+.page-placeholder { background: linear-gradient(var(--panel), var(--panel)) 2.5rem 1rem / 60% .7rem no-repeat; }
+.ocr-tag { display: inline-flex; align-items: center; gap: .25rem; margin-right: auto; padding: .05rem .4rem; border-radius: 4px; background: #dbe6fe; color: #1d4ed8; font-size: .6875rem; font-weight: 600; letter-spacing: .02em; }
+
+/* A run of scanned or empty pages: one thin line instead of empty sheets. */
+.gaprow { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; margin: 0 0 1.25rem; padding: .55rem .85rem; border: 1px dashed var(--line-strong); border-radius: 8px; font-size: .8125rem; color: var(--muted); scroll-margin-top: calc(var(--top) + 64px); }
+.gaprow b { color: var(--heading); font-weight: 600; font-variant-numeric: tabular-nums; }
+.gaprow a { margin-left: auto; display: inline-flex; align-items: center; gap: .25rem; white-space: nowrap; }
+.gaprow.pending { border-style: solid; border-color: #f3dc8a; background: #fffbeb; color: #6b4a00; }
+.gaprow.pending svg { animation: gap-pulse 1.6s ease-in-out infinite; }
+@keyframes gap-pulse { 50% { opacity: .35; } }
+
+/* Find matches: amber, the current one solid. They sit on top of evidence (yellow) and important (blue) marks. */
+.pagetext mark.find { background: rgba(255, 170, 0, .26); box-shadow: 0 0 0 1px rgba(200, 120, 0, .28); border-radius: 2px; color: inherit; }
+.pagetext mark.find.cur { background: #ffb300; box-shadow: 0 0 0 2px #ffb300; color: #1f1700; }
+
+/* Selection popover: dark, small, next to the words; it grows from the selection. */
+.selpop { position: fixed; z-index: 60; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 10px; background: #18181b; box-shadow: 0 10px 28px -6px rgba(9, 9, 11, .35), 0 2px 6px rgba(9, 9, 11, .2); transform-origin: 50% 100%; animation: selpop-in 160ms var(--ease-out); }
+.selpop.below { transform-origin: 50% 0; }
+@keyframes selpop-in { from { opacity: 0; transform: scale(.96); } }
+.selpop .selpop-btn { display: inline-flex; align-items: center; gap: .35rem; min-height: 32px; height: auto; padding: .3rem .65rem; border: 0; border-radius: 7px; background: transparent; color: #fafafa; font-size: .8125rem; font-weight: 500; box-shadow: none; }
+.selpop .selpop-btn:hover:not(:disabled) { background: rgba(255, 255, 255, .12); box-shadow: none; }
+.selpop .selpop-btn.main { background: #ffc400; color: #1f1700; }
+.selpop .selpop-btn.main:hover:not(:disabled) { background: #ffb300; }
+.selpop .selpop-btn.icon { padding: .3rem .45rem; color: #a1a1aa; }
+.selpop .selpop-btn:active:not(:disabled) { transform: scale(.97); }
+.selpop .selpop-btn:focus-visible { outline: 2px solid #fafafa; outline-offset: 1px; }
+
+/* The ⋯ menu. */
+.menuwrap { position: relative; display: inline-flex; }
+button.menubtn { padding: .45rem .55rem; }
+.menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; min-width: 232px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-md); transform-origin: top right; animation: menu-in 150ms var(--ease-out); }
+@keyframes menu-in { from { opacity: 0; transform: scale(.96) translateY(-2px); } }
+.menu .menu-item { display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 34px; height: auto; padding: .45rem .6rem; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--text); font: inherit; font-size: .875rem; font-weight: 450; text-align: left; text-decoration: none; justify-content: flex-start; }
+.menu .menu-item svg { color: var(--muted); flex: none; }
+.menu .menu-item:hover, .menu .menu-item:focus-visible { background: var(--panel); box-shadow: none; outline: none; }
+.menu .menu-item.menu-bad, .menu .menu-item.menu-bad svg { color: var(--bad); }
+.menu .menu-item[aria-disabled=true] { opacity: .5; cursor: default; }
+.menu-sep { height: 1px; margin: 4px 2px; background: var(--line); }
+.docmeta-flag { display: inline-flex; align-items: center; gap: .25rem; }
+.docpane .pagetitle .doc-actions { flex: none; }
+
+/* Summary by AI. */
+.sumcard { display: grid; gap: .6rem; margin-bottom: 1rem; }
+.sugg-tag { margin-left: .35rem; padding: .05rem .4rem; border-radius: 4px; background: var(--panel); color: var(--muted); font-size: .6875rem; font-weight: 600; vertical-align: middle; }
+.sumlist { margin: 0; padding-left: 1.2rem; display: grid; gap: .5rem; font-size: .875rem; line-height: 1.5; }
+.sumlist li > button { margin-left: .35rem; white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .paper .pagetext { padding: .25rem 1.1rem 1.5rem; font-size: .9375rem; }
+  .findbar .search { max-width: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .selpop, .menu { animation: fade-in 120ms ease; }
+  .gaprow.pending svg { animation: none; }
+}
