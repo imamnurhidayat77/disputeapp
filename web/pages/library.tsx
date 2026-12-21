@@ -2,7 +2,7 @@ import { areaTile } from "../areas";
 import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, Help, PageSkeleton, SkeletonRows } from "../ui";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, fileUrl, money, LIBS, fmtDate, label } from "../api";
+import { api, apiUpload, fileUrl, money, LIBS, fmtDate, label } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask, useTrash } from "../shared";
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
@@ -165,6 +165,7 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
   const one = files.length === 1 && !isZip(files[0]);
   const toast = useToast();
   const zip = useZipPassword();
+  const [sent, setSent] = useState(0);
   return (
     <>
     <Modal size="lg" title={`Import into ${LIBS[lib]}`} busy={!!busy} onClose={onClose}
@@ -173,7 +174,7 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
         const fd = new FormData(e.currentTarget); fd.append("library", lib);
         for (const f of files) fd.append("files", f);
         let note = "";
-        const ok = await run(async () => { note = importNote(await zip.send((pw) => { if (pw !== undefined) fd.set("password", pw); return api(`/cases/${kase.id}/documents`, { body: fd }); })); });
+        const ok = await run(async () => { note = importNote(await zip.send((pw) => { if (pw !== undefined) fd.set("password", pw); setSent(0); return apiUpload(`/cases/${kase.id}/documents`, fd, setSent); })); });
         if (ok) { toast(note); onDone(); onClose(); }
       }}
       footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length || bad.length > 0}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
@@ -185,7 +186,7 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
         <input type="file" multiple accept={ACCEPT[lib]} onChange={(e) => setFiles([...(e.target.files || [])])} />
       </label>
       <FileList files={files} problem={(f) => fileProblem(f, lib)} onRemove={(i) => setFiles(files.filter((_, j) => j !== i))} />
-      {busy && <UploadStatus n={files.length} />}
+      {busy && <UploadStatus n={files.length} sent={sent} />}
       <div className="grid2">
         {one && <label className="block">Title <span className="opt">optional</span><input name="title" placeholder={files[0].name.replace(/\.[^.]+$/, "")} /></label>}
         <label className="block">Document date <span className="opt">optional</span><DateInput name="doc_date" /></label>
@@ -306,8 +307,21 @@ function importNote(r: ImportResult) {
   return `Imported ${docs(r.ids.length)}.${left ? ` Skipped: ${left}.` : ""}`;
 }
 const plural = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
-function UploadStatus({ n }: { n: number }) {
-  return <p className="upload-status" role="status">Uploading {plural(n)} and reading {n === 1 ? "it" : "them"}. Large PDFs can take a minute: keep this window open.</p>;
+/** Two steps the person can see: the upload (with how far it is), then the server reading the files. */
+function UploadStatus({ n, sent }: { n: number; sent: number }) {
+  const pct = Math.round(sent * 100);
+  const reading = sent >= 1;
+  return (
+    <div className="upload-status">
+      <div className={`progress ${reading ? "busy" : ""}`} role="progressbar" aria-label={reading ? "Reading the files" : "Uploading"}
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={reading ? undefined : pct}>
+        <span style={{ width: reading ? "100%" : `${pct}%` }} />
+      </div>
+      <p role="status">{reading
+        ? <>Step 2 of 2: reading {plural(n)} (emails, PDFs and zips). Large files can take a minute: keep this window open.</>
+        : <>Step 1 of 2: uploading {plural(n)}… {pct}%</>}</p>
+    </div>
+  );
 }
 
 /** Drop any mix of files: each goes to the library it most likely belongs in; with AI on, the AI then checks the library, title, date and parties. */
@@ -320,6 +334,7 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
   const [over, dragOn] = useDragOver();
   const [fresh, setFresh] = useState<any[] | null>(null);
   const zip = useZipPassword();
+  const [sent, setSent] = useState(0);
   const bad = files.filter((x) => fileProblem(x.f));
   const pick = (list: FileList | null) => setFiles([...(list || [])].map((f) => ({ f, lib: guessLibrary(f) })));
   const submit = async () => {
@@ -327,7 +342,7 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
     const fd = new FormData();
     for (const x of files) { fd.append("files", x.f); fd.append("libraries", x.lib); }
     let r: ImportResult = { ids: [], skipped: [] };
-    if (!(await run(async () => { r = await zip.send((pw) => { if (pw !== undefined) fd.set("password", pw); return api(`/cases/${kase.id}/documents`, { body: fd }); }); }))) return;
+    if (!(await run(async () => { r = await zip.send((pw) => { if (pw !== undefined) fd.set("password", pw); setSent(0); return apiUpload(`/cases/${kase.id}/documents`, fd, setSent); }); }))) return;
     const ids = r.ids;
     toast(importNote(r));
     onDone();
@@ -361,7 +376,7 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
           </li>
         ))}
       </ul>}
-      {busy && <UploadStatus n={files.length} />}
+      {busy && <UploadStatus n={files.length} sent={sent} />}
     </Modal>
     {zip.modal}
     </>
