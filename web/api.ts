@@ -12,24 +12,48 @@ export async function api<T = any>(url: string, opts: { method?: string; body?: 
   if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status, code: j.code as string | undefined });
   return j;
 }
+// An upload that sends nothing for this long has stalled; the reading after it may take longer
+// (the proxy in front of the server gives up after about 100 seconds anyway).
+const STALL_MS = 60_000, READ_MS = 5 * 60_000;
+export const TOO_SLOW = "The server took too long to read the files. They may still have been imported: refresh the library before you try again (emails already in the case are skipped).";
+
+/** The message for a failed upload whose answer is not ours (a proxy page or no answer at all). */
+function uploadError(status: number): string {
+  if (status === 413) return "The server refused the upload as too large. Import fewer files at a time.";
+  if (status === 504 || status === 524) return TOO_SLOW;
+  if (status === 502 || status === 503 || status === 520 || status === 521 || status === 522 || status === 523) return `The server could not be reached (error ${status}). Wait a minute and try again.`;
+  return `The upload failed (error ${status}). Try again.`;
+}
+
 /**
  * Sends a form of files and reports how much of it has gone up (fetch cannot report upload progress).
- * onProgress gets 0..1 while the files are sent; at 1 the server is reading them. Errors match api().
+ * onProgress gets 0..1 while the files are sent; at 1 the server is reading them. Errors match api(),
+ * and a dropped connection, a stalled upload or a slow answer each get a message that says what to do.
  */
 export function apiUpload<T = any>(url: string, body: FormData, onProgress: (sent: number) => void): Promise<T> {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
+    let timer = 0, why = "";
+    const wait = (ms: number, msg: string) => { clearTimeout(timer); timer = window.setTimeout(() => { why = msg; x.abort(); }, ms); };
+    const fail = (msg: string, extra: object = {}) => { clearTimeout(timer); reject(Object.assign(new Error(msg), extra)); };
     x.open("POST", "/api" + url);
-    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
-    x.upload.onload = () => onProgress(1);
+    x.upload.onprogress = (e) => {
+      wait(STALL_MS, "The upload stopped making progress for a minute. Check the connection and try again.");
+      if (e.lengthComputable) onProgress(e.loaded / e.total);
+    };
+    x.upload.onload = () => { onProgress(1); wait(READ_MS, TOO_SLOW); };
     x.onload = () => {
-      let j: any = {};
-      try { j = JSON.parse(x.responseText); } catch { /* not JSON: use the status text */ }
+      clearTimeout(timer);
+      let j: any = null;
+      try { j = JSON.parse(x.responseText); } catch { /* not JSON: a proxy page */ }
       if (x.status === 401) window.dispatchEvent(new Event("signed-out"));
-      if (x.status >= 400) return reject(Object.assign(new Error(j.error || x.statusText || "The upload failed."), { status: x.status, code: j.code as string | undefined }));
+      if (x.status >= 400) return fail(j?.error || uploadError(x.status), { status: x.status, code: j?.code as string | undefined });
+      if (!j) return fail(uploadError(x.status));
       resolve(j);
     };
-    x.onerror = () => reject(new Error("The upload stopped. Check the connection and try again."));
+    x.onerror = () => fail("The upload stopped: the connection dropped. Check it and try again.");
+    x.onabort = () => fail(why || "The upload was stopped.");
+    wait(STALL_MS, "The upload did not start. Check the connection and try again.");
     x.send(body);
   });
 }
