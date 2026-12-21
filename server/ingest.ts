@@ -418,9 +418,10 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
     if (u.zipName) p.doc.zip_name = u.zipName;
     if (attachTo) Object.assign(p.doc, { thread_id: attachTo.thread_id, sender: attachTo.sender, doc_date: p.doc.doc_date ?? attachTo.doc_date, from_zip: attachTo.fromZip });
     if (p.doc.kind === "email" && !attachTo) {
-      const dup = seen.has(p.sha256) ? { deleted_at: null, title: "" } : get("SELECT title, deleted_at FROM documents WHERE case_id=? AND sha256=? AND kind='email' AND parent_id IS NULL ORDER BY deleted_at IS NOT NULL LIMIT 1", c.caseId, p.sha256);
+      // An email deleted forever (its file removed) no longer counts, so it can be imported again.
+      const dup = seen.has(p.sha256) ? { deleted_at: null, title: "" } : get("SELECT title, deleted_at FROM documents WHERE case_id=? AND sha256=? AND kind='email' AND parent_id IS NULL AND NOT (deleted_at IS NOT NULL AND file_path IS NULL) ORDER BY deleted_at IS NOT NULL LIMIT 1", c.caseId, p.sha256);
       if (dup) {
-        skipped.push({ name: u.name, reason: seen.has(p.sha256) ? "a copy of another email in this import" : dup.deleted_at ? `already in this case, in the Trash ("${dup.title}")` : `already in this case ("${dup.title}")` });
+        skipped.push({ name: u.name, reason: seen.has(p.sha256) ? "a copy of another email in this import" : dup.deleted_at ? `already in this case, in the Trash ("${dup.title}"): restore it from the Trash, or delete it forever there and import it again` : `already in this case ("${dup.title}")` });
         continue;
       }
       seen.add(p.sha256);
