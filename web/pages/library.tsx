@@ -8,7 +8,7 @@ import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
 import { flowText } from "../flowText";
-import { Star, X, External, Upload, ArrowLeft, Plus, Alert } from "../icons";
+import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip } from "../icons";
 
 const LEAD: Record<string, string> = {
   correspondence: "Emails, letters and messages between the parties. Email attachments are imported with their message.",
@@ -29,6 +29,19 @@ function withAttachmentsAfterEmails<T extends { id: number; parent_id?: number |
   const ids = new Set(rows.map((r) => r.id));
   const kids = (id: number) => rows.filter((r) => r.parent_id === id);
   return rows.filter((r) => !r.parent_id || !ids.has(r.parent_id)).flatMap((r) => [r, ...kids(r.id)]);
+}
+
+/** "Name <a@b>, C <c@d>" → the first name (or address), "+N" for the rest; the full list is in the tooltip and for screen readers. */
+function People({ list }: { list?: string | null }) {
+  if (!list) return <span className="muted">—</span>;
+  const people = [...list.matchAll(/"?([^"<>,;]*?)"?\s*<([^>]+)>|([^\s,;<>"]+@[^\s,;<>"]+)/g)].map((m) => (m[1] || "").trim() || m[2] || m[3]);
+  if (!people.length) return <>{list}</>;
+  return (
+    <span title={list}>
+      <span aria-hidden="true">{people[0]}{people.length > 1 && <span className="muted"> +{people.length - 1}</span>}</span>
+      <span className="sr-only">{list}</span>
+    </span>
+  );
 }
 
 export function Library() {
@@ -60,7 +73,9 @@ export function Library() {
   const missing = (docs || []).filter(missingDetails);
   const rows = withAttachmentsAfterEmails(docs || []);
   // Point at an email or file of its own first; an attachment only when nothing else is left.
-  const noEvidence = rows.find((d) => !d.evidence_count && !d.parent_id) ?? rows.find((d) => !d.evidence_count);
+  // Only a document with text to select can become evidence; an email or a file of its own comes before an attachment.
+  const noEvidence = rows.find((d) => d.has_text && !d.evidence_count && !d.parent_id) ?? rows.find((d) => d.has_text && !d.evidence_count);
+  const listed = new Set(rows.map((d) => d.id));
   return (
     <div className="pad">
       <PageHead icon={areaTile(lib!)} title={LIBS[lib]} lead={LEAD[lib]}>
@@ -105,21 +120,22 @@ export function Library() {
         <table className="tbl">
           <thead><tr><th>Document</th><th>Date</th><th>{lib === "correspondence" ? "From / to" : "Parties"}</th><th>Version</th><th>Review</th><th className="num">Evidence</th><th>Claims</th></tr></thead>
           <tbody>
-            {docs && rows.map((d) => (
-              <tr key={d.id} className="clickrow" onClick={(e) => { if (!(e.target as HTMLElement).closest("a")) nav(`/cases/${kase.id}/documents/${d.id}`); }}>
+            {docs && rows.map((d) => { const nested = !!d.parent_id && listed.has(d.parent_id); return (
+              <tr key={d.id} className={`clickrow${nested ? " attrow" : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest("a")) nav(`/cases/${kase.id}/documents/${d.id}`); }}>
                 <td>
                   {d.important ? <Star filled className="star inline-star" aria-label="Important" /> : null}
+                  {nested && <Paperclip size={14} className="attclip" aria-label="Attachment" />}
                   <Link className="strong" to={`/cases/${kase.id}/documents/${d.id}`}>{shortTitle(d)}</Link>
-                  <div className="muted small">{d.parent_id ? <>Attached to {d.parent_title || "an email"} · </> : ""}<span className="kind">{label(d.kind)}</span>{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
+                  <div className="muted small">{d.parent_id && !nested ? <>Attached to {d.parent_title || "an email"} · </> : ""}<span className="kind">{label(d.kind)}</span>{d.attachment_count > 0 && <> · <Paperclip size={12} aria-hidden="true" /> {d.attachment_count} {d.attachment_count === 1 ? "attachment" : "attachments"}</>}{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
                 </td>
                 <td className="nowrap">{fmtDate(d.doc_date) || <span className="muted">—</span>}</td>
-                <td className="small">{lib === "correspondence" ? <>{d.sender}<div className="muted">{d.recipients}</div></> : d.parties.join(", ") || <span className="muted">—</span>}</td>
+                <td className="small">{lib === "correspondence" ? <><People list={d.sender} />{!nested && <div className="muted"><People list={d.recipients} /></div>}</> : d.parties.join(", ") || <span className="muted">—</span>}</td>
                 <td className="small">{d.version_label}</td>
                 <td><span className={`badge ${d.review_status}`}>{label(d.review_status)}</span></td>
                 <td className="num">{d.evidence_count || <span className="muted">—</span>}</td>
                 <td className="small nowrap">{d.claim_refs ? String(d.claim_refs).split(",").join(", ") : <span className="muted">—</span>}</td>
               </tr>
-            ))}
+            ); })}
             {docs && !docs.length && <tr><td colSpan={7} className="muted">No documents match these filters. <button className="link" onClick={() => setF({})}>Clear filters</button></td></tr>}
             {!docs && !loadErr && <SkeletonRows cols={7} />}
           </tbody>

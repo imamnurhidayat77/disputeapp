@@ -359,6 +359,10 @@ app.get("/api/cases/:cid/documents", (req: Req, res) => {
   const rows = all(`SELECT d.id, d.library, d.title, d.kind, d.version_no, d.version_label, d.version_group, d.parent_id, d.doc_date, d.parties, d.sender, d.recipients, d.subject, d.thread_id,
       d.important, d.review_status, d.created_at,
       (SELECT p.title FROM documents p WHERE p.id=d.parent_id AND p.deleted_at IS NULL) parent_title,
+      (SELECT COUNT(*) FROM documents a WHERE a.parent_id=d.id AND a.deleted_at IS NULL) attachment_count,
+      -- Text a person can select (not an image, a table, or a file kept as the original only).
+      (d.kind NOT IN ('image', 'csv') AND EXISTS (SELECT 1 FROM json_each(d.pages) pg
+        WHERE json_extract(pg.value, '$.label') IS NOT 'Original file only' AND length(trim(COALESCE(json_extract(pg.value, '$.text'), ''))) > 0)) has_text,
       (SELECT COUNT(*) FROM evidence e WHERE e.document_id=d.id AND e.deleted_at IS NULL) evidence_count,
       (SELECT GROUP_CONCAT(DISTINCT c.ref) FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id JOIN claims c ON c.id=l.claim_id WHERE e.document_id=d.id AND e.deleted_at IS NULL AND c.deleted_at IS NULL) claim_refs
     FROM documents d WHERE ${where.join(" AND ")} ORDER BY COALESCE(d.doc_date, d.created_at) DESC, d.id DESC`, ...p);
