@@ -18,7 +18,7 @@ const LEAD: Record<string, string> = {
   financial: "Invoices, statements and spreadsheets of amounts (CSV). The rows of a CSV file are what Financial scenarios add up.",
 };
 const ACCEPT: Record<string, string> = {
-  correspondence: ".eml,.msg,.pdf,.txt", contracts: ".pdf,.txt", legal: ".pdf,.txt", reports: ".pdf,.txt,.png,.jpg,.jpeg", financial: ".csv,.pdf,.txt",
+  correspondence: ".eml,.msg,.pdf,.txt,.zip", contracts: ".pdf,.txt,.zip", legal: ".pdf,.txt,.zip", reports: ".pdf,.txt,.png,.jpg,.jpeg,.zip", financial: ".csv,.pdf,.txt,.zip",
 };
 
 // Attachments imported before titles became the bare file name carry " (attachment to: <subject>)".
@@ -37,7 +37,7 @@ function People({ list }: { list?: string | null }) {
   const people = [...list.matchAll(/"?([^"<>,;]*?)"?\s*<([^>]+)>|([^\s,;<>"]+@[^\s,;<>"]+)/g)].map((m) => (m[1] || "").trim() || m[2] || m[3]);
   if (!people.length) return <>{list}</>;
   return (
-    <span title={list}>
+    <span className="people" title={list}>
       <span aria-hidden="true">{people[0]}{people.length > 1 && <span className="muted"> +{people.length - 1}</span>}</span>
       <span className="sr-only">{list}</span>
     </span>
@@ -162,16 +162,18 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
   const [files, setFiles] = useState<File[]>(initial || []);
   const [over, dragOn] = useDragOver();
   const bad = files.filter((f) => fileProblem(f, lib));
-  const one = files.length === 1;
+  const one = files.length === 1 && !isZip(files[0]);
   const toast = useToast();
+  const zip = useZipPassword();
   return (
+    <>
     <Modal size="lg" title={`Import into ${LIBS[lib]}`} busy={!!busy} onClose={onClose}
-      description={<>Accepted: {ACCEPT[lib].replaceAll(",", ", ")}.{lib === "financial" && " CSV columns: date, reference, description, category, amount."} Up to 50 MB per file.</>}
+      description={<>Accepted: {ACCEPT[lib].replaceAll(",", ", ")}. A .zip is opened and each file in it is imported.{lib === "financial" && " CSV columns: date, reference, description, category, amount."} Up to 50 MB per file.</>}
       onSubmit={async (e) => {
         const fd = new FormData(e.currentTarget); fd.append("library", lib);
         for (const f of files) fd.append("files", f);
         let note = "";
-        const ok = await run(async () => { note = importNote(await api(`/cases/${kase.id}/documents`, { body: fd })); });
+        const ok = await run(async () => { note = importNote(await zip.send((pw) => { if (pw !== undefined) fd.set("password", pw); return api(`/cases/${kase.id}/documents`, { body: fd }); })); });
         if (ok) { toast(note); onDone(); onClose(); }
       }}
       footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length || bad.length > 0}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
@@ -195,6 +197,70 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
           </select></label>}
         {one && docs.length > 0 && <label className="block">Version label <span className="opt">optional</span><input name="version_label" placeholder="e.g. Amendment 1" /></label>}
       </div>
+    </Modal>
+    {zip.modal}
+    </>
+  );
+}
+
+/** A .zip attached to an email: unpack it once, and its files become attachments of the same email. */
+function UnpackZip({ doc, write, onDone }: { doc: any; write: boolean; onDone: () => void }) {
+  const { busy, err, run } = useAction();
+  const toast = useToast();
+  const zip = useZipPassword();
+  if (doc.zip.unpacked) return <p className="muted small">This zip is unpacked: its files are listed with the email's attachments.</p>;
+  if (!write) return null;
+  const unpack = () => run(async () => {
+    const r: ImportResult = await zip.send((password) => api(`/documents/${doc.id}/unpack`, { body: { password } }));
+    toast(importNote(r).replace(/^Imported/, "Unpacked"));
+    onDone();
+  });
+  return (
+    <>
+      <div className="notice small row between gap wrap">
+        <span>This is a zip file. Unpack it to add each file inside as an attachment of the same email.</span>
+        <Button size="sm" variant="secondary" loading={busy} onClick={unpack}>{busy ? "Unpacking…" : "Unpack zip"}</Button>
+      </div>
+      <ErrorBox msg={err} />
+      {zip.modal}
+    </>
+  );
+}
+
+const isZip = (f: File) => /\.zip$/i.test(f.name);
+
+/**
+ * Sends a request that may open a password-protected zip. When the server says the zip needs its
+ * password (or the one given is wrong), asks for it in a small modal and sends again. The password
+ * lives only in this call: it is not kept in state after the request, stored or sent anywhere else.
+ */
+function useZipPassword() {
+  const [ask, setAsk] = useState<{ msg: string; wrong: boolean; answer: (pw: string | null) => void } | null>(null);
+  const send = async <T,>(fn: (pw?: string) => Promise<T>): Promise<T> => {
+    let pw: string | undefined;
+    for (;;) {
+      try { return await fn(pw); } catch (e: any) {
+        if (e.code !== "zip_password" && e.code !== "zip_password_wrong") throw e;
+        const got = await new Promise<string | null>((answer) => setAsk({ msg: e.message, wrong: e.code === "zip_password_wrong", answer }));
+        setAsk(null);
+        if (got === null) throw new Error("Nothing was imported: the zip needs its password.");
+        pw = got;
+      }
+    }
+  };
+  const modal = ask && <ZipPasswordModal key={ask.msg + ask.wrong} msg={ask.msg} wrong={ask.wrong} onAnswer={ask.answer} />;
+  return { send, modal };
+}
+
+function ZipPasswordModal({ msg, wrong, onAnswer }: { msg: string; wrong: boolean; onAnswer: (pw: string | null) => void }) {
+  const [pw, setPw] = useState("");
+  return (
+    <Modal size="sm" title="Zip password" onClose={() => onAnswer(null)}
+      description={wrong ? undefined : <>{msg} Type it to open the zip. It is used once and not saved.</>}
+      onSubmit={() => onAnswer(pw)}
+      footer={<><Button type="button" variant="secondary" onClick={() => onAnswer(null)}>Cancel</Button><Button disabled={!pw}>Open zip</Button></>}>
+      {wrong && <div className="error" role="alert">{msg}</div>}
+      <label className="block">Password<input type="password" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
     </Modal>
   );
 }
@@ -221,7 +287,7 @@ function useDragOver() {
 }
 
 // Kept in step with IMPORTABLE in server/index.ts and the upload limit there.
-export const OK_EXT = /\.(eml|msg|pdf|txt|csv|png|jpe?g)$/i;
+export const OK_EXT = /\.(eml|msg|pdf|txt|csv|png|jpe?g|zip)$/i;
 const MAX_MB = 50;
 const extRe = (accept: string) => new RegExp(`(${accept.split(",").map((e) => "\\" + e).join("|")})$`, "i");
 /** Why a file cannot be imported, in words for the user, or null when it can. */
@@ -253,6 +319,7 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
   const [files, setFiles] = useState<{ f: File; lib: string }[]>(() => (initial || []).map((f) => ({ f, lib: guessLibrary(f) })));
   const [over, dragOn] = useDragOver();
   const [fresh, setFresh] = useState<any[] | null>(null);
+  const zip = useZipPassword();
   const bad = files.filter((x) => fileProblem(x.f));
   const pick = (list: FileList | null) => setFiles([...(list || [])].map((f) => ({ f, lib: guessLibrary(f) })));
   const submit = async () => {
@@ -260,7 +327,7 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
     const fd = new FormData();
     for (const x of files) { fd.append("files", x.f); fd.append("libraries", x.lib); }
     let r: ImportResult = { ids: [], skipped: [] };
-    if (!(await run(async () => { r = await api(`/cases/${kase.id}/documents`, { body: fd }); }))) return;
+    if (!(await run(async () => { r = await zip.send((pw) => { if (pw !== undefined) fd.set("password", pw); return api(`/cases/${kase.id}/documents`, { body: fd }); }); }))) return;
     const ids = r.ids;
     toast(importNote(r));
     onDone();
@@ -269,8 +336,9 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
   };
   if (fresh) return <LibraryDetailsAi fresh docs={fresh} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;
   return (
+    <>
     <Modal size="lg" title="Add documents" busy={!!busy} onClose={onClose}
-      description={<>Drop everything you have: emails (.eml, or drag them straight out of Outlook), contracts and letters (PDF or text), reports and photos, and the ledger (CSV). Up to 50 MB per file.{ai && " After import the AI checks where each belongs and fills in the title, date and parties; you confirm."}</>}
+      description={<>Drop everything you have: emails (.eml, or drag them straight out of Outlook), contracts and letters (PDF or text), reports and photos, the ledger (CSV), or a .zip of them (its files go to the library you choose for it). Up to 50 MB per file.{ai && " After import the AI checks where each belongs and fills in the title, date and parties; you confirm."}</>}
       onSubmit={(e) => { e.preventDefault(); submit(); }}
       footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length || bad.length > 0}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
       <ErrorBox msg={err} />
@@ -278,7 +346,7 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
         <Upload size={20} />
         <span className="dz-main">{files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} selected` : "Choose files or drop them here"}</span>
         <span className="dz-sub">{files.length ? "Click to choose again" : "Any mix of files at once."}</span>
-        <input type="file" multiple accept=".eml,.msg,.pdf,.txt,.csv,.png,.jpg,.jpeg" onChange={(e) => pick(e.target.files)} />
+        <input type="file" multiple accept=".eml,.msg,.pdf,.txt,.csv,.png,.jpg,.jpeg,.zip" onChange={(e) => pick(e.target.files)} />
       </label>
       {files.length > 0 && <ul className="droplist">
         {files.map((x, i) => (
@@ -295,6 +363,8 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
       </ul>}
       {busy && <UploadStatus n={files.length} />}
     </Modal>
+    {zip.modal}
+    </>
   );
 }
 
@@ -486,6 +556,7 @@ export function DocumentView() {
           {doc.thread.length > 1 && <><dt>Email thread</dt><dd className="stack">{doc.thread.map((t: any) => t.id === doc.id ? <span key={t.id} className="cur">{t.title} (this message)</span> : <Link key={t.id} to={`/cases/${kase.id}/documents/${t.id}`}>{t.title}</Link>)}</dd></>}
           {doc.attachments.length > 0 && <><dt>Attachments</dt><dd className="stack">{doc.attachments.map((a: any) => <Link key={a.id} to={`/cases/${kase.id}/documents/${a.id}`}>{shortTitle({ ...a, parent_id: doc.id })}</Link>)}</dd></>}
         </dl>}
+        {doc.zip && <UnpackZip doc={doc} write={write} onDone={() => { reload(); reloadCase(); }} />}
 
         {aiOpen === "details" && <DocDetailsAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
         {aiOpen === "rows" && <CategoriesAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}

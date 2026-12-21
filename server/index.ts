@@ -5,7 +5,8 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
-import { ingestFile, ingestFiles, clauseAt, docPages, type Library } from "./ingest.ts";
+import { ingestFile, ingestFiles, clauseAt, docPages, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
+import { unzip, looksLikeZip } from "./unzip.ts";
 import { runScenario } from "./finance.ts";
 import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
@@ -13,7 +14,7 @@ import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, ga
 import { issuePack } from "./pack.ts";
 import { caseTodo } from "./todo.ts";
 import { trashDocument, trashEvidence, trashClaim, trashScenario, trashCase, listTrash, restore, purge, trashCaseOf } from "./trash.ts";
-import { sendBlob, displayName } from "./storage.ts";
+import { sendBlob, displayName, localPath } from "./storage.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
   passwordProblem, DUMMY_HASH, needsRehash, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
 
@@ -27,7 +28,14 @@ app.use((req, _res, next) => {
 });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 // The file types the import reads. Kept in step with OK_EXT in web/pages/library.tsx.
-const IMPORTABLE = /\.(eml|msg|pdf|txt|csv|png|jpe?g)$/i;
+const IMPORTABLE = /\.(eml|msg|pdf|txt|csv|png|jpe?g|zip)$/i;
+const isZipName = (name: string) => /\.zip$/i.test(name);
+/** A zip password from a form: used for this request only, never stored, logged or audited. */
+function zipPassword(v: unknown): string | undefined {
+  if (v === undefined || v === "") return undefined;
+  if (typeof v !== "string" || v.length > 1000) fail(400, "The zip password is not valid.");
+  return v as string;
+}
 
 import { fail } from "./errors.ts";
 import { text, oneOf, num, idsInCase, bodyIsSane } from "./validate.ts";
@@ -382,13 +390,58 @@ app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, re
   if (req.body.version_of && caseOf.document(req.body.version_of) !== cid(req)) fail(400, "The earlier version is not a document in this case.");
   // Check every file's type before reading any; ingestFiles then reads them all before storing anything.
   const refused = files.find((f) => !IMPORTABLE.test(f.originalname));
-  if (refused) fail(400, `${refused.originalname} cannot be imported. Use emails (.eml or Outlook .msg), PDF, text, CSV, or JPG/PNG images.`);
-  const { ids, skipped } = await ingestFiles({ caseId: cid(req), library: libs[0], userId: req.user.id, title: files.length === 1 ? req.body.title || undefined : undefined,
+  if (refused) fail(400, `${refused.originalname} cannot be imported. Use emails (.eml or Outlook .msg), PDF, text, CSV, JPG/PNG images, or a .zip of them.`);
+  const hasZip = files.some((f) => isZipName(f.originalname));
+  if (hasZip && req.body.version_of) fail(400, "A zip cannot be a new version of a document. Import the file itself.");
+  const password = zipPassword(req.body.password);
+  req.body.password = undefined;
+  // A zip is opened here and each file in it goes through the same import as a file chosen on its own.
+  const uploads: Upload[] = [];
+  const unzipped: Skipped[] = [];
+  const zips: { name: string; files: number; attached?: boolean }[] = [];
+  for (const [i, f] of files.entries()) {
+    if (!isZipName(f.originalname)) { uploads.push({ name: f.originalname, buf: f.buffer, mime: f.mimetype, library: libs[i] }); continue; }
+    const types = LIBRARY_TYPES[libs[i]];
+    const z = await unzip(f.originalname, f.buffer, { password, reject: (n) =>
+      isZipName(n) ? "a zip inside a zip, which is not opened" : types.includes(path.extname(n).toLowerCase()) ? null : `not a file type this library takes (${types.join(", ")})` });
+    zips.push({ name: f.originalname, files: z.files.length });
+    unzipped.push(...z.skipped.map((s) => ({ name: `${s.name} (in ${f.originalname})`, reason: s.reason })));
+    uploads.push(...z.files.map((x) => ({ name: x.name, buf: x.buf, mime: mimeFor(x.name), library: libs[i], fromZip: true })));
+  }
+  const r = uploads.length ? await ingestFiles({ caseId: cid(req), library: libs[0], userId: req.user.id, title: files.length === 1 && !hasZip ? req.body.title || undefined : undefined,
     versionOf: req.body.version_of ? Number(req.body.version_of) : null, versionLabel: req.body.version_label || undefined, docDate: req.body.doc_date || undefined,
     parties: req.body.parties ? String(req.body.parties).split(",").map((s) => s.trim()).filter(Boolean) : undefined },
-    files.map((f, i) => ({ name: f.originalname, buf: f.buffer, mime: f.mimetype, library: libs[i] })));
-  if (ids.length) audit(cid(req), req.user.id, "document.import", { ids, skipped: skipped.length ? skipped.map((x) => x.name) : undefined });
+    uploads) : { ids: [], skipped: [], unpacked: [] };
+  const ids = r.ids, skipped = [...unzipped, ...r.skipped];
+  // Zip attachments of the imported emails that were unpacked on import, alongside the zips dropped here.
+  zips.push(...r.unpacked.map((u) => ({ name: u.name, files: u.files, attached: true })));
+  if (ids.length || zips.length) audit(cid(req), req.user.id, "document.import", { ids, skipped: skipped.length ? skipped.map((x) => x.name) : undefined, zips: zips.length ? zips : undefined });
   res.json({ ids, skipped });
+});
+
+// Unpacks a zip attached to an email: its files become attachments of the same email.
+app.post("/api/documents/:id/unpack", async (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  const password = zipPassword(req.body?.password);
+  if (req.body) req.body.password = undefined;
+  const d = get("SELECT id, title, library, parent_id, file_path, from_zip FROM documents WHERE id=?", req.params.id);
+  const email = d.parent_id ? get("SELECT id, kind, thread_id, sender, doc_date FROM documents WHERE id=? AND deleted_at IS NULL", d.parent_id) : null;
+  const name = String(d.title).replace(/ \(attachment to: [^]*\)$/, "");
+  if (!email || email.kind !== "email" || !isZipName(name)) fail(400, "Only a .zip attached to an email can be unpacked here. Import other zips from a library.");
+  if (d.from_zip) fail(400, "This zip came out of another zip, so it is not opened.");
+  if (get("SELECT 1 FROM documents WHERE from_zip=? AND deleted_at IS NULL", d.id)) fail(400, "This zip has already been unpacked: its files are in the email's attachments.");
+  const file = d.file_path ? await localPath(d.file_path) : null;
+  if (!file) fail(404, "The stored file is missing.");
+  const buf = fs.readFileSync(file!);
+  if (!looksLikeZip(buf)) fail(400, `${name} is not a zip file that can be opened.`);
+  const z = await unzip(name, buf, { password, reject: () => null });
+  const r = z.files.length ? await ingestFiles({ caseId: c, library: d.library, userId: req.user.id },
+    z.files.map((x) => ({ name: x.name, buf: x.buf, mime: mimeFor(x.name), library: d.library })),
+    { id: email.id, thread_id: email.thread_id, sender: email.sender, doc_date: email.doc_date, fromZip: d.id }) : { ids: [], skipped: [] };
+  const skipped = [...z.skipped, ...r.skipped];
+  if (!r.ids.length) fail(400, `${name} has no files that can be added${skipped.length ? ` (${skipped.map((s) => `${s.name}: ${s.reason}`).join("; ")})` : ""}.`);
+  audit(c, req.user.id, "document.unpack", { document: d.id, zip: name, files: r.ids.length, ids: r.ids, skipped: skipped.length ? skipped.map((x) => x.name) : undefined });
+  res.json({ ids: r.ids, skipped });
 });
 
 // Suggests passages in a document that bear on a claim. Nothing is saved: the user reviews each one and saves it as evidence.
@@ -431,6 +484,9 @@ app.get("/api/documents/:id", (req: Req, res) => {
     thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? AND parent_id IS NULL AND deleted_at IS NULL ORDER BY doc_date, id", d.case_id, d.thread_id) : [],
     attachments: all("SELECT id, title, kind FROM documents WHERE parent_id=? AND deleted_at IS NULL", d.id),
     parent: d.parent_id ? get("SELECT id, title FROM documents WHERE id=? AND deleted_at IS NULL", d.parent_id) ?? null : null,
+    // A .zip attached to an email (not one that came out of another zip) can be unpacked once.
+    zip: d.parent_id && !d.from_zip && /\.zip$/i.test(String(d.title).replace(/ \(attachment to: [^]*\)$/, ""))
+      ? { unpacked: !!get("SELECT 1 FROM documents WHERE from_zip=? AND deleted_at IS NULL", d.id) } : null,
     transactions: d.kind === "csv" ? all("SELECT * FROM transactions WHERE document_id=? ORDER BY row_no", d.id) : [],
   });
 });
@@ -1055,7 +1111,7 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
   if (status === 400 && /constraint failed/i.test(String(err.message)) && !(err instanceof HttpError)) return res.status(400).json({ error: "One of the values is not allowed. Check the form and try again." });
   if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "A file is larger than 50 MB. Split it or save a smaller copy, then try again." });
   const known = err instanceof HttpError || err instanceof multer.MulterError || (status < 500 && err.expose);
-  res.status(status).json({ error: known ? err.message : "Something went wrong on the server. Try again, and tell an administrator if it keeps happening." });
+  res.status(status).json({ error: known ? err.message : "Something went wrong on the server. Try again, and tell an administrator if it keeps happening.", code: err instanceof HttpError ? err.code : undefined });
 });
 
 const dist = path.resolve(here, "../dist");
