@@ -9,6 +9,9 @@ const STARTS_BLOCK = /^\s*(\d+(\.\d+)+\.?\s|\d+[.)]\s|\([a-z]{1,2}\)\s|\([ivxlc]
 const HEADING = /^\s*(\d+|Schedule\s+\d+|Part\s+\w+)\s+[A-Z]/;
 const startsBlock = (line: string) => STARTS_BLOCK.test(line) || (HEADING.test(line) && line.trim().length <= 40);
 const ALL_CAPS = /^[^a-z]*[A-Z][^a-z]*$/;
+// A table row keeps its own line: a wide gap before a number ("Cash      1,273,536.00"), or two or more wide gaps.
+// One gap before words is a clause number and its text ("13.3      Independent trustees: …"), which still flows.
+const tableRow = (line: string) => /\S {3,}[-$(]?\d/.test(line) || (line.trim().match(/ {3,}/g) || []).length >= 2;
 
 export function flowText(text: string): string {
   const lines = text.split("\n");
@@ -23,6 +26,7 @@ export function flowText(text: string): string {
     const soft = cur.trim() !== "" && next.trim() !== ""
       && cur.length >= longest * 0.6
       && !ALL_CAPS.test(cur)
+      && !tableRow(cur) && !tableRow(next)
       && !startsBlock(next);
     if (soft) out[pos] = " ";
     pos += 1;

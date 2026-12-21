@@ -25,11 +25,31 @@ async function storeFile(caseId: number, name: string, buf: Buffer) {
   return key;
 }
 
+// A line that is only an amount, number or percentage ("1,273,536.00", "- 204,481.00", "70%").
+const NUMBER_LINE = /^[\s$(-]*\d[\d,.]*%?\)?[\s-]*$/;
+/** A page laid out as a table: plain extraction lists its labels and its amounts apart, in separate runs of lines. */
+export function tableLike(text: string) {
+  const lines = text.split("\n").filter((l) => l.trim());
+  const numbers = lines.filter((l) => NUMBER_LINE.test(l)).length;
+  return numbers >= 6 && numbers / lines.length >= 0.25;
+}
+
 export function pdfPages(file: string): Page[] {
-  const out = execFileSync("pdftotext", ["-enc", "UTF-8", file, "-"], { maxBuffer: 64 * 1024 * 1024 }).toString("utf8");
-  const parts = out.split("\f");
-  if (parts.length && parts[parts.length - 1].trim() === "") parts.pop();
-  return parts.map((t, i) => ({ n: i + 1, label: `Page ${i + 1}`, text: t.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trimEnd() }));
+  const read = (layout: boolean) => {
+    const out = execFileSync("pdftotext", [...(layout ? ["-layout"] : []), "-enc", "UTF-8", file, "-"], { maxBuffer: 64 * 1024 * 1024 }).toString("utf8");
+    const parts = out.split("\f");
+    if (parts.length && parts[parts.length - 1].trim() === "") parts.pop();
+    return parts.map((t) => t.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trimEnd());
+  };
+  const plain = read(false);
+  // Tables: the layout mode keeps each label on the row of its amounts. Only for those pages: on ordinary text it
+  // would interleave columns and pad lines with spaces.
+  let layout: string[] | null = null;
+  if (plain.some(tableLike)) { try { layout = read(true); } catch { layout = null; } }
+  return plain.map((t, i) => {
+    const text = layout && layout.length === plain.length && tableLike(t) && layout[i].trim() ? layout[i] : t;
+    return { n: i + 1, label: `Page ${i + 1}`, text };
+  });
 }
 
 /** Find the clause number governing a character offset on a page (scans back across earlier pages). */
