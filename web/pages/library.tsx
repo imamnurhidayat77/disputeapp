@@ -8,7 +8,7 @@ import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
 import { flowText } from "../flowText";
-import { Star, X, External, Upload, ArrowLeft, Plus, Alert } from "../icons";
+import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip } from "../icons";
 
 const LEAD: Record<string, string> = {
   correspondence: "Emails, letters and messages between the parties. Email attachments are imported with their message.",
@@ -20,6 +20,29 @@ const LEAD: Record<string, string> = {
 const ACCEPT: Record<string, string> = {
   correspondence: ".eml,.msg,.pdf,.txt", contracts: ".pdf,.txt", legal: ".pdf,.txt", reports: ".pdf,.txt,.png,.jpg,.jpeg", financial: ".csv,.pdf,.txt",
 };
+
+// Attachments imported before titles became the bare file name carry " (attachment to: <subject>)".
+// The page shows the link to the email instead, so the suffix is hidden here; the stored title is not changed.
+const shortTitle = (d: { title: string; parent_id?: number | null }) => (d.parent_id ? d.title.replace(/ \(attachment to: [^]*\)$/, "") : d.title);
+/** Each attachment right after its email (when the email is in the list), so the two read as one item. */
+function withAttachmentsAfterEmails<T extends { id: number; parent_id?: number | null }>(rows: T[]): T[] {
+  const ids = new Set(rows.map((r) => r.id));
+  const kids = (id: number) => rows.filter((r) => r.parent_id === id);
+  return rows.filter((r) => !r.parent_id || !ids.has(r.parent_id)).flatMap((r) => [r, ...kids(r.id)]);
+}
+
+/** "Name <a@b>, C <c@d>" → the first name (or address), "+N" for the rest; the full list is in the tooltip and for screen readers. */
+function People({ list }: { list?: string | null }) {
+  if (!list) return <span className="muted">—</span>;
+  const people = [...list.matchAll(/"?([^"<>,;]*?)"?\s*<([^>]+)>|([^\s,;<>"]+@[^\s,;<>"]+)/g)].map((m) => (m[1] || "").trim() || m[2] || m[3]);
+  if (!people.length) return <>{list}</>;
+  return (
+    <span title={list}>
+      <span aria-hidden="true">{people[0]}{people.length > 1 && <span className="muted"> +{people.length - 1}</span>}</span>
+      <span className="sr-only">{list}</span>
+    </span>
+  );
+}
 
 export function Library() {
   const { lib = "correspondence" } = useParams();
@@ -48,7 +71,11 @@ export function Library() {
   const [moreOpen, setMoreOpen] = useState(false);
   const extra = ["from", "to", "party", "status", "claim", "important"].filter((k) => f[k]).length;
   const missing = (docs || []).filter(missingDetails);
-  const noEvidence = (docs || []).find((d) => !d.evidence_count);
+  const rows = withAttachmentsAfterEmails(docs || []);
+  // Point at an email or file of its own first; an attachment only when nothing else is left.
+  // Only a document with text to select can become evidence; an email or a file of its own comes before an attachment.
+  const noEvidence = rows.find((d) => d.has_text && !d.evidence_count && !d.parent_id) ?? rows.find((d) => d.has_text && !d.evidence_count);
+  const listed = new Set(rows.map((d) => d.id));
   return (
     <div className="pad">
       <PageHead icon={areaTile(lib!)} title={LIBS[lib]} lead={LEAD[lib]}>
@@ -93,21 +120,22 @@ export function Library() {
         <table className="tbl">
           <thead><tr><th>Document</th><th>Date</th><th>{lib === "correspondence" ? "From / to" : "Parties"}</th><th>Version</th><th>Review</th><th className="num">Evidence</th><th>Claims</th></tr></thead>
           <tbody>
-            {docs?.map((d) => (
-              <tr key={d.id} className="clickrow" onClick={(e) => { if (!(e.target as HTMLElement).closest("a")) nav(`/cases/${kase.id}/documents/${d.id}`); }}>
+            {docs && rows.map((d) => { const nested = !!d.parent_id && listed.has(d.parent_id); return (
+              <tr key={d.id} className={`clickrow${nested ? " attrow" : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest("a")) nav(`/cases/${kase.id}/documents/${d.id}`); }}>
                 <td>
                   {d.important ? <Star filled className="star inline-star" aria-label="Important" /> : null}
-                  <Link className="strong" to={`/cases/${kase.id}/documents/${d.id}`}>{d.title}</Link>
-                  <div className="muted small">{d.parent_id ? <>Attached to {d.parent_title || "an email"} · </> : ""}<span className="kind">{label(d.kind)}</span>{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
+                  {nested && <Paperclip size={14} className="attclip" aria-label="Attachment" />}
+                  <Link className="strong" to={`/cases/${kase.id}/documents/${d.id}`}>{shortTitle(d)}</Link>
+                  <div className="muted small">{d.parent_id && !nested ? <>Attached to {d.parent_title || "an email"} · </> : ""}<span className="kind">{label(d.kind)}</span>{d.attachment_count > 0 && <> · <Paperclip size={12} aria-hidden="true" /> {d.attachment_count} {d.attachment_count === 1 ? "attachment" : "attachments"}</>}{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
                 </td>
                 <td className="nowrap">{fmtDate(d.doc_date) || <span className="muted">—</span>}</td>
-                <td className="small">{lib === "correspondence" ? <>{d.sender}<div className="muted">{d.recipients}</div></> : d.parties.join(", ") || <span className="muted">—</span>}</td>
+                <td className="small">{lib === "correspondence" ? <><People list={d.sender} />{!nested && <div className="muted"><People list={d.recipients} /></div>}</> : d.parties.join(", ") || <span className="muted">—</span>}</td>
                 <td className="small">{d.version_label}</td>
                 <td><span className={`badge ${d.review_status}`}>{label(d.review_status)}</span></td>
                 <td className="num">{d.evidence_count || <span className="muted">—</span>}</td>
                 <td className="small nowrap">{d.claim_refs ? String(d.claim_refs).split(",").join(", ") : <span className="muted">—</span>}</td>
               </tr>
-            ))}
+            ); })}
             {docs && !docs.length && <tr><td colSpan={7} className="muted">No documents match these filters. <button className="link" onClick={() => setF({})}>Clear filters</button></td></tr>}
             {!docs && !loadErr && <SkeletonRows cols={7} />}
           </tbody>
@@ -119,7 +147,7 @@ export function Library() {
           {lib === "financial" && docs.some((d) => d.kind === "csv")
             ? <span>Add up these rows in <Link to={`/cases/${kase.id}/scenarios`}>Financial scenarios</Link>, or open a claim and use "Calculate the amount".</span>
             : noEvidence
-            ? <span>Open <Link to={`/cases/${kase.id}/documents/${noEvidence.id}`}>{noEvidence.title}</Link> and select the passages that prove a point: each becomes an evidence item you can cite in a claim.</span>
+            ? <span>Open <Link to={`/cases/${kase.id}/documents/${noEvidence.id}`}>{shortTitle(noEvidence)}</Link> and select the passages that prove a point: each becomes an evidence item you can cite in a claim.</span>
             : kase.claims.length ? <span>The evidence is marked. <Link to={`/cases/${kase.id}/claims`}>Go to the claims</Link> to draft and approve them.</span>
             : <span>The evidence is marked. <Link to={`/cases/${kase.id}/claims`}>List the claims</Link>: one for each thing you are asking for.</span>}
         </div>
@@ -423,7 +451,7 @@ export function DocumentView() {
         <Link className="backlink" to={`/cases/${kase.id}/library/${doc.library}`}><ArrowLeft size={14} />{LIBS[doc.library]}</Link>
         <div className="pagetitle">
           <div>
-            <h1>{doc.title}{missingDetails(doc) && <span className="missing-tag">Details missing</span>}</h1>
+            <h1>{shortTitle(doc)}{missingDetails(doc) && <span className="missing-tag">Details missing</span>}</h1>
             {/* One compact line: what it is, which version, when and between whom. */}
             <p className="muted docmeta">
               <span>{label(doc.kind)}{doc.parent_id ? " attachment" : ""} · {doc.version_label}{doc.versions.length > 1 ? ` of ${doc.versions.length} versions` : ""}</span>
@@ -456,7 +484,7 @@ export function DocumentView() {
           {doc.parent && <><dt>Attached to</dt><dd><Link to={`/cases/${kase.id}/documents/${doc.parent.id}`}>{doc.parent.title}</Link></dd></>}
           {doc.versions.length > 1 && <><dt>Versions</dt><dd className="chips">{doc.versions.map((v: any) => <Link key={v.id} to={`/cases/${kase.id}/documents/${v.id}`} className={`chip ${v.id === doc.id ? "on" : ""}`}>{v.version_label}</Link>)}</dd></>}
           {doc.thread.length > 1 && <><dt>Email thread</dt><dd className="stack">{doc.thread.map((t: any) => t.id === doc.id ? <span key={t.id} className="cur">{t.title} (this message)</span> : <Link key={t.id} to={`/cases/${kase.id}/documents/${t.id}`}>{t.title}</Link>)}</dd></>}
-          {doc.attachments.length > 0 && <><dt>Attachments</dt><dd className="stack">{doc.attachments.map((a: any) => <Link key={a.id} to={`/cases/${kase.id}/documents/${a.id}`}>{a.title}</Link>)}</dd></>}
+          {doc.attachments.length > 0 && <><dt>Attachments</dt><dd className="stack">{doc.attachments.map((a: any) => <Link key={a.id} to={`/cases/${kase.id}/documents/${a.id}`}>{shortTitle({ ...a, parent_id: doc.id })}</Link>)}</dd></>}
         </dl>}
 
         {aiOpen === "details" && <DocDetailsAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
@@ -486,7 +514,9 @@ export function DocumentView() {
             {doc.pages.map((p: any) => (
               <div key={p.n} className="page">
                 <div className="pagehead"><span>{p.label}</span>{doc.kind === "pdf" && <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original <External size={12} /></a>}</div>
-                <PageText page={p} flow={doc.kind === "pdf"} evidence={doc.evidence.filter((e: any) => e.location.page === p.n && e.location.end > e.location.start)} highlights={doc.highlights.filter((h: any) => h.page === p.n)} />
+                {p.meta?.part === "body" && !p.text.trim()
+                  ? <p className="pagetext muted">This email has no readable text. Use <a href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer">Open original</a>.</p>
+                  : <PageText page={p} flow={doc.kind === "pdf"} evidence={doc.evidence.filter((e: any) => e.location.page === p.n && e.location.end > e.location.start)} highlights={doc.highlights.filter((h: any) => h.page === p.n)} />}
               </div>
             ))}
           </div>

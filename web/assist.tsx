@@ -68,7 +68,8 @@ export function DocDetailsAi({ doc, onClose, onDone }: { doc: any; onClose: () =
 }
 
 /** A document still named after its file, or with no date, or (outside correspondence) no parties. Spreadsheets are rows, not documents: skipped. */
-export const missingDetails = (d: any) => d.kind !== "csv" && /\.[a-z0-9]{2,4}$/i.test(d.title) || !d.doc_date || (d.library !== "correspondence" && !d.parties?.length);
+// An attachment is named after its file on purpose, so only other documents are asked for a better title.
+export const missingDetails = (d: any) => d.kind !== "csv" && !d.parent_id && /\.[a-z0-9]{2,4}$/i.test(d.title) || !d.doc_date || (d.library !== "correspondence" && !d.parties?.length);
 
 /* a, for a whole library: the same suggestions for every document with missing details, ticked per field. */
 // fresh: documents just imported, so every one is read and the library is checked too.

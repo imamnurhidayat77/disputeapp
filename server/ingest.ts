@@ -6,6 +6,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { simpleParser } from "mailparser";
+import { convert } from "html-to-text";
 import MsgReaderModule from "@kenjiuno/msgreader";
 import { run, get, J, tx } from "./db.ts";
 import { saveBlob, deleteBlob } from "./storage.ts";
@@ -118,6 +119,32 @@ type Mail = {
 /** Plain-text email bodies made from HTML show each link as "text <url>". At import (only: stored text is never rewritten,
  *  so saved evidence keeps its offsets) a <url> or <mailto:x> that repeats the text next to it is dropped, and any other
  *  is shown without the angle brackets. */
+/**
+ * Body text for an email that has HTML but no plain-text part: paragraphs, line breaks, lists and links
+ * are kept, tags, styles, scripts and images are dropped. Links come out as "text <url>", which
+ * tidyLinks then shortens like the ones mail clients write. Bad HTML gives "" rather than failing the import.
+ */
+export function htmlText(html: string): string {
+  const keepCase = { options: { uppercase: false } };
+  try {
+    return convert(html, {
+      wordwrap: false,
+      limits: { maxInputLength: 2_000_000, maxDepth: 200 },
+      selectors: [
+        { selector: "a", options: { linkBrackets: ["<", ">"], hideLinkIfSameAsText: true } },
+        { selector: "img", format: "skip" },
+        ...["h1", "h2", "h3", "h4", "h5", "h6"].map((selector) => ({ selector, ...keepCase })),
+        { selector: "table", format: "dataTable", options: { uppercaseHeaderCells: false } },
+      ],
+    })
+      // A mail link whose text is its own address: html-to-text drops "mailto:", so it cannot see the repeat.
+      .replace(/([^\s<>]+@[^\s<>]+) <\1>/g, "$1")
+      .replace(/\n{3,}/g, "\n\n").trim();
+  } catch {
+    return "";
+  }
+}
+
 export function tidyLinks(text: string): string {
   const bare = (s: string) => s.trim().toLowerCase().replace(/^mailto:/, "").replace(/^https?:\/\//, "").replace(/\/$/, "");
   const word = (s?: string) => (s ? bare(s.replace(/^[("'\[]+|[)"'\].,;:|]+$/g, "")) : "");
@@ -145,7 +172,7 @@ function fromEml(m: any): Mail {
     references: (Array.isArray(m.references) ? m.references : m.references ? [m.references] : []) as string[],
     from: addrText(m.from), to: addrText(m.to), cc: addrText(m.cc),
     names: [...addrNames(m.from), ...addrNames(m.to), ...addrNames(m.cc)],
-    text: m.text || "",
+    text: m.text?.trim() ? m.text : typeof m.html === "string" ? htmlText(m.html) : "",
     // Inline images (a Content-ID the HTML body points to: logos, signatures) are left out, as for .msg.
     attachments: (m.attachments || []).filter((a: any) => !(a.cid && typeof m.html === "string" && m.html.includes(`cid:${a.cid}`)))
       .map((a: any) => ({ filename: a.filename || "attachment.bin", content: a.content, contentType: a.contentType })),
@@ -187,7 +214,7 @@ function fromMsg(buf: Buffer, name: string): Mail {
     messageId: d.messageId || header(h, "Message-ID"), inReplyTo: d.inReplyToId || header(h, "In-Reply-To"), references: refs,
     from: person(d.senderName, d.senderSmtpAddress || d.senderEmail), to: list("to"), cc: list("cc"),
     names: [d.senderName || d.senderSmtpAddress || d.senderEmail, ...recips.map((x) => x.name || x.smtpAddress || x.email)].filter(Boolean),
-    text: d.body || "",
+    text: d.body?.trim() ? d.body : htmlText(d.bodyHtml || (d.html ? Buffer.from(d.html).toString("utf8") : "")),
     attachments,
   };
 }
@@ -229,7 +256,7 @@ async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, li
 async function prepareFile(name: string, buf: Buffer, mime: string, library: Library, title?: string, attachment = false): Promise<Prepared> {
   const ext = path.extname(name).toLowerCase();
   const base = { name, buf, sha256: sha(buf), library, children: [] as Prepared[] };
-  if (ext === ".eml" || mime === "message/rfc822") return prepareEmail(name, buf, "message/rfc822", fromEml(await simpleParser(buf, { keepCidLinks: true })), library, title);
+  if (ext === ".eml" || mime === "message/rfc822") return prepareEmail(name, buf, "message/rfc822", fromEml(await simpleParser(buf, { keepCidLinks: true, skipHtmlToText: true })), library, title);
   // Outlook "drag the email out" files (classic Outlook on Windows saves .msg).
   if (ext === ".msg" || mime === "application/vnd.ms-outlook") return prepareEmail(name, buf, "application/vnd.ms-outlook", fromMsg(buf, name), library, title);
   if (ext === ".pdf" || mime === "application/pdf") {
