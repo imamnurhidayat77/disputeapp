@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, ingestFiles, clauseAt, docPages, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
-import { resumeOcr, startOcr } from "./ocr.ts";
+import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
 import { thumbFile } from "./thumbs.ts";
 import { runScenario } from "./finance.ts";
 import { documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
@@ -502,6 +502,21 @@ app.get("/api/documents/:id/file", async (req: Req, res) => {
   res.setHeader("Content-Type", safe ? d.mime : "application/octet-stream");
   res.setHeader("Content-Disposition", `${safe ? "inline" : "attachment"}; filename="${displayName(d.file_path)}"`);
   await sendBlob(res, d.file_path);
+});
+// Read the scanned pages again with the current OCR. Pages with evidence or important passages keep their text.
+app.post("/api/documents/:id/ocr-again", (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  const d = get("SELECT id, kind FROM documents WHERE id=?", req.params.id);
+  if (d.kind !== "pdf") fail(400, "Only PDF documents have scanned pages to read again.");
+  if (!ocrAvailable()) fail(409, "Text recognition (OCR) is not installed on this server.");
+  const r = tx(() => {
+    const out = queueReadAgain(d.id);
+    if (out.queued) audit(c, req.user.id, "document.ocr_again", { document: d.id, ...out });
+    return out;
+  });
+  if (!r.queued) fail(400, r.kept ? "Every scanned page has evidence or important passages, so none was read again." : "This document has no scanned pages.");
+  startOcr();
+  res.json(r);
 });
 // The page panel's small page images (PDFs only). Rendered once, then cached; the browser keeps them a day.
 app.get("/api/documents/:id/thumbs/:n", async (req: Req, res) => {

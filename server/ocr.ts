@@ -12,6 +12,7 @@ import "./pdftools.ts";
 import { all, get, run, J, audit } from "./db.ts";
 import { localPath } from "./storage.ts";
 import type { Page } from "./ingest.ts";
+import { uprightPgm } from "./rotate.ts";
 
 const exec = promisify(execFile);
 // A long scan is read up to this many pages; the rest keep the "no text" note and the link to the original.
@@ -34,89 +35,44 @@ export function markForOcr(pages: Page[]): Page[] {
   return pages;
 }
 
-/** One page: rendered at 300 dpi, then read by tesseract, which also turns sideways or upside-down scans. */
+/** The turn (degrees clockwise) that makes a page upright, from tesseract's orientation check (--psm 0); 0 if unsure. */
+async function orientation(img: string): Promise<number> {
+  try {
+    const { stdout } = await exec("tesseract", [img, "-", "--psm", "0"], { timeout: 60_000 });
+    const turn = Number(/Rotate:\s*(\d+)/.exec(stdout)?.[1] ?? 0), conf = Number(/Orientation confidence:\s*([\d.]+)/.exec(stdout)?.[1] ?? 0);
+    // A page with very few letters gives a guess with low confidence: better left as it is than turned wrongly.
+    return conf >= 1.5 && [90, 180, 270].includes(turn) ? turn : 0;
+  } catch {
+    return 0; // "Too few characters": a blank or nearly blank page
+  }
+}
+
+/**
+ * One page: rendered at 300 dpi, its orientation found (--psm 0) and the image turned upright, then read as one
+ * column of lines (--psm 4) with the spaces between words kept, so a clause number (13.3, (a), (iii)) stays on
+ * the line of its clause. Sauvola thresholding also reads text on highlighter or grey shading.
+ */
 async function readPage(file: string, n: number): Promise<string> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ocr-"));
   try {
     const img = path.join(dir, "p");
     await exec("pdftoppm", ["-png", "-r", "300", "-f", String(n), "-l", String(n), "-singlefile", file, img], { timeout: 60_000 });
-    // --psm 12 (sparse text, with orientation): unlike --psm 1 it keeps small margin numbers such as (b) and (c).
-    // Sauvola thresholding reads text on highlighter and grey shading, which the default loses (amounts included).
-    const { stdout } = await exec("tesseract", [`${img}.png`, "-", "--psm", "12", "-l", "eng", "-c", "thresholding_method=2", "tsv"], { timeout: 180_000, maxBuffer: 32 * 1024 * 1024 });
-    return layoutText(stdout);
+    let input = `${img}.png`;
+    const turn = await orientation(input);
+    if (turn) { uprightPgm(input, turn, `${img}.pgm`); input = `${img}.pgm`; }
+    const { stdout } = await exec("tesseract", [input, "-", "--psm", "4", "-l", "eng", "-c", "preserve_interword_spaces=1", "-c", "thresholding_method=2"], { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 });
+    return tidyOcr(stdout);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
-type Line = { x: number; y: number; w: number; h: number; text: string };
-// A clause number in the margin: 13.3, 4., (a), (iii), iv), 2.1.4
-const LABEL = /^(?:\(?[a-z]{1,4}\)|\(?[0-9]{1,3}\)|[0-9]{1,3}(?:\.[0-9]{1,3}){0,3}\.?|[ivxlt]{1,5}[.)])$/i;
-
-/**
- * Text in reading order from tesseract's TSV (one row per word, with its line and box).
- * Tesseract reads the margin with clause numbers (13.3, (a), (iii)) as a column of its own and writes it before
- * the paragraphs, so a number lands far from its clause. Here every line is placed by its position on the
- * upright page, and a number in the margin joins the line beside it.
- */
-export function layoutText(tsv: string): string {
-  const lines = new Map<string, Line & { words: { x: number; y: number; t: string }[] }>();
-  for (const row of tsv.split("\n").slice(1)) {
-    const c = row.split("\t");
-    if (c[0] !== "5" || !c[11]?.trim()) continue;
-    const key = c.slice(1, 5).join(".");
-    const [x, y, w, h] = c.slice(6, 10).map(Number);
-    const l = lines.get(key) ?? { x, y, w, h, text: "", words: [] };
-    if (!lines.has(key)) lines.set(key, l);
-    l.words.push({ x, y, t: c[11].trim() });
-    const r = Math.max(l.x + l.w, x + w), b = Math.max(l.y + l.h, y + h);
-    l.x = Math.min(l.x, x); l.y = Math.min(l.y, y); l.w = r - l.x; l.h = b - l.y;
-  }
-  if (!lines.size) return "";
-  const all = [...lines.values()];
-  // Which way the text runs, from the order of the words in each line: across, down (page turned 90°), up, or backwards.
-  let right = 0, down = 0, up = 0, left = 0;
-  for (const l of all) for (let i = 1; i < l.words.length; i++) {
-    const dx = l.words[i].x - l.words[i - 1].x, dy = l.words[i].y - l.words[i - 1].y;
-    if (Math.abs(dx) >= Math.abs(dy)) dx > 0 ? right++ : left++; else dy > 0 ? down++ : up++;
-  }
-  const W = Math.max(...all.map((l) => l.x + l.w)), H = Math.max(...all.map((l) => l.y + l.h));
-  const turn = Math.max(right, down, up, left);
-  const upright = all.map((l): Line => {
-    const text = l.words.map((w) => w.t).join(" ");
-    if (turn === down && down > right) return { x: l.y, y: W - (l.x + l.w), w: l.h, h: l.w, text };
-    if (turn === up && up > right) return { x: H - (l.y + l.h), y: l.x, w: l.h, h: l.w, text };
-    if (turn === left && left > right) return { x: W - (l.x + l.w), y: H - (l.y + l.h), w: l.w, h: l.h, text };
-    return { x: l.x, y: l.y, w: l.w, h: l.h, text };
-  }).sort((a, b) => a.y - b.y || a.x - b.x);
-  // Rows: a margin number joins the line it sits beside, and pieces of one line split by tesseract join again
-  // (they overlap by half a line or more; pieces must be close, so two columns of text stay apart).
-  const rows: Line[] = [];
-  for (const l of upright) {
-    const near = rows.find((r) => {
-      const overlap = Math.min(r.y + r.h, l.y + l.h) - Math.max(r.y, l.y);
-      if (overlap < Math.min(r.h, l.h) / 2) return false;
-      const [a, b] = r.x < l.x ? [r, l] : [l, r];
-      const gap = b.x - (a.x + a.w);
-      return gap > 0 && (LABEL.test(a.text) || gap < 3 * Math.min(a.h, b.h));
-    });
-    if (!near) { rows.push({ ...l }); continue; }
-    const [a, b] = near.x < l.x ? [near, l] : [l, near];
-    Object.assign(near, { text: `${fixLabel(a.text)} ${b.text}`, x: a.x, y: Math.min(a.y, b.y), w: b.x + b.w - a.x, h: Math.max(a.y + a.h, b.y + b.h) - Math.min(a.y, b.y) });
-  }
-  rows.sort((a, b) => a.y - b.y || a.x - b.x);
-  const lineH = rows.map((r) => r.h).sort((a, b) => a - b)[Math.floor(rows.length / 2)] || 1;
-  let out = "";
-  rows.forEach((r, i) => {
-    if (i) out += r.y - (rows[i - 1].y + rows[i - 1].h) > lineH * 0.8 ? "\n\n" : "\n";
-    out += LABEL.test(r.text) ? fixLabel(r.text) : r.text;
-  });
-  return out.trim();
-}
-
-// Small roman numerals in brackets are often misread: (iti) -> (iii), (it) -> (ii), (1v) -> (iv). Single letters stay: (l) is a list letter.
-function fixLabel(s: string) {
-  return s.replace(/^\(([ivxlt1|]{2,5})\)$/i, (_, r: string) => `(${r.replace(/[lt1|]/gi, "i")})`);
+/** Trailing spaces and extra blank lines go; a very long gap (a page number far to the right) shrinks to 8 spaces; misread roman numerals at the start of a line are fixed. */
+export function tidyOcr(s: string) {
+  return s.replace(/\r/g, "").replace(/[ \t]+$/gm, "").replace(/ {9,}/g, " ".repeat(8)).replace(/\n{3,}/g, "\n\n")
+    // (iti) -> (iii), (it) -> (ii), (1v) -> (iv); a single letter stays, since (l) is a list letter.
+    .replace(/^(\s*)\(([ivxlt1|]{2,5})\)(?= )/gim, (_, sp: string, r: string) => `${sp}(${r.replace(/[lt1|]/gi, "i")})`)
+    .trim();
 }
 
 /** Writes one page's OCR result, unless the document went to the Trash or was deleted meanwhile. */
@@ -126,8 +82,9 @@ function savePage(id: number, n: number, text: string) {
   const pages = J(d.pages, []) as Page[];
   const p = pages.find((x) => x.n === n);
   if (!p || p.meta?.ocr !== "pending") return;
-  p.text = text;
-  p.meta = { ...p.meta, ocr: text ? "done" : "none" };
+  // A page read again keeps its earlier text when the new reading finds nothing (or fails).
+  if (text) p.text = text;
+  p.meta = { ...p.meta, ocr: p.text ? "done" : "none" };
   run("UPDATE documents SET pages = ? WHERE id = ?", JSON.stringify(pages), id);
 }
 
@@ -171,4 +128,27 @@ export function resumeOcr() {
     run("UPDATE documents SET pages = ? WHERE id = ?", JSON.stringify(pages), d.id);
   }
   startOcr();
+}
+
+/**
+ * Read again: the OCR pages of a document go back in the queue, except pages that carry evidence or important
+ * passages (their offsets point into the current text, and an approved claim or a pack may rely on them).
+ * Evidence in the Trash counts too, so restoring it later still lands on the right words.
+ */
+export function queueReadAgain(docId: number): { queued: number; kept: number } {
+  const d = get<{ pages: string }>("SELECT pages FROM documents WHERE id = ?", docId)!;
+  const pages = J(d.pages, []) as Page[];
+  const used = new Set<number>([
+    ...all<{ location: string }>("SELECT location FROM evidence WHERE document_id = ?", docId).map((e) => Number(J(e.location, {}).page)),
+    ...all<{ page: number }>("SELECT page FROM highlights WHERE document_id = ?", docId).map((h) => h.page),
+  ]);
+  let queued = 0, kept = 0;
+  for (const p of pages) {
+    if (p.meta?.ocr !== "done" && p.meta?.ocr !== "none") continue;
+    if (used.has(p.n)) { kept++; continue; }
+    p.meta = { ...p.meta, ocr: "pending" };
+    queued++;
+  }
+  if (queued) run("UPDATE documents SET pages = ? WHERE id = ?", JSON.stringify(pages), docId);
+  return { queued, kept };
 }

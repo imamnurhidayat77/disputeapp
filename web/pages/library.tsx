@@ -8,7 +8,7 @@ import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
 import { DocPages, FindBar, PageRail, SelectionPopover, findHits, pageElement, useNarrow } from "./viewer";
-import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash } from "../icons";
+import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash, ScanText } from "../icons";
 
 const LEAD: Record<string, string> = {
   correspondence: "Emails, letters and messages between the parties. Email attachments are imported with their message.",
@@ -488,6 +488,25 @@ export function DocumentView() {
     const body = <>All {doc.versions.length > 1 ? `${doc.versions.length} versions` : "versions"} and attachments go too{n ? <>, with the {n} evidence {n === 1 ? "item" : "items"} taken from it</> : null}. You can restore it from the Trash of this case.</>;
     if (await trash(`/documents/${doc.id}`, "this document", body)) { reloadCase(); nav(`/cases/${kase.id}/library/${doc.library}`); }
   };
+  const confirm = useConfirm();
+  const toast = useToast();
+  // Read again (OCR): only OCR pages without evidence or important passages are replaced.
+  const ocrAgain = async () => {
+    const used = new Set<number>([...doc.evidence.map((e: any) => e.location?.page), ...doc.highlights.map((h: any) => h.page)]);
+    const ocrPages = doc.pages.filter((p: any) => p.meta?.ocr === "done" || p.meta?.ocr === "none");
+    const kept = ocrPages.filter((p: any) => used.has(p.n)).length;
+    const ok = await confirm({
+      title: "Read the scanned pages again?",
+      body: <>The text of {ocrPages.length - kept} scanned {ocrPages.length - kept === 1 ? "page" : "pages"} is read again from the original and replaced{kept ? <>. {kept} {kept === 1 ? "page has" : "pages have"} evidence or important passages and {kept === 1 ? "keeps its" : "keep their"} text, so those stay where they are</> : null}. Pages with typed text are not touched. It runs in the background and takes a few seconds a page.</>,
+      confirmLabel: "Read again",
+    });
+    if (!ok) return;
+    try {
+      const r = await api(`/documents/${doc.id}/ocr-again`, { method: "POST", body: {} });
+      toast(`Reading ${r.queued} ${r.queued === 1 ? "page" : "pages"} again. They fill in by themselves.`);
+      reload();
+    } catch (e: any) { toast(e.message); }
+  };
   const [aiOpen, setAiOpen] = useState<"" | "details" | "rows">("");
   const aiRead = useAiOn();
   const viewer = useRef<HTMLDivElement>(null);
@@ -664,6 +683,8 @@ export function DocumentView() {
     ...(ai && doc.kind === "csv" && doc.transactions.length > 0 ? [{ label: "Sort the rows with AI", icon: <Sparkle size={15} />, onSelect: () => setAiOpen("rows") }] : []),
     ...(write ? [
       { label: doc.important ? "Remove the star" : "Star this document", icon: <Star size={15} filled={!!doc.important} />, onSelect: () => patch({ important: !doc.important }) },
+      ...(isPdf && doc.pages.some((p: any) => p.meta?.ocr === "done" || p.meta?.ocr === "none") && !ocrPending
+        ? [{ label: "Read again (OCR)", icon: <ScanText size={15} />, onSelect: ocrAgain }] : []),
       doc.review_status === "in_review"
         ? { label: "Mark unreviewed", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "unreviewed" }) }
         : { label: "Mark in review", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "in_review" }) },
