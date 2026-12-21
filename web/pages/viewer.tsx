@@ -1,0 +1,326 @@
+// The reading part of a document page: the page panel (thumbnails), find in document, pages that render
+// as they come into view, runs of scanned or empty pages folded into one line, and the text itself.
+// Nothing here changes the stored text: every offset on screen still matches it, so selections, evidence
+// and important passages line up.
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { fileUrl } from "../api";
+import { flowText } from "../flowText";
+import { SearchInput } from "../ui";
+import { ChevronDown, ChevronUp, External, ScanText } from "../icons";
+
+/** True while the screen is at most `px` wide (the document page stacks to one column at 1100 px). */
+export function useNarrow(px = 1100) {
+  const q = `(max-width: ${px}px)`;
+  const [narrow, setNarrow] = useState(() => matchMedia(q).matches);
+  useEffect(() => {
+    const m = matchMedia(q), on = () => setNarrow(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, [q]);
+  return narrow;
+}
+
+export type Page = { n: number; label: string; text: string; meta?: any };
+export type Hit = { page: number; start: number; end: number };
+
+/** What a page holds, for the panel marker and the folded rows. */
+export function pageState(p: Page): "text" | "ocr" | "pending" | "empty" {
+  if (p.meta?.ocr === "pending") return "pending";
+  if (!p.text.trim()) return "empty";
+  return p.meta?.ocr === "done" ? "ocr" : "text";
+}
+const STATE_LABEL = { text: "Text", ocr: "OCR", pending: "Reading", empty: "No text" } as const;
+
+export type Block = { kind: "page"; page: Page } | { kind: "gap"; pages: Page[]; pending: boolean };
+/** Pages in reading order, with each run of pages that have no text yet (scanned or blank) folded into one block. */
+export function blocksOf(pages: Page[], isPdf: boolean): Block[] {
+  const out: Block[] = [];
+  for (const p of pages) {
+    const st = pageState(p);
+    if (!isPdf || st === "text" || st === "ocr") { out.push({ kind: "page", page: p }); continue; }
+    const last = out[out.length - 1];
+    if (last?.kind === "gap" && last.pending === (st === "pending") && last.pages[last.pages.length - 1].n === p.n - 1) last.pages.push(p);
+    else out.push({ kind: "gap", pages: [p], pending: st === "pending" });
+  }
+  return out;
+}
+export const blockId = (b: Block) => `pg-${b.kind === "page" ? b.page.n : b.pages[0].n}`;
+
+/** The text as shown: soft line breaks of a PDF become spaces (same length, so offsets still match). */
+export const shownText = (p: Page, isPdf: boolean) => (isPdf ? flowText(p.text) : p.text);
+
+/** Every place the query occurs, page by page (case-insensitive, at most 1000). */
+export function findHits(pages: Page[], isPdf: boolean, q: string): Hit[] {
+  const needle = q.trim().toLowerCase();
+  if (needle.length < 2) return [];
+  const out: Hit[] = [];
+  for (const p of pages) {
+    const hay = shownText(p, isPdf).toLowerCase();
+    for (let i = hay.indexOf(needle); i >= 0 && out.length < 1000; i = hay.indexOf(needle, i + needle.length)) out.push({ page: p.n, start: i, end: i + needle.length });
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ find bar */
+
+export function FindBar({ query, onQuery, hits, cur, onStep, inputRef, pages, onJump }: {
+  query: string; onQuery: (q: string) => void; hits: number; cur: number; onStep: (d: 1 | -1) => void;
+  inputRef: React.RefObject<HTMLInputElement | null>; pages?: Page[]; onJump: (n: number) => void;
+}) {
+  const searching = query.trim().length >= 2;
+  return (
+    <div className="findbar" role="search">
+      <SearchInput value={query} onChange={onQuery} label="Find in this document" placeholder="Find in this document" inputRef={inputRef}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onStep(e.shiftKey ? -1 : 1); } }} />
+      {searching && <span className="findcount" role="status" aria-live="polite">{hits ? `${cur + 1} of ${hits}` : "No matches"}</span>}
+      {searching && hits > 0 && <span className="row nowrap">
+        <button type="button" className="iconbtn" aria-label="Previous match" title="Previous match (Shift+Enter)" onClick={() => onStep(-1)}><ChevronUp size={16} /></button>
+        <button type="button" className="iconbtn" aria-label="Next match" title="Next match (Enter)" onClick={() => onStep(1)}><ChevronDown size={16} /></button>
+      </span>}
+      {/* On narrow screens there is no page panel: a page list takes its place. */}
+      {pages && pages.length > 1 && <select className="pagejump" aria-label="Go to page" value="" onChange={(e) => e.target.value && onJump(Number(e.target.value))}>
+        <option value="">Go to page…</option>
+        {pages.map((p) => <option key={p.n} value={p.n}>Page {p.n} · {STATE_LABEL[pageState(p)]}</option>)}
+      </select>}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ page panel */
+
+/** Thumbnails of a PDF's pages with what each holds; the page in view is marked, a click goes to it. */
+export function PageRail({ docId, pages, current, onJump }: { docId: number; pages: Page[]; current: number; onJump: (n: number) => void }) {
+  const rail = useRef<HTMLElement>(null);
+  // Keep the current page visible in the panel without moving the document.
+  useEffect(() => {
+    const r = rail.current, el = r?.querySelector<HTMLElement>(`[data-n="${current}"]`);
+    if (!r || !el) return;
+    const top = el.offsetTop - r.offsetTop;
+    if (top < r.scrollTop || top + el.offsetHeight > r.scrollTop + r.clientHeight) r.scrollTo({ top: top - r.clientHeight / 3 });
+  }, [current]);
+  return (
+    <nav className="pagerail" ref={rail} aria-label="Pages">
+      <ol>
+        {pages.map((p) => {
+          const st = pageState(p);
+          return (
+            <li key={p.n}>
+              <button type="button" className={`ghost thumb ${p.n === current ? "on" : ""}`} data-n={p.n} aria-current={p.n === current ? "page" : undefined}
+                aria-label={`Page ${p.n}, ${STATE_LABEL[st].toLowerCase()}`} onClick={() => onJump(p.n)}>
+                <img src={fileUrl(`/documents/${docId}/thumbs/${p.n}`)} alt="" loading="lazy" decoding="async" width={84} height={119} />
+                <span className="thumb-meta"><span>{p.n}</span><span className={`pmark ${st}`}>{STATE_LABEL[st]}</span></span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+/* ------------------------------------------------------------------ pages */
+
+/** Renders its content once it comes near the view (and from then on), so long PDFs open fast. */
+function Lazy({ estimate, force, children }: { estimate: number; force: boolean; children: () => React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(force);
+  useEffect(() => { if (force) setSeen(true); }, [force]);
+  useEffect(() => {
+    if (seen || !ref.current) return;
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setSeen(true); }, { rootMargin: "1500px 0px" });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, [seen]);
+  if (seen) return <>{children()}</>;
+  return <div ref={ref} className="page-placeholder" style={{ height: estimate }} aria-hidden="true" />;
+}
+// A rough height before a page is drawn, from its length, so the scroll bar and jumps stay steady.
+const estimateHeight = (p: Page) => Math.min(1400, Math.max(160, 64 + Math.ceil(p.text.length / 85) * 26));
+
+export function DocPages({ doc, hits, cur, force, onPage }: {
+  doc: any; hits: Hit[]; cur: number; force: Set<number>; onPage: (n: number) => void;
+}) {
+  const isPdf = doc.kind === "pdf";
+  const blocks = useMemo(() => blocksOf(doc.pages, isPdf), [doc.pages, isPdf]);
+  const box = useRef<HTMLDivElement>(null);
+  // The page in view: the last block whose top has passed a line a little below the top bar.
+  useEffect(() => {
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const line = 140;
+        let n = doc.pages[0]?.n ?? 1;
+        for (const el of box.current?.querySelectorAll<HTMLElement>("[data-first]") ?? []) {
+          if (el.getBoundingClientRect().top > line) break;
+          n = Number(el.dataset.first);
+          const last = Number(el.dataset.last);
+          if (el.getBoundingClientRect().bottom > line && last > n) break;
+        }
+        onPage(n);
+      });
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("scroll", onScroll); };
+  }, [doc.pages, onPage]);
+  return (
+    <div ref={box} className="pages">
+      {blocks.map((b) => b.kind === "gap"
+        ? <GapRow key={blockId(b)} doc={doc} b={b} />
+        : <article key={blockId(b)} id={blockId(b)} className="paper" data-first={b.page.n} data-last={b.page.n} aria-label={b.page.label}>
+            <header className="paper-head">
+              {b.page.meta?.ocr === "done" && <span className="ocr-tag" title="Text read from a scanned image: check names, dates and amounts against the original"><ScanText size={12} />OCR</span>}
+              <span className="paper-no">{isPdf ? `Page ${b.page.n}` : b.page.label}</span>
+              {isPdf && <a className="iconbtn sm" href={fileUrl(`/documents/${doc.id}/file`) + `#page=${b.page.n}`} target="_blank" rel="noreferrer" aria-label={`Open page ${b.page.n} in the original`} title="Open this page in the original"><External size={13} /></a>}
+            </header>
+            <Lazy estimate={estimateHeight(b.page)} force={force.has(b.page.n)}>
+              {() => b.page.meta?.part === "body" && !b.page.text.trim()
+                ? <p className="pagetext muted">This email has no readable text. Use <a href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer">Open original</a>.</p>
+                : <PageText page={b.page} flow={isPdf}
+                    evidence={doc.evidence.filter((e: any) => e.location.page === b.page.n && e.location.end > e.location.start)}
+                    highlights={doc.highlights.filter((h: any) => h.page === b.page.n)}
+                    hits={hits.flatMap((h, i) => (h.page === b.page.n ? [{ ...h, i }] : []))} cur={cur} />}
+            </Lazy>
+          </article>)}
+    </div>
+  );
+}
+
+/** One thin row for a run of pages with no text yet: scanned images waiting for OCR, or pages with nothing to read. */
+function GapRow({ doc, b }: { doc: any; b: Extract<Block, { kind: "gap" }> }) {
+  const a = b.pages[0].n, z = b.pages[b.pages.length - 1].n;
+  const which = a === z ? `Page ${a}` : `Pages ${a}–${z}`;
+  const ocrNone = b.pages.every((p) => p.meta?.ocr === "none");
+  const what = b.pending ? "scanned image, OCR pending" : ocrNone ? "scanned image, no words found by OCR" : "no text (scanned image or blank)";
+  return (
+    <div id={blockId(b)} className={`gaprow ${b.pending ? "pending" : ""}`} data-first={a} data-last={z} role={b.pending ? "status" : undefined}>
+      <ScanText size={15} aria-hidden="true" />
+      <span><b>{which}</b>: {what}</span>
+      <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${a}`} target="_blank" rel="noreferrer">Open in the original <External size={12} /></a>
+    </div>
+  );
+}
+
+/** The scroll target for page n: its own page, or the folded row that holds it. */
+export function pageElement(pages: Page[], isPdf: boolean, n: number): HTMLElement | null {
+  const b = blocksOf(pages, isPdf).find((x) => (x.kind === "page" ? x.page.n === n : x.pages.some((p) => p.n === n)));
+  return b ? document.getElementById(blockId(b)) : null;
+}
+
+/* ------------------------------------------------------------------ text */
+
+// An email's footer (unsubscribe, notification preferences) after its last separator line: shown dimmed, never changed.
+const SEPARATOR = /^[ \t]*(?:_{10,}|-{10,}|={10,})[ \t]*$/gm;
+const FOOTER = /unsubscribe|notification preferences|manage (?:your )?(?:email |subscription )?preferences|opt[ -]out|you (?:are )?receiv(?:ed|ing) this/i;
+function footerStart(page: Page): number {
+  if (page.meta?.part !== "body") return -1;
+  const seps = [...page.text.matchAll(SEPARATOR)];
+  const last = seps[seps.length - 1];
+  if (!last) return -1;
+  const rest = page.text.slice(last.index! + last[0].length);
+  return FOOTER.test(rest) && rest.length < 4000 ? last.index! : -1;
+}
+
+/**
+ * Email bodies, above all Outlook forwards, carry runs of empty lines. On screen a run shows as one blank line
+ * (and blank lines before the first words not at all). The extra lines stay in the page, hidden, so the stored
+ * text is not changed and offsets of evidence, marks and new selections still match it.
+ */
+function squeezeBlank(s: string, atStart: boolean): React.ReactNode {
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  const lead = atStart ? /^(?:[^\S\n]*\n)+/.exec(s) : null;
+  if (lead) { out.push(<span key="lead" className="sq">{lead[0]}</span>); last = lead[0].length; }
+  // A run of two or more blank lines: the first line break and one blank line stay, the rest is hidden.
+  const base = last;
+  for (const m of s.slice(base).matchAll(/\n[^\S\n]*\n(?:[^\S\n]*\n)+/g)) {
+    const at = base + m.index!, keep = m[0].indexOf("\n", 1) + 1;
+    out.push(s.slice(last, at + keep), <span key={at} className="sq">{m[0].slice(keep)}</span>);
+    last = at + m[0].length;
+  }
+  if (!out.length) return s;
+  out.push(s.slice(last));
+  return out;
+}
+
+export function PageText({ page, evidence, highlights = [], flow, hits = [], cur = -1 }: {
+  page: Page; evidence: any[]; highlights?: any[]; flow?: boolean; hits?: (Hit & { i: number })[]; cur?: number;
+}) {
+  // Split the text into segments at every boundary; the container's textContent stays exactly page.text long
+  // (flowText only swaps soft line breaks for spaces, so every offset still matches the stored text).
+  const text = useMemo(() => (flow ? flowText(page.text) : page.text), [page, flow]);
+  const show = (s: number, e: number) => (page.meta?.part === "body" ? squeezeBlank(text.slice(s, e), s === 0) : text.slice(s, e));
+  const parts = useMemo(() => {
+    const cuts = new Set([0, page.text.length]);
+    for (const e of evidence) { cuts.add(e.location.start); cuts.add(e.location.end); }
+    for (const h of highlights) { cuts.add(h.start); cuts.add(h.end); }
+    for (const h of hits) { cuts.add(h.start); cuts.add(h.end); }
+    const foot = footerStart(page);
+    if (foot > 0) cuts.add(foot);
+    const pts = [...cuts].sort((a, b) => a - b);
+    return pts.slice(0, -1).map((s, i) => ({ s, e: pts[i + 1], foot: foot >= 0 && s >= foot,
+      evs: evidence.filter((x) => x.location.start <= s && x.location.end >= pts[i + 1]),
+      hls: highlights.filter((h) => h.start <= s && h.end >= pts[i + 1]),
+      hit: hits.find((h) => h.start <= s && h.end >= pts[i + 1]) }));
+  }, [page, evidence, highlights, hits]);
+  return (
+    <div className="pagetext" data-page={page.n}>
+      {parts.map((p) => {
+        // Where an important passage starts, the panel's "show in document" lands here.
+        const starts = p.hls.filter((h) => h.start === p.s).map((h) => h.id).join(" ") || undefined;
+        const find = p.hit ? `find${p.hit.i === cur ? " cur" : ""}` : "";
+        const hitAttr = p.hit && p.hit.start === p.s ? p.hit.i : undefined;
+        // Evidence stays yellow; an important passage is blue with a dashed underline (the underline also shows it on yellow).
+        if (p.evs.length) return <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} className={[p.hls.length ? "imp-under" : "", find].filter(Boolean).join(" ") || undefined} data-hl={starts} data-hit={hitAttr} tabIndex={starts ? -1 : undefined} title={p.evs.map((e) => e.ref).join(", ") + (p.hls.length ? " · important" : "")}>{show(p.s, p.e)}</mark>;
+        if (p.hls.length) return <mark key={p.s} className={["imp", find].filter(Boolean).join(" ")} data-hl={starts} data-hit={hitAttr} tabIndex={starts ? -1 : undefined} title="Important passage">{show(p.s, p.e)}</mark>;
+        if (p.hit) return <mark key={p.s} className={find} data-hit={hitAttr}>{show(p.s, p.e)}</mark>;
+        return <span key={p.s} className={p.foot ? "mailfoot" : undefined}>{show(p.s, p.e)}</span>;
+      })}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ selection popover */
+
+/**
+ * Small actions next to selected text. It follows the selection while the page scrolls and sits above it
+ * (below it on touch screens, where the system's own selection menu is above).
+ */
+export function SelectionPopover({ range, children, onClose }: { range: Range; children: React.ReactNode; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; below: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const r = range.getBoundingClientRect(), el = box.current;
+      if (!el || (!r.width && !r.height)) return;
+      const w = el.offsetWidth, h = el.offsetHeight, gap = 8;
+      const touch = matchMedia("(pointer: coarse)").matches;
+      let top = touch ? r.bottom + gap : r.top - h - gap;
+      if (top < 64) top = r.bottom + gap;
+      if (top + h > innerHeight - 8) top = Math.max(64, r.top - h - gap);
+      const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+      const below = top > r.top;
+      setPos((p) => (p && Math.abs(p.top - top) < .5 && Math.abs(p.left - left) < .5 ? p : { top, left, below }));
+    };
+    // Follow the words every frame while open: scrolling, resizing and pages drawing nearby all move them.
+    let raf = 0;
+    const loop = () => { place(); raf = requestAnimationFrame(loop); };
+    loop();
+    return () => cancelAnimationFrame(raf);
+  }, [range]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  // In <body>: a transformed ancestor would otherwise become the frame that position: fixed is measured from.
+  return createPortal(
+    <div ref={box} className={`selpop ${pos?.below ? "below" : ""}`} role="toolbar" aria-label="Selected text" style={pos ? { top: pos.top, left: pos.left } : { visibility: "hidden" }}
+      onMouseDown={(e) => e.preventDefault() /* keep the text selected while a button is pressed */}>
+      {children}
+    </div>,
+    document.body,
+  );
+}

@@ -59,6 +59,24 @@ export async function documentDetails(doc: { title: string; library: string; kin
   return { engine: MODEL, title: String(out.title).slice(0, 300), doc_date: ISO.test(out.doc_date) ? out.doc_date : "", parties: (out.parties ?? []).slice(0, 10).map((p: string) => p.slice(0, 200)), library: LIBS.includes(out.library) ? out.library : doc.library, why: out.why };
 }
 
+/* a2. document summary: points a person can check, each tied to the exact words on a page */
+export async function documentSummary(doc: { title: string; library: string; pages: Page[] }) {
+  const pages = doc.pages.filter((p) => p.text?.trim());
+  if (!pages.length) fail(400, "This document has no readable text for the AI to work from.");
+  let budget = 150_000;
+  const block = pages.map((p) => { const t = p.text.slice(0, Math.max(0, budget)); budget -= t.length; return t ? `<page n="${p.n}">\n${fence(t)}\n</page>` : ""; }).join("\n");
+  const out = await ask("You summarise documents for a dispute team.",
+    "Summarise what this document says that matters in a dispute (obligations, dates, amounts, notices, admissions, breaches), in up to 8 short points in date or page order. Each point is one plain sentence, names the page it comes from, and quotes words copied EXACTLY from that page that show it (one sentence or less).",
+    `<document title="${attr(doc.title)}" library="${doc.library}">\n${block}\n</document>`,
+    obj({ points: arr(obj({ text: str, page: { type: "integer" }, quote: str })) }));
+  // A point whose quote is not found on the pages is dropped: every point shown links to words a person can check.
+  const points = (out.points ?? []).slice(0, 8).flatMap((x: any) => {
+    const at = locate(pages, Number(x.page), String(x.quote ?? ""));
+    return at ? [{ text: String(x.text).slice(0, 600), ...at }] : [];
+  });
+  return { engine: MODEL, points };
+}
+
 /* b. strategy ideas */
 export async function suggestNotes(caseId: number, kase: any) {
   const docs = caseDocs(caseId);
