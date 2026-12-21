@@ -113,7 +113,7 @@ export function PageRail({ docId, pages, current, onJump }: { docId: number; pag
             <li key={p.n}>
               <button type="button" className={`ghost thumb ${p.n === current ? "on" : ""}`} data-n={p.n} aria-current={p.n === current ? "page" : undefined}
                 aria-label={`Page ${p.n}, ${STATE_LABEL[st].toLowerCase()}`} onClick={() => onJump(p.n)}>
-                <img src={fileUrl(`/documents/${docId}/thumbs/${p.n}?upright=1`)} alt="" loading="lazy" decoding="async" width={84} height={119} />
+                <RailThumb src={fileUrl(`/documents/${docId}/thumbs/${p.n}?upright=1`)} />
                 <span className="thumb-meta"><span>{p.n}</span><span className={`pmark ${st}`}>{STATE_LABEL[st]}</span></span>
               </button>
             </li>
@@ -122,6 +122,23 @@ export function PageRail({ docId, pages, current, onJump }: { docId: number; pag
       </ol>
     </nav>
   );
+}
+
+/** A thumbnail in the page panel, asked for once it is in view and scrolling has paused (like the page images). */
+function RailThumb({ src }: { src: string }) {
+  const ref = useRef<HTMLImageElement>(null);
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || on) return;
+    const io = new IntersectionObserver((es) => {
+      if (es[es.length - 1].isIntersecting) whenSettled(el, () => { io.disconnect(); setOn(true); });
+      else settled.delete(el);
+    }, { rootMargin: "200px 0px" });
+    io.observe(el);
+    return () => { io.disconnect(); settled.delete(el); };
+  }, [on]);
+  return <img ref={ref} src={on ? src : undefined} alt="" decoding="async" width={84} height={119} />;
 }
 
 /* ------------------------------------------------------------------ pages */
@@ -161,6 +178,8 @@ export function DocPages({ doc, hits, cur, force, onPage, areaPages, onAreaPage,
 }) {
   const isPdf = doc.kind === "pdf";
   const blocks = useMemo(() => blocksOf(doc.pages, isPdf), [doc.pages, isPdf]);
+  // Turns the server already knows need no request of their own.
+  useMemo(() => { for (const [n, t] of Object.entries(doc.turns ?? {})) if (!turns.has(`${doc.id}:${n}`)) turns.set(`${doc.id}:${n}`, Promise.resolve(Number(t))); }, [doc.id, doc.turns]);
   const box = useRef<HTMLDivElement>(null);
   // The page in view: the last block whose top has passed a line a little below the top bar.
   useEffect(() => {
@@ -204,6 +223,7 @@ export function DocPages({ doc, hits, cur, force, onPage, areaPages, onAreaPage,
             {isPdf && areaPages.has(b.page.n) ? <>
               <PageImage docId={doc.id} n={b.page.n} alt={`Page ${b.page.n} of ${doc.title}`} marks={areaMarks(doc, b.page.n)} picking={picking}
                 selected={selected?.page === b.page.n ? selected.region : null} onPick={(r) => onPick(b.page.n, r)}
+                drawn={doc.shapes?.[b.page.n]} known={doc.turns?.[b.page.n]}
                 text={{ hits: hits.flatMap((h, i) => (h.page === b.page.n ? [{ ...h, i }] : [])), cur,
                   evidence: doc.evidence.filter((e: any) => e.location.page === b.page.n && e.location.end > e.location.start).map((e: any) => ({ start: e.location.start, end: e.location.end, id: e.id, ref: e.ref })),
                   highlights: doc.highlights.filter((h: any) => h.page === b.page.n && !h.region),
@@ -409,8 +429,17 @@ export function turnRegion(r: Region, from: number, to: number): Region {
 const turns = new Map<string, Promise<number>>();
 function turnOf(docId: number, n: number) {
   const k = `${docId}:${n}`;
-  if (!turns.has(k)) turns.set(k, api(`/documents/${docId}/turn?page=${n}`).then((r: any) => r.turn || 0, () => 0));
+  if (!turns.has(k)) turns.set(k, few(() => api(`/documents/${docId}/turn?page=${n}`)).then((r: any) => r.turn || 0, () => 0));
   return turns.get(k)!;
+}
+// At most two of these slow requests (they wait on the server's page checks) at a time, in the order asked: the
+// browser's few connections to the server stay free for the page images themselves.
+let running = 0;
+const queued: (() => void)[] = [];
+async function few<T>(fn: () => Promise<T>): Promise<T> {
+  if (running >= 2) await new Promise<void>((r) => queued.push(r));
+  running++;
+  try { return await fn(); } finally { running--; queued.shift()?.(); }
 }
 /** Reports a text page's turn, so a page that lies sideways can open as its upright image instead. */
 function TurnProbe({ docId, n, onTurn }: { docId: number; n: number; onTurn: (n: number, turn: number) => void }) {
@@ -422,63 +451,108 @@ function TurnProbe({ docId, n, onTurn }: { docId: number; n: number; onTurn: (n:
  * A PDF page as its image, turned upright the way the OCR orientation check found it, with its marked areas.
  * New areas are drawn (and later cut) on this upright image; older ones are moved onto it.
  */
-function PageImage({ docId, n, alt, marks, picking, selected, onPick, text }: {
+function PageImage({ docId, n, alt, marks, picking, selected, onPick, text, drawn, known }: {
   docId: number; n: number; alt: string; marks: AreaMark[]; picking: boolean; selected: Region | null; onPick: (r: Region) => void;
   text: Omit<LayerProps, "n" | "words">;
+  /** The page's shape as drawn (width / height) and its upright turn, when the server already knows them. */
+  drawn?: number; known?: number;
 }) {
-  const [turn, setTurn] = useState<number | null>(null);
+  const [turn, setTurn] = useState<number | null>(known ?? null);
+  const [go, setGo] = useState(false);
   const [words, setWords] = useState<Word[]>([]);
-  const [near, setNear] = useState(false);
-  // The page keeps its height while it loads (the shape of the last page seen in this document, then its own),
-  // so the pages below do not jump.
-  const [ratio, setRatio] = useState(() => shapes.get(docId) ?? 1 / 1.414);
-  const shape = (img: HTMLImageElement) => { if (img.naturalWidth) { const r = img.naturalWidth / img.naturalHeight; shapes.set(docId, r); setRatio(r); } };
+  // The box has the page's final shape from the start (as drawn, turned upright once the turn is known), so
+  // nothing below it moves when the image arrives. Without a size from the server: the last page seen.
+  const [seenShape, setSeenShape] = useState<number | null>(null);
+  const ratio = seenShape ?? (drawn ? (turn ?? 0) % 180 ? 1 / drawn : drawn : lastShape.get(docId) ?? 1 / 1.414);
+  const shape = (img: HTMLImageElement) => { if (img.naturalWidth) { const r = img.naturalWidth / img.naturalHeight; lastShape.set(docId, r); setSeenShape(r); } };
   const holder = useRef<HTMLDivElement>(null);
-  // Asked for only when the page comes near the screen: with every page shown as an image, the server reads
-  // the orientation of the pages being looked at first.
-  // A page on screen is asked for at once; a page just above or below a little later, so that after a jump the
-  // pages being looked at are drawn before the ones passed on the way.
+  // Loading starts about two and a half pages before the page comes into view, so it is usually ready when it
+  // arrives. Pages are asked for only when scrolling pauses, nearest to the middle of the screen first: a fast
+  // scroll through a long document does not queue every page it passes.
   useEffect(() => {
     const el = holder.current;
     if (!el) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () => { clearTimeout(timer); seen.disconnect(); near.disconnect(); turnOf(docId, n).then(setTurn); };
-    // Only a page on screen shows its thumbnail while it loads: fewer requests in flight ahead of the page image.
-    const seen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { setNear(true); load(); } });
-    const near = new IntersectionObserver((es) => {
-      const on = es.some((e) => e.isIntersecting);
-      clearTimeout(timer);
-      if (on) timer = setTimeout(load, 700);
-    }, { rootMargin: "1200px 0px" });
-    seen.observe(el); near.observe(el);
-    return () => { clearTimeout(timer); seen.disconnect(); near.disconnect(); };
+    const load = () => { io.disconnect(); setGo(true); turnOf(docId, n).then(setTurn); };
+    const margin = Math.round((el.getBoundingClientRect().height || window.innerHeight) * 2.5);
+    const io = new IntersectionObserver((es) => {
+      if (es[es.length - 1].isIntersecting) whenSettled(el, load);
+      else settled.delete(el);
+    }, { rootMargin: `${margin}px 0px` });
+    io.observe(el);
+    return () => { io.disconnect(); settled.delete(el); };
   }, [docId, n]);
-  // The words are asked for once the page image is on screen, so they never hold up the image itself.
+  // The words (text layer) are asked for once the page image is on screen, so they never hold up the image.
   const [shown, setShown] = useState(false);
   useEffect(() => { if (shown) wordsOf(docId, n).then(setWords); }, [docId, n, shown]);
-  // The small upright thumbnail shows first, stretched to the page, until the full page image has loaded.
+  // While the page image loads, its small upright thumbnail shows, stretched and blurred.
   const thumb = fileUrl(`/documents/${docId}/thumbs/${n}?upright=1`);
-  if (turn === null) return <div ref={holder} className="area-wrap loading" style={{ aspectRatio: ratio }} aria-busy="true" aria-label={`Loading ${alt}`}>
-    {near && <img className="page-lqip" src={thumb} alt="" onLoad={(e) => shape(e.currentTarget)} />}
+  // The full image is asked for once the thumbnail is in, and only two at a time: the browser's few connections
+  // to the server then carry the previews first and the nearest pages' images next.
+  const [full, setFull] = useState(false);
+  const release = useRef<(() => void) | null>(null);
+  const afterThumb = () => { if (!release.current) release.current = imageTurn(holder.current, () => setFull(true)); };
+  useEffect(() => () => release.current?.(), []);
+  if (!go || turn === null || !full) return <div ref={holder} className="area-wrap loading" style={{ aspectRatio: ratio }} aria-busy="true" aria-label={`Loading ${alt}`}>
+    {go && <img className="page-lqip" src={thumb} alt="" onLoad={afterThumb} onError={afterThumb} />}
   </div>;
   const here = (r: Region) => turnRegion(r, r.turn || 0, turn);
   return <AreaPicker src={areaUrl(docId, n, { x: 0, y: 0, w: 1, h: 1, ...(turn ? { turn } : {}) })} alt={alt} picking={picking}
-    ratio={ratio} backdrop={thumb} onShape={(img) => { shape(img); setShown(true); }}
+    ratio={ratio} backdrop={thumb} onShape={(img) => { shape(img); setShown(true); release.current?.(); }}
     marks={marks.map((m) => ({ ...m, region: here(m.region) }))} selected={selected ? here(selected) : null}
     onPick={(r) => onPick(turn ? { ...r, turn } : r)}>
     {words.length > 0 && <TextLayer n={n} words={words} {...text} />}
   </AreaPicker>;
 }
 
+// Full page images being loaded: at most two at a time, in the order asked. `imageTurn` calls `start` when it is
+// this page's turn and returns the function that frees the place (once its image is in, or the page is gone).
+let loadingImages = 0;
+const nextImages = new Map<() => void, Element | null>();
+const fromMiddle = (el: Element | null) => { if (!el) return Infinity; const r = el.getBoundingClientRect(); return Math.abs(r.top + r.height / 2 - window.innerHeight / 2); };
+// The waiting page nearest the middle of the screen goes next.
+function nextImage() {
+  const [begin] = [...nextImages].sort(([, a], [, b]) => fromMiddle(a) - fromMiddle(b))[0] ?? [];
+  if (begin) { nextImages.delete(begin); begin(); }
+}
+function imageTurn(el: Element | null, start: () => void) {
+  let state: "waiting" | "loading" | "done" = "waiting";
+  const begin = () => { if (state !== "waiting") return; state = "loading"; loadingImages++; start(); };
+  if (loadingImages < 2) begin(); else nextImages.set(begin, el);
+  return () => {
+    if (state === "loading") { loadingImages--; nextImage(); }
+    else if (state === "waiting") nextImages.delete(begin);
+    state = "done";
+  };
+}
+
+// Pages waiting for scrolling to pause before they are asked for.
+const settled = new Map<Element, () => void>();
+let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+function flushSettled() {
+  const mid = window.innerHeight / 2;
+  const far = (el: Element) => { const r = el.getBoundingClientRect(); return Math.abs(r.top + r.height / 2 - mid); };
+  const ready = [...settled].sort(([a], [b]) => far(a) - far(b));
+  settled.clear();
+  for (const [, load] of ready) load();
+}
+function whenSettled(el: Element, load: () => void) {
+  settled.set(el, load);
+  if (!scrollTimer) scrollTimer = setTimeout(() => { scrollTimer = undefined; flushSettled(); }, 150);
+}
+if (typeof window !== "undefined") window.addEventListener("scroll", () => {
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => { scrollTimer = undefined; flushSettled(); }, 150);
+}, { passive: true });
+
 // The shape (width / height) of the last page image seen in each document.
-const shapes = new Map<number, number>();
+const lastShape = new Map<number, number>();
 
 type Word = { x: number; y: number; w: number; h: number; t: string; s: number; e: number };
 // The words of each page shown as an image (read from the upright image), asked for once per page.
 const wordCache = new Map<string, Promise<Word[]>>();
 function wordsOf(docId: number, n: number) {
   const k = `${docId}:${n}`;
-  if (!wordCache.has(k)) wordCache.set(k, api(`/documents/${docId}/words?page=${n}`).then((r: any) => r.words || [], () => { wordCache.delete(k); return []; }));
+  if (!wordCache.has(k)) wordCache.set(k, few(() => api(`/documents/${docId}/words?page=${n}`)).then((r: any) => r.words || [], () => { wordCache.delete(k); return []; }));
   return wordCache.get(k)!;
 }
 
@@ -593,7 +667,7 @@ export function AreaPicker({ src, alt, marks, picking, selected, onPick, childre
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { start.current = null; setDraft(null); }} onKeyDown={key}>
       {backdrop && !loaded && <img className="page-lqip" src={backdrop} alt="" />}
       <img src={src} alt={picking ? "" : alt} draggable={false} className={backdrop ? `page-full${loaded ? " in" : ""}` : undefined}
-        onLoad={(e) => { onShape?.(e.currentTarget); setLoaded(true); }} />
+        onLoad={(e) => { onShape?.(e.currentTarget); setLoaded(true); }} onError={(e) => onShape?.(e.currentTarget)} />
       {children}
       {marks.map((m) => (
         <span key={m.key} className={`area-box ${m.kind}`} style={pct(m.region)} id={m.ev ? `ev-${m.ev}` : undefined} data-hl={m.hl} tabIndex={-1} title={m.label}>

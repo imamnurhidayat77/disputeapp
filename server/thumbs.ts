@@ -17,15 +17,34 @@ const DIR = path.join(DATA_DIR, "cache", "thumbs");
 // 24 dpi: an A4 page is about 200 px wide, sharp at the panel's 96 px on a high-density screen.
 const DPI = "24";
 
-// Several thumbnails are asked for at once while scrolling: render two at a time so the server stays responsive.
-let active = 0;
-const waiting: (() => void)[] = [], first: (() => void)[] = [];
-// A page being looked at (urgent) goes ahead of the thumbnails and background checks waiting; urgent pages are
-// served in the order they were asked for, so the page opened first is drawn first.
-async function slot<T>(fn: () => Promise<T>, urgent = false): Promise<T> {
-  if (active >= 2) await new Promise<void>((r) => (urgent ? first : waiting).push(r));
-  active++;
-  try { return await fn(); } finally { active--; (first.shift() ?? waiting.shift())?.(); }
+// Several pages are asked for at once while scrolling: two jobs at a time, so the server stays responsive.
+// Work for pages being looked at goes first, each kind in the order it was asked for: thumbnails (a tenth of a
+// second each, so a page shows its blurred preview at once), then page images, then the turn checks of the pages
+// around them. Background work (text-layer words, checks ahead of time) never takes more than one of the two.
+type Kind = "thumb" | "image" | true | false;
+let active = 0, background = 0, lastUrgent = 0;
+const queues = { thumb: [] as (() => void)[], image: [] as (() => void)[], urgent: [] as (() => void)[], background: [] as (() => void)[] };
+const queueOf = (k: Kind) => (k === "thumb" ? queues.thumb : k === "image" ? queues.image : k ? queues.urgent : queues.background);
+function next() {
+  const go = queues.thumb.shift() ?? queues.image.shift() ?? queues.urgent.shift() ?? (background < 1 ? queues.background.shift() : undefined);
+  go?.();
+}
+async function slot<T>(fn: () => Promise<T>, kind: Kind = false, onWait?: (hurry: () => void) => void): Promise<T> {
+  if (kind) lastUrgent = Date.now();
+  let bg = !kind;
+  if (active >= 2 || (bg && background >= 1)) await new Promise<void>((resolve) => {
+    const entry = () => resolve();
+    queueOf(kind).push(entry);
+    // Moves this job from the background queue to the end of the urgent one (someone opened the page).
+    onWait?.(() => {
+      const i = queues.background.indexOf(entry);
+      if (i < 0) return;
+      queues.background.splice(i, 1); bg = false; queues.urgent.push(entry);
+      if (active < 2) next();
+    });
+  });
+  active++; if (bg) background++;
+  try { return await fn(); } finally { active--; if (bg) background--; next(); }
 }
 
 // Areas are cut from a page drawn at 200 dpi: sharp in the pack and readable for OCR.
@@ -74,14 +93,54 @@ export async function pageTurn(docId: number, key: string, kind: string, n: numb
   if (kind !== "pdf" || !ocrAvailable()) return 0;
   const dir = path.join(DIR, String(docId)), out = path.join(dir, `${n}.turn`);
   if (fs.existsSync(out)) return Number(fs.readFileSync(out, "utf8")) || 0;
+  // One check per page at a time: the viewer, the thumbnail and the background check share it. A request for the
+  // page on screen moves a check still waiting for a slot to the front.
+  const k = `${docId}:${n}`, busy = checking.get(k);
+  if (busy) { if (urgent) busy.hurry(); return busy.done; }
+  let hurry = () => {};
+  const done = (async () => {
+    const file = await localPath(key);
+    if (!file) return 0;
+    return slot(async () => {
+      if (fs.existsSync(out)) return Number(fs.readFileSync(out, "utf8")) || 0;
+      const turn = await orientation(await rawPage(dir, file, kind, n));
+      fs.writeFileSync(out, String(turn));
+      return turn;
+    }, urgent, (h) => (hurry = h));
+  })().finally(() => checking.delete(k));
+  checking.set(k, { done, hurry: () => hurry() });
+  return done;
+}
+const checking = new Map<string, { done: Promise<number>; hurry: () => void }>();
+
+/**
+ * Every page of a PDF as it will be drawn: its shape (width / height, from pdfinfo's size and rotation), and its
+ * upright turn where that is already known. Lets the viewer give each page its final size, and skip asking for
+ * the turn, before the image arrives. Sizes are cached per document; no shapes when pdfinfo is missing.
+ */
+export async function pageShapes(docId: number, key: string, pages: number): Promise<{ shapes: Record<number, number>; turns: Record<number, number> }> {
+  const dir = path.join(DIR, String(docId)), cache = path.join(dir, "sizes.json");
+  const turns: Record<number, number> = {};
+  for (let n = 1; n <= pages; n++) {
+    const t = path.join(dir, `${n}.turn`);
+    if (fs.existsSync(t)) turns[n] = Number(fs.readFileSync(t, "utf8")) || 0;
+  }
+  if (fs.existsSync(cache)) return { shapes: JSON.parse(fs.readFileSync(cache, "utf8")), turns };
   const file = await localPath(key);
-  if (!file) return 0;
-  return slot(async () => {
-    if (fs.existsSync(out)) return Number(fs.readFileSync(out, "utf8")) || 0;
-    const turn = await orientation(await rawPage(dir, file, kind, n));
-    fs.writeFileSync(out, String(turn));
-    return turn;
-  }, urgent);
+  if (!file) return { shapes: {}, turns };
+  const shapes: Record<number, number> = {};
+  try {
+    const { stdout } = await exec("pdfinfo", ["-f", "1", "-l", String(pages), file], { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
+    const rot: Record<number, number> = {};
+    for (const m of stdout.matchAll(/^Page\s+(\d+)\s+rot:\s+(\d+)/gm)) rot[Number(m[1])] = Number(m[2]);
+    for (const m of stdout.matchAll(/^Page\s+(\d+)\s+size:\s+([\d.]+) x ([\d.]+)/gm)) {
+      const n = Number(m[1]), w = Number(m[2]), h = Number(m[3]);
+      if (w > 0 && h > 0) shapes[n] = (rot[n] ?? 0) % 180 ? h / w : w / h;
+    }
+  } catch { return { shapes: {}, turns }; }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(cache, JSON.stringify(shapes));
+  return { shapes, turns };
 }
 
 const warming = new Set<number>();
@@ -93,7 +152,11 @@ export function warmTurns(docId: number, key: string, pages: number) {
   if (warming.has(docId) || !ocrAvailable()) return;
   warming.add(docId);
   (async () => {
-    for (let n = 1; n <= pages; n++) await pageTurn(docId, key, "pdf", n);
+    for (let n = 1; n <= pages; n++) {
+      // Steps aside while someone is looking at pages, so their pages get both slots.
+      while (Date.now() - lastUrgent < 2000) await new Promise((r) => setTimeout(r, 500));
+      await pageTurn(docId, key, "pdf", n);
+    }
   })().catch((e) => console.error("page check failed", docId, e?.message)).finally(() => warming.delete(docId));
 }
 
@@ -112,7 +175,7 @@ export async function thumbFile(docId: number, key: string, n: number): Promise<
     if (turn) { fs.writeFileSync(`${prefix}.png`, encodePng(rotatePng(decodePng(fs.readFileSync(`${prefix}.png`)), turn))); }
     fs.renameSync(`${prefix}.png`, out);
     return out;
-  });
+  }, "thumb"); // small and quick, and only asked for when in view
 }
 
 /**
@@ -126,7 +189,7 @@ export async function areaFile(docId: number, key: string, kind: string, n: numb
   // The whole page is the page image someone is looking at: served as drawn, ahead of thumbnails.
   if (r.x === 0 && r.y === 0 && r.w === 1 && r.h === 1) {
     const file = await localPath(key);
-    return file ? slot(() => uprightPage(dir, file, kind, n, turn), true) : null;
+    return file ? slot(() => uprightPage(dir, file, kind, n, turn), "image") : null;
   }
   const out = path.join(dir, `area-${n}-${id}${turn ? `-t${turn}` : ""}.png`);
   if (fs.existsSync(out)) return out;
@@ -166,7 +229,7 @@ export async function pageWords(docId: number, key: string, n: number, text: str
     fs.writeFileSync(`${out}.tmp`, JSON.stringify(words ?? []));
     fs.renameSync(`${out}.tmp`, out);
     return { turn, words: words ?? [] };
-  }, true);
+  }); // background: the text layer follows the image
 }
 
 /** One quarter turn clockwise of a box given in fractions of the page, `turn` degrees in all. */

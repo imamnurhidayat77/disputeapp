@@ -1609,6 +1609,6 @@ ul.attlib > li:first-child { border-top: 0; }
 @keyframes page-wait { from { background-position: 100% 0; } to { background-position: 0 0; } }
 /* A page image loads over its small thumbnail, so the page never shows as an empty box. */
 .area-wrap img.page-lqip { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; filter: blur(2px); opacity: .85; }
-.area-wrap img.page-full { position: relative; opacity: 0; transition: opacity 200ms var(--ease-out); }
+.area-wrap img.page-full { position: relative; opacity: 0; transition: opacity 150ms var(--ease-out); }
 .area-wrap img.page-full.in { opacity: 1; }
 @media (max-width: 480px) { .findbar .docview-mode { margin-left: 0; } }

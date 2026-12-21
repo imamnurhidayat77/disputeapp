@@ -8,7 +8,7 @@ import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
-import { thumbFile, areaFile, areaText, pageTurn, pageWords, warmTurns } from "./thumbs.ts";
+import { thumbFile, areaFile, areaText, pageTurn, pageWords, warmTurns, pageShapes } from "./thumbs.ts";
 import type { Region } from "./png.ts";
 import { applyForwards, cleanForwardParties } from "./forward.ts";
 import { runScenario } from "./finance.ts";
@@ -488,15 +488,17 @@ function attachmentView(a: any) {
     : count("done") ? { state: "done", pages: count("done") } : count("none") ? { state: "none", pages: count("none") } : null;
   return { id: a.id, title: a.title, kind: a.kind, size: a.size, from_zip: a.from_zip, page_count: a.kind === "pdf" ? pages.length : null, ocr };
 }
-app.get("/api/documents/:id", (req: Req, res) => {
+app.get("/api/documents/:id", async (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
   if (!d) fail(404, "Not found");
   const role = need(req, d.case_id);
-  if (d.kind === "pdf" && d.file_path && !d.deleted_at) warmTurns(d.id, d.file_path, J(d.pages, []).length);
+  const isPdf = d.kind === "pdf" && d.file_path && !d.deleted_at;
+  if (isPdf) warmTurns(d.id, d.file_path, J(d.pages, []).length);
+  const drawn = isPdf ? await pageShapes(d.id, d.file_path, J(d.pages, []).length) : { shapes: {}, turns: {} };
   const evidence = all("SELECT id FROM evidence WHERE document_id=? AND deleted_at IS NULL ORDER BY id", d.id).map((r) => evidenceView(r.id));
   const highlights = all(`SELECT id, page, start, "end", extract, region FROM highlights WHERE document_id=? ORDER BY page, start`, d.id).map((h) => ({ ...h, region: h.region ? J(h.region, null) : null }));
   res.json({
-    ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence, highlights,
+    ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence, highlights, shapes: drawn.shapes, turns: drawn.turns,
     forwarded: d.forwarded ? J(d.forwarded, null) : null,
     versions: all("SELECT id, version_no, version_label, created_at FROM documents WHERE version_group=? ORDER BY version_no", d.version_group),
     thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? AND parent_id IS NULL AND deleted_at IS NULL ORDER BY doc_date, id", d.case_id, d.thread_id) : [],

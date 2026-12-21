@@ -12,6 +12,7 @@ import { run, get, J, tx } from "./db.ts";
 import { saveBlob, deleteBlob } from "./storage.ts";
 import { unzip, looksLikeZip, ZIP_LIMITS } from "./unzip.ts";
 import { markForOcr, startOcr } from "./ocr.ts";
+import { warmTurns } from "./thumbs.ts";
 import { forwardFields, outerHop } from "./forward.ts";
 
 export type Page = { n: number; label: string; text: string; meta?: any };
@@ -131,6 +132,9 @@ function insertDoc(c: Common, f: Record<string, any>) {
     f.kind === "email" ? f.forwarded ?? "" : null, f.size ?? null, f.zip_name ?? null,
   );
   if (!v.group) run("UPDATE documents SET version_group=? WHERE id=?", r.id, r.id);
+  // Which way up each page stands is worked out now, in the background, so the viewer can size and draw the pages
+  // straight away when the document is first opened.
+  if (f.kind === "pdf" && f.file_path) warmTurns(r.id, f.file_path, (f.pages ?? []).length);
   return r.id;
 }
 
