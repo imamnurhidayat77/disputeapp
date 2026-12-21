@@ -263,6 +263,15 @@ label.block > input, label.block > select, label.block > textarea { margin-top: 
 
 /* document viewer */
 .dl.meta { margin: 0 0 1rem; font-size: .875rem; }
+/* A forwarded email: its original's header, then the forwards as one small line that opens. */
+.fwd { padding: .75rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.fwd .dl.meta { margin: 0; overflow-wrap: anywhere; }
+.fwd-title { margin: 0 0 .5rem; font-size: .8125rem; font-weight: 600; color: var(--heading); }
+.fwd-chain { margin-top: .6rem; font-size: .8125rem; color: var(--muted); }
+.fwd-chain > summary { width: fit-content; }
+.fwd-chain > summary:hover { color: var(--heading); }
+.fwd-chain ol { margin: .4rem 0 0; padding-left: 1.2rem; display: grid; gap: .3rem; overflow-wrap: anywhere; }
+.fwd-by { font-size: .75rem; }
 .dd, .stack { display: grid; gap: .15rem; }
 .stack .cur { color: var(--heading); font-weight: 500; }
 .chips { display: flex; flex-wrap: wrap; gap: .35rem; }

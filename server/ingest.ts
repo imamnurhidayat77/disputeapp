@@ -12,6 +12,7 @@ import { run, get, J, tx } from "./db.ts";
 import { saveBlob, deleteBlob } from "./storage.ts";
 import { unzip, looksLikeZip, ZIP_LIMITS } from "./unzip.ts";
 import { markForOcr, startOcr } from "./ocr.ts";
+import { forwardFields, outerHop } from "./forward.ts";
 
 export type Page = { n: number; label: string; text: string; meta?: any };
 export type Library = "correspondence" | "contracts" | "legal" | "reports" | "financial";
@@ -121,12 +122,13 @@ function insertDoc(c: Common, f: Record<string, any>) {
   const v = nextVersion(c.versionOf);
   const r = run(
     `INSERT INTO documents (case_id, library, title, kind, file_path, mime, sha256, version_group, version_no, version_label, parent_id,
-      doc_date, parties, sender, recipients, subject, message_id, thread_id, in_reply_to, pages, created_by, from_zip)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      doc_date, parties, sender, recipients, subject, message_id, thread_id, in_reply_to, pages, created_by, from_zip, forwarded)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     c.caseId, c.library, f.title, f.kind, f.file_path ?? null, f.mime ?? null, f.sha256 ?? null, v.group, v.no,
     c.versionLabel || (v.no > 1 ? `v${v.no}` : "v1"), f.parent_id ?? null, f.doc_date ?? c.docDate ?? null,
     JSON.stringify(f.parties ?? c.parties ?? []), f.sender ?? null, f.recipients ?? null, f.subject ?? null,
     f.message_id ?? null, f.thread_id ?? null, f.in_reply_to ?? null, JSON.stringify(f.pages ?? []), c.userId, f.from_zip ?? null,
+    f.kind === "email" ? f.forwarded ?? "" : null,
   );
   if (!v.group) run("UPDATE documents SET version_group=? WHERE id=?", r.id, r.id);
   return r.id;
@@ -287,20 +289,25 @@ type Prepared = {
 async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, library: Library, title?: string, unpackZips = false): Promise<Prepared> {
   const thread = m.references[0] || m.inReplyTo || m.messageId || null;
   const head = `From: ${m.from}\nTo: ${m.to}${m.cc ? `\nCc: ${m.cc}` : ""}\nDate: ${m.sent?.text ?? ""}\nSubject: ${m.subject ?? ""}`;
-  const day = m.sent?.day;
+  const bodyText = tidyBody(tidyLinks(m.text.replace(/\r/g, "")));
+  // A forward takes its sender, recipients, date and subject from the original email inside it.
+  const outer = { sender: m.from, recipients: [m.to, m.cc].filter(Boolean).join("; "), doc_date: m.sent?.day ?? null, subject: m.subject ?? "", parties: [...new Set(m.names)] };
+  const fwd = forwardFields(outerHop(head), bodyText, outer);
+  const sender = fwd.sender ?? m.from;
+  const day = fwd.doc_date ?? m.sent?.day;
   const children: Prepared[] = [];
   const unpacked: { name: string; files: number }[] = [];
   const budget = { used: 0 };   // all of one email's zips together stay within the zip limit
   for (const a of m.attachments) {
     // The title is the file name; the document page links back to its email ("Attached to").
     const child = await prepareFile(a.filename, a.content, a.contentType, library, a.filename, true);
-    Object.assign(child.doc, { thread_id: thread, sender: m.from, doc_date: child.doc.doc_date ?? day ?? null });
+    Object.assign(child.doc, { thread_id: thread, sender, doc_date: child.doc.doc_date ?? day ?? null });
     children.push(child);
     if (!unpackZips || !/\.zip$/i.test(a.filename) || !looksLikeZip(a.content)) continue;
     const files = await unpackOnImport(a.filename, a.content, library, ZIP_LIMITS.total - budget.used);
     if (!files) continue;
     for (const f of files) {
-      Object.assign(f.doc, { thread_id: thread, sender: m.from, doc_date: f.doc.doc_date ?? day ?? null });
+      Object.assign(f.doc, { thread_id: thread, sender, doc_date: f.doc.doc_date ?? day ?? null });
       f.zipOf = child;
     }
     budget.used += files.reduce((n, f) => n + f.buf.length, 0);
@@ -310,12 +317,11 @@ async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, li
   return {
     name, buf, sha256: sha(buf), library, children, unpacked: unpacked.length ? unpacked : undefined,
     doc: {
-      mime, kind: "email", title: title || m.subject || name, doc_date: day, parties: [...new Set(m.names)],
-      sender: m.from, recipients: [m.to, m.cc].filter(Boolean).join("; "),
-      subject: m.subject, message_id: m.messageId, thread_id: thread, in_reply_to: m.inReplyTo,
+      mime, kind: "email", title: title || m.subject || name, ...outer, ...fwd, doc_date: day,
+      message_id: m.messageId, thread_id: thread, in_reply_to: m.inReplyTo,
       pages: [
         { n: 1, label: "Message header", text: head, meta: { part: "header", message_id: m.messageId } },
-        { n: 2, label: "Message body", text: tidyBody(tidyLinks(m.text.replace(/\r/g, ""))), meta: { part: "body", message_id: m.messageId } },
+        { n: 2, label: "Message body", text: bodyText, meta: { part: "body", message_id: m.messageId } },
       ],
     },
   };

@@ -9,6 +9,7 @@ import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRAR
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
 import { thumbFile } from "./thumbs.ts";
+import { applyForwards } from "./forward.ts";
 import { runScenario } from "./finance.ts";
 import { documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
@@ -367,6 +368,7 @@ app.get("/api/cases/:cid/documents", (req: Req, res) => {
   if (q.claim) { where.push("d.id IN (SELECT e.document_id FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id WHERE l.claim_id=? AND e.deleted_at IS NULL)"); p.push(q.claim); }
   if (q.latest !== "0") where.push("d.version_no = (SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group)");
   const rows = all(`SELECT d.id, d.library, d.title, d.kind, d.version_no, d.version_label, d.version_group, d.parent_id, d.doc_date, d.parties, d.sender, d.recipients, d.subject, d.thread_id,
+      CASE WHEN d.forwarded LIKE '{%' THEN json_extract(d.forwarded, '$.chain[0].from') END forwarded_by,
       d.important, d.review_status, d.created_at,
       (SELECT p.title FROM documents p WHERE p.id=d.parent_id AND p.deleted_at IS NULL) parent_title,
       (SELECT COUNT(*) FROM documents a WHERE a.parent_id=d.id AND a.deleted_at IS NULL) attachment_count,
@@ -482,6 +484,7 @@ app.get("/api/documents/:id", (req: Req, res) => {
   const highlights = all(`SELECT id, page, start, "end", extract FROM highlights WHERE document_id=? ORDER BY page, start`, d.id);
   res.json({
     ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence, highlights,
+    forwarded: d.forwarded ? J(d.forwarded, null) : null,
     versions: all("SELECT id, version_no, version_label, created_at FROM documents WHERE version_group=? ORDER BY version_no", d.version_group),
     thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? AND parent_id IS NULL AND deleted_at IS NULL ORDER BY doc_date, id", d.case_id, d.thread_id) : [],
     attachments: all("SELECT id, title, kind FROM documents WHERE parent_id=? AND deleted_at IS NULL", d.id),
@@ -1172,6 +1175,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   // Log and keep serving on a stray promise rejection; crash (and let the supervisor restart) on anything worse.
   process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
   try { tx(resumeOcr); } catch (e) { console.error("queueing OCR failed", e); }
+  try { tx(applyForwards); } catch (e) { console.error("reading forwarded emails failed", e); }
   const port = Number(process.env.PORT || 3001);
   app.listen(port, () => console.log(`Dispute platform API on http://localhost:${port} (AI: ${aiEnabled() ? MODEL : "offline template"})`));
 }

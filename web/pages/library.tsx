@@ -44,6 +44,36 @@ function People({ list }: { list?: string | null }) {
   );
 }
 
+const personName = (s: string) => s.replace(/\s*<[^>]*>\s*$/, "").trim() || s;
+const hopDate = (h: { day: string | null; sent: string }) => (h.day ? fmtDate(h.day) : h.sent);
+
+/**
+ * A forwarded email: the original's header (its sender, recipients, date and subject are the email's own fields),
+ * and the forwards around it as one line that opens into the chain. The Message header page below still shows the
+ * file's own outer header, unchanged.
+ */
+function ForwardedHeader({ f }: { f: { original: any; chain: any[] } }) {
+  const o = f.original, first = f.chain[0];
+  return (
+    <section className="fwd" aria-labelledby="fwd-title">
+      <h2 id="fwd-title" className="fwd-title">Original email</h2>
+      <dl className="dl meta fwd-orig">
+        <dt>From</dt><dd>{o.from || "—"}</dd>
+        <dt>To</dt><dd>{o.to || "—"}</dd>
+        {o.cc && <><dt>Cc</dt><dd>{o.cc}</dd></>}
+        <dt>Sent</dt><dd>{o.sent}</dd>
+        <dt>Subject</dt><dd>{o.subject || "—"}</dd>
+      </dl>
+      <details className="fwd-chain">
+        <summary>Forwarded by {personName(first.from)} on {hopDate(first)}{f.chain.length > 1 ? ` · ${f.chain.length - 1} earlier ${f.chain.length === 2 ? "forward" : "forwards"}` : ""}</summary>
+        <ol>
+          {f.chain.map((h, i) => <li key={i}><span className="strong">{h.from}</span> to {h.to || "—"}{h.cc ? <>, cc {h.cc}</> : null}<span className="muted"> · {h.sent} · {h.subject}</span></li>)}
+        </ol>
+      </details>
+    </section>
+  );
+}
+
 export function Library() {
   const { lib = "correspondence" } = useParams();
   const { kase, reload: reloadCase } = useCase();
@@ -129,7 +159,7 @@ export function Library() {
                   <div className="muted small">{d.parent_id && !nested ? <>Attached to {d.parent_title || "an email"} · </> : ""}<span className="kind">{label(d.kind)}</span>{d.attachment_count > 0 && <> · <Paperclip size={12} aria-hidden="true" /> {d.attachment_count} {d.attachment_count === 1 ? "attachment" : "attachments"}</>}{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
                 </td>
                 <td className="nowrap">{fmtDate(d.doc_date) || <span className="muted">—</span>}</td>
-                <td className="small">{lib === "correspondence" ? <><People list={d.sender} />{!nested && <div className="muted"><People list={d.recipients} /></div>}</> : d.parties.join(", ") || <span className="muted">—</span>}</td>
+                <td className="small">{lib === "correspondence" ? <><People list={d.sender} />{!nested && <div className="muted"><People list={d.recipients} /></div>}{d.forwarded_by && <div className="muted fwd-by">Forwarded by {personName(d.forwarded_by)}</div>}</> : d.parties.join(", ") || <span className="muted">—</span>}</td>
                 <td className="small">{d.version_label}</td>
                 <td><span className={`badge ${d.review_status}`}>{label(d.review_status)}</span></td>
                 <td className="num">{d.evidence_count || <span className="muted">—</span>}</td>
@@ -716,7 +746,8 @@ export function DocumentView() {
           </div>
         </div>
         {latest.id !== doc.id && <div className="notice small"><Alert size={14} /> You are viewing an older version. <Link to={`/cases/${kase.id}/documents/${latest.id}`}>Open the latest version ({latest.version_label})</Link></div>}
-        {/* From and To are in the Message header below, so they are not repeated here. */}
+        {/* From and To are in the Message header below, so they are not repeated here; a forward shows its original's. */}
+        {doc.forwarded && <ForwardedHeader f={doc.forwarded} />}
         {(doc.parent || doc.versions.length > 1 || doc.thread.length > 1 || doc.attachments.length > 0) && <dl className="dl meta">
           {doc.parent && <><dt>Attached to</dt><dd><Link to={`/cases/${kase.id}/documents/${doc.parent.id}`}>{doc.parent.title}</Link></dd></>}
           {doc.versions.length > 1 && <><dt>Versions</dt><dd className="chips">{doc.versions.map((v: any) => <Link key={v.id} to={`/cases/${kase.id}/documents/${v.id}`} className={`chip ${v.id === doc.id ? "on" : ""}`}>{v.version_label}</Link>)}</dd></>}
