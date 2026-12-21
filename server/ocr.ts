@@ -27,11 +27,59 @@ export function ocrAvailable(): boolean {
   return available;
 }
 
-/** Marks the empty pages of a freshly read PDF for OCR (up to OCR_MAX_PAGES). */
+// Common English words: a page of real text has many of them (a quarter of its words or more).
+const COMMON = new Set(("the of and to a in for is on that by with as at be or from this you your are any we not will which have has it its an " +
+  "all may been under shall such our us if no other than per but these those there their they he she his her was were can must " +
+  "date page road street limited ltd bank loan agreement contract terms property amount account council plan map report " +
+  "private bag box new zealand auckland information more see please to into over within without where when who what").split(" "));
+const commonShare = (words: string[]) => words.filter((w) => COMMON.has(w.toLowerCase())).length / words.length;
+
+/**
+ * A text layer that cannot be read: a PDF whose fonts map glyphs to the wrong characters. It shows as control
+ * characters or replacement glyphs, as symbol soup, or as letters shifted by a fixed code
+ * ("1SJWBUF CBH" for "Private Bag", every character 31 places off).
+ */
+export function brokenText(text: string): boolean {
+  const chars = text.replace(/\s+/g, "");
+  if (chars.length < 20) return false;
+  const junk = (chars.match(/[\x00-\x08\x0e-\x1f\ufffd\ue000-\uf8ff]/g) || []).length;
+  if (junk / chars.length > 0.3) return true;
+  const odd = (chars.match(/[^\p{L}\p{N}.,;:'"()\[\]\/&%$@#*+=?!\-–—’‘“”•·_|<>]/gu) || []).length;
+  if (odd / chars.length > 0.35) return true;
+  const words = text.match(/[A-Za-z]{2,}/g) || [];
+  if (words.length < 20 || commonShare(words) >= 0.05) return false;
+  // Few real words: if moving every character by one fixed code turns them into English, the layer is shifted.
+  // Tokens without letters (dates, amounts) are left out: shifted digits become letters and fake words.
+  const tokens = (text.slice(0, 4000).match(/\S+/g) || []).filter((t) => /[A-Za-z]/.test(t));
+  for (let k = -64; k <= 64; k++) {
+    if (!k) continue;
+    const moved = tokens.map((t) => t.replace(/[\x21-\x7e]/g, (c) => { const v = c.charCodeAt(0) + k; return v > 32 && v < 127 ? String.fromCharCode(v) : " "; })).join(" ");
+    const w = moved.match(/[A-Za-z]{3,}/g) || [];
+    const hits = w.filter((x) => COMMON.has(x.toLowerCase())).length;
+    if (hits >= 6 && hits / w.length >= 0.2) return true;
+  }
+  return false;
+}
+
+/** Pages of a document whose offsets something relies on: evidence (in the Trash too) and important passages. */
+function pagesInUse(docId: number) {
+  return new Set<number>([
+    ...all<{ location: string }>("SELECT location FROM evidence WHERE document_id = ?", docId).map((e) => Number(J(e.location, {}).page)),
+    ...all<{ page: number }>("SELECT page FROM highlights WHERE document_id = ?", docId).map((h) => h.page),
+  ]);
+}
+
+/** Queues a page for OCR; a broken text layer is dropped first, since it reads as nonsense. */
+function queue(p: Page, n: number) {
+  if (brokenText(p.text)) { p.text = ""; p.meta = { ...p.meta, layer: "broken" }; }
+  p.meta = { ...p.meta, ocr: n < OCR_MAX_PAGES ? "pending" : "skipped" };
+}
+
+/** Marks the empty pages and the pages with an unreadable text layer of a freshly read PDF for OCR (up to OCR_MAX_PAGES). */
 export function markForOcr(pages: Page[]): Page[] {
   if (!ocrAvailable()) return pages;
   let n = 0;
-  for (const p of pages) if (!p.text.trim()) p.meta = { ...p.meta, ocr: n++ < OCR_MAX_PAGES ? "pending" : "skipped" };
+  for (const p of pages) if (!p.text.trim() || brokenText(p.text)) queue(p, n++);
   return pages;
 }
 
@@ -119,13 +167,17 @@ async function loop() {
 /** At start: PDFs imported before OCR existed get their empty pages queued once, then the reader starts. */
 export function resumeOcr() {
   if (!ocrAvailable()) return;
-  const docs = all<{ id: number; pages: string }>("SELECT id, pages FROM documents WHERE kind = 'pdf' AND deleted_at IS NULL");
+  const docs = all<{ id: number; case_id: number; pages: string }>("SELECT id, case_id, pages FROM documents WHERE kind = 'pdf' AND deleted_at IS NULL");
   for (const d of docs) {
     const pages = J(d.pages, []) as Page[];
-    if (!pages.some((p) => !p.text.trim() && !p.meta?.ocr)) continue;
-    let n = pages.filter((p) => p.meta?.ocr === "pending").length;
-    for (const p of pages) if (!p.text.trim() && !p.meta?.ocr) p.meta = { ...p.meta, ocr: n++ < OCR_MAX_PAGES ? "pending" : "skipped" };
+    // Empty pages, and pages whose text layer is broken unless evidence or an important passage points into them.
+    const todo = (p: Page, used?: Set<number>) => !p.meta?.ocr && (!p.text.trim() || (brokenText(p.text) && !used?.has(p.n)));
+    if (!pages.some((p) => todo(p))) continue;
+    const used = pagesInUse(d.id);
+    let n = pages.filter((p) => p.meta?.ocr === "pending").length, broken = 0;
+    for (const p of pages) if (todo(p, used)) { if (p.text.trim()) broken++; queue(p, n++); }
     run("UPDATE documents SET pages = ? WHERE id = ?", JSON.stringify(pages), d.id);
+    if (broken) audit(d.case_id, null, "document.ocr_broken_layer", { document: d.id, pages: broken });
   }
   startOcr();
 }
@@ -138,15 +190,13 @@ export function resumeOcr() {
 export function queueReadAgain(docId: number): { queued: number; kept: number } {
   const d = get<{ pages: string }>("SELECT pages FROM documents WHERE id = ?", docId)!;
   const pages = J(d.pages, []) as Page[];
-  const used = new Set<number>([
-    ...all<{ location: string }>("SELECT location FROM evidence WHERE document_id = ?", docId).map((e) => Number(J(e.location, {}).page)),
-    ...all<{ page: number }>("SELECT page FROM highlights WHERE document_id = ?", docId).map((h) => h.page),
-  ]);
+  const used = pagesInUse(docId);
   let queued = 0, kept = 0;
   for (const p of pages) {
-    if (p.meta?.ocr !== "done" && p.meta?.ocr !== "none") continue;
+    const ocrPage = p.meta?.ocr === "done" || p.meta?.ocr === "none", broken = !p.meta?.ocr && brokenText(p.text);
+    if (!ocrPage && !broken) continue;
     if (used.has(p.n)) { kept++; continue; }
-    p.meta = { ...p.meta, ocr: "pending" };
+    if (broken) queue(p, 0); else p.meta = { ...p.meta, ocr: "pending" };
     queued++;
   }
   if (queued) run("UPDATE documents SET pages = ? WHERE id = ?", JSON.stringify(pages), docId);

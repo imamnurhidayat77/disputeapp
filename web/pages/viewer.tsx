@@ -194,7 +194,10 @@ function GapRow({ doc, b }: { doc: any; b: Extract<Block, { kind: "gap" }> }) {
   const a = b.pages[0].n, z = b.pages[b.pages.length - 1].n;
   const which = a === z ? `Page ${a}` : `Pages ${a}–${z}`;
   const ocrNone = b.pages.every((p) => p.meta?.ocr === "none");
-  const what = b.pending ? "scanned image, OCR pending" : ocrNone ? "scanned image, no words found by OCR" : "no text (scanned image or blank)";
+  // "broken": the file has a text layer, but its letters come out as nonsense, so the page is read from its image.
+  const broken = b.pages.every((p) => p.meta?.layer === "broken");
+  const what = b.pending ? (broken ? "the text in the file is unreadable, reading it with OCR" : "scanned image, OCR pending")
+    : ocrNone ? (broken ? "the text in the file is unreadable and OCR found no words" : "scanned image, no words found by OCR") : "no text (scanned image or blank)";
   return (
     <div id={blockId(b)} className={`gaprow ${b.pending ? "pending" : ""}`} data-first={a} data-last={z} role={b.pending ? "status" : undefined}>
       <ScanText size={15} aria-hidden="true" />
