@@ -1,5 +1,7 @@
 // Stand-in for poppler's pdftotext on macOS versions Homebrew cannot build poppler for.
 // Supports the calls the server makes: pdftotext [-layout] -enc UTF-8 <file.pdf> -
+// and pdftotext -bbox-layout -f <n> -l <n> <file.pdf> - (each word with its box in points, top-left origin,
+// in the frame pdftoppm here draws the page: the media box as stored).
 // Prints each page's text followed by a form feed, like pdftotext. With -layout, text on the same row
 // stays on one line and each piece is placed at the column of its position on the page (tables).
 //
@@ -78,6 +80,36 @@ func layoutText(_ page: PDFPage) -> String {
     out.append(line)
   }
   return out.joined(separator: "\n")
+}
+
+func xml(_ t: String) -> String { t.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;") }
+
+func bboxPage(_ page: PDFPage) -> String {
+  // characterBounds is in the page's display frame; the page transform brings it back to the media box.
+  let box = page.bounds(for: .mediaBox), toMedia = page.transform(for: .mediaBox)
+  var out = "<page width=\"\(box.width)\" height=\"\(box.height)\">\n"
+  var word = "", r = CGRect.null, idx = 0
+  func flush() {
+    if !word.isEmpty && !r.isNull { out += "<word xMin=\"\(r.minX - box.minX)\" yMin=\"\(box.maxY - r.maxY)\" xMax=\"\(r.maxX - box.minX)\" yMax=\"\(box.maxY - r.minY)\">\(xml(word))</word>\n" }
+    word = ""; r = .null
+  }
+  for ch in (page.string ?? "") {
+    let c = String(ch), b = page.characterBounds(at: idx).applying(toMedia)
+    idx += (c as NSString).length // characterBounds counts UTF-16 units
+    if c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || b.isEmpty { flush(); continue }
+    word += c; r = r.union(b)
+  }
+  flush()
+  return out + "</page>\n"
+}
+
+if args.contains("-bbox-layout") || args.contains("-bbox") {
+  func num(_ flag: String) -> Int? { args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? Int(args[$0 + 1]) : nil } }
+  let first = num("-f") ?? 1, last = num("-l") ?? doc.pageCount
+  var out = "<html><body><doc>\n"
+  for n in first...max(first, last) { if let p = doc.page(at: n - 1) { out += bboxPage(p) } }
+  FileHandle.standardOutput.write((out + "</doc></body></html>\n").data(using: .utf8)!)
+  exit(0)
 }
 
 let layout = args.contains("-layout")

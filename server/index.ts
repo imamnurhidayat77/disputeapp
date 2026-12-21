@@ -8,7 +8,7 @@ import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
-import { thumbFile, areaFile, areaText, pageTurn, pageWords, alignWords } from "./thumbs.ts";
+import { thumbFile, areaFile, areaText, pageTurn, pageWords } from "./thumbs.ts";
 import type { Region } from "./png.ts";
 import { applyForwards, cleanForwardParties } from "./forward.ts";
 import { runScenario } from "./finance.ts";
@@ -601,9 +601,9 @@ app.get("/api/documents/:id/words", async (req: Req, res) => {
   const n = Number(req.query.page), page = d.kind === "pdf" ? J(d.pages, []).find((p: any) => p.n === n) : null;
   if (!Number.isInteger(n) || !page) fail(400, "Page not found");
   if (!d.file_path) { res.json({ turn: 0, words: [] }); return; }
-  const r = await pageWords(d.id, d.file_path, n);
+  const r = await pageWords(d.id, d.file_path, n, String(page.text || ""), page.meta?.ocr === "done");
   res.setHeader("Cache-Control", "private, no-cache");
-  res.json({ turn: r.turn, words: alignWords(r.words, String(page.text || "")) });
+  res.json(r);
 });
 // Only a caption for the user to check: the area's image is the evidence.
 app.post("/api/documents/:id/area-text", async (req: Req, res) => {

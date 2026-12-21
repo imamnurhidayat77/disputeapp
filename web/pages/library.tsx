@@ -754,10 +754,14 @@ function DocumentPage() {
     catch (e: any) { setSummary({ err: e.message }); }
   };
   const [selRange, setSelRange] = useState<Range | null>(null);
-  // How a PDF's pages show: all Page image (the default: the original as it looks, with its words selectable and
-  // searchable on it), all Text, or Auto (text, except the pages below). Remembered for each document on this browser.
+  // How a PDF's pages show: all Page image (the original as it looks, with its words selectable and searchable on
+  // it), all Text, or Auto (text, except the pages below). Page image by default; Text on screens under 640px,
+  // where a whole page is too small to read. Remembered for each document on this browser.
   const viewKey = `dp-doc-pages-${id}`;
-  const [view, setViewState] = useState<"auto" | "text" | "image">(() => { const v = localStorage.getItem(viewKey); return v === "text" || v === "auto" ? v : "image"; });
+  const [view, setViewState] = useState<"auto" | "text" | "image">(() => {
+    const v = localStorage.getItem(viewKey);
+    return v === "text" || v === "auto" || v === "image" ? v : window.matchMedia("(max-width: 639px)").matches ? "text" : "image";
+  });
   // A page the user switched with its own button (Show text / Select area) keeps that choice.
   const [own, setOwn] = useState<Record<number, boolean>>({});
   // Pages whose image is turned to stand upright (sideways or upside down as stored), as they are checked.
