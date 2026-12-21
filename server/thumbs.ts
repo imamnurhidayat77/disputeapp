@@ -9,8 +9,8 @@ import "./pdftools.ts";
 import { DATA_DIR } from "./db.ts";
 import { localPath } from "./storage.ts";
 import PDFDocument from "pdfkit";
-import { cropPng, decodePng, encodePng, type Region } from "./png.ts";
-import { ocrAvailable, readImage } from "./ocr.ts";
+import { cropPng, decodePng, encodePng, rotatePng, type Region } from "./png.ts";
+import { ocrAvailable, orientation, readImage } from "./ocr.ts";
 
 const exec = promisify(execFile);
 const DIR = path.join(DATA_DIR, "cache", "thumbs");
@@ -24,22 +24,6 @@ async function slot<T>(fn: () => Promise<T>): Promise<T> {
   if (active >= 2) await new Promise<void>((r) => waiting.push(r));
   active++;
   try { return await fn(); } finally { active--; waiting.shift()?.(); }
-}
-
-/** The PNG file of page n of a stored PDF, rendered once. Null when the stored file is missing. */
-export async function thumbFile(docId: number, key: string, n: number): Promise<string | null> {
-  const out = path.join(DIR, String(docId), `${n}.png`);
-  if (fs.existsSync(out)) return out;
-  const file = await localPath(key);
-  if (!file) return null;
-  return slot(async () => {
-    if (fs.existsSync(out)) return out;
-    fs.mkdirSync(path.dirname(out), { recursive: true });
-    const prefix = `${out}.${process.pid}.tmp`;
-    await exec("pdftoppm", ["-png", "-r", DPI, "-f", String(n), "-l", String(n), "-singlefile", file, prefix], { timeout: 30_000 });
-    fs.renameSync(`${prefix}.png`, out);
-    return out;
-  });
 }
 
 // Areas are cut from a page drawn at 200 dpi: sharp in the pack and readable for OCR.
@@ -58,26 +42,74 @@ async function imageAsPdf(file: string, out: string) {
   return out;
 }
 
+/** Page n drawn at AREA_DPI as stored (not turned), cached. Call inside a slot. */
+async function rawPage(dir: string, file: string, kind: string, n: number) {
+  const page = path.join(dir, `${n}@${AREA_DPI}.png`);
+  if (fs.existsSync(page)) return page;
+  fs.mkdirSync(dir, { recursive: true });
+  // An image is drawn at its own pixels (72 dpi on a page of its size in points); a PDF page at AREA_DPI.
+  const src = kind === "image" ? await imageAsPdf(file, path.join(dir, "image.pdf")) : file, dpi = kind === "image" ? "72" : String(AREA_DPI);
+  const prefix = `${page}.${process.pid}.tmp`;
+  await exec("pdftoppm", ["-png", "-r", dpi, "-f", String(n), "-l", String(n), "-singlefile", src, prefix], { timeout: 60_000 });
+  fs.renameSync(`${prefix}.png`, page);
+  return page;
+}
+
 /**
- * The PNG file of an area of page n (a JPG or PNG has one page), cut from the stored file. `r` is in fractions of
- * the page's width and height. Null when the stored file is missing.
+ * How far page n of a PDF must be turned (degrees clockwise) to stand upright, from the OCR orientation check
+ * (--psm 0) on the page image; 0 for images, when OCR is not installed, or when the check is unsure. Cached.
  */
-export async function areaFile(docId: number, key: string, kind: string, n: number, r: Region): Promise<string | null> {
-  const dir = path.join(DIR, String(docId)), id = [r.x, r.y, r.w, r.h].map((v) => Math.round(v * 10000)).join("-");
-  const out = path.join(dir, `area-${n}-${id}.png`);
+export async function pageTurn(docId: number, key: string, kind: string, n: number): Promise<number> {
+  if (kind !== "pdf" || !ocrAvailable()) return 0;
+  const dir = path.join(DIR, String(docId)), out = path.join(dir, `${n}.turn`);
+  if (fs.existsSync(out)) return Number(fs.readFileSync(out, "utf8")) || 0;
+  const file = await localPath(key);
+  if (!file) return 0;
+  return slot(async () => {
+    if (fs.existsSync(out)) return Number(fs.readFileSync(out, "utf8")) || 0;
+    const turn = await orientation(await rawPage(dir, file, kind, n));
+    fs.writeFileSync(out, String(turn));
+    return turn;
+  });
+}
+
+/** The small PNG of page n of a stored PDF, turned upright, rendered once. Null when the stored file is missing. */
+export async function thumbFile(docId: number, key: string, n: number): Promise<string | null> {
+  const turn = await pageTurn(docId, key, "pdf", n);
+  const out = path.join(DIR, String(docId), turn ? `${n}-t${turn}.png` : `${n}.png`);
   if (fs.existsSync(out)) return out;
   const file = await localPath(key);
   if (!file) return null;
   return slot(async () => {
     if (fs.existsSync(out)) return out;
-    fs.mkdirSync(dir, { recursive: true });
-    const page = path.join(dir, `${n}@${AREA_DPI}.png`);
-    if (!fs.existsSync(page)) {
-      // An image is drawn at its own pixels (72 dpi on a page of its size in points); a PDF page at AREA_DPI.
-      const src = kind === "image" ? await imageAsPdf(file, path.join(dir, "image.pdf")) : file, dpi = kind === "image" ? "72" : String(AREA_DPI);
-      const prefix = `${page}.${process.pid}.tmp`;
-      await exec("pdftoppm", ["-png", "-r", dpi, "-f", String(n), "-l", String(n), "-singlefile", src, prefix], { timeout: 60_000 });
-      fs.renameSync(`${prefix}.png`, page);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    const prefix = `${out}.${process.pid}.tmp`;
+    await exec("pdftoppm", ["-png", "-r", DPI, "-f", String(n), "-l", String(n), "-singlefile", file, prefix], { timeout: 30_000 });
+    if (turn) { fs.writeFileSync(`${prefix}.png`, encodePng(rotatePng(decodePng(fs.readFileSync(`${prefix}.png`)), turn))); }
+    fs.renameSync(`${prefix}.png`, out);
+    return out;
+  });
+}
+
+/**
+ * The PNG file of an area of page n (a JPG or PNG has one page), cut from the stored file. `r` is in fractions of
+ * the page image turned by `r.turn` (the upright page the user drew on; none for areas drawn before pages were
+ * turned). Null when the stored file is missing.
+ */
+export async function areaFile(docId: number, key: string, kind: string, n: number, r: Region): Promise<string | null> {
+  const turn = r.turn || 0;
+  const dir = path.join(DIR, String(docId)), id = [r.x, r.y, r.w, r.h].map((v) => Math.round(v * 10000)).join("-");
+  const out = path.join(dir, `area-${n}-${id}${turn ? `-t${turn}` : ""}.png`);
+  if (fs.existsSync(out)) return out;
+  const file = await localPath(key);
+  if (!file) return null;
+  return slot(async () => {
+    if (fs.existsSync(out)) return out;
+    let page = await rawPage(dir, file, kind, n);
+    if (turn) {
+      const upright = path.join(dir, `${n}@${AREA_DPI}-t${turn}.png`);
+      if (!fs.existsSync(upright)) { fs.writeFileSync(`${upright}.tmp`, encodePng(rotatePng(decodePng(fs.readFileSync(page)), turn))); fs.renameSync(`${upright}.tmp`, upright); }
+      page = upright;
     }
     fs.writeFileSync(`${out}.tmp`, encodePng(cropPng(decodePng(fs.readFileSync(page)), r)));
     fs.renameSync(`${out}.tmp`, out);

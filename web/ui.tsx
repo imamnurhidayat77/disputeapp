@@ -138,7 +138,7 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
 export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label: string }) {
   return (
     <div className="segmented" role="radiogroup" aria-label={label}>
-      {options.map((o) => <button key={o.value} type="button" role="radio" aria-checked={value === o.value} className={value === o.value ? "on" : ""} onClick={() => onChange(o.value)}>{o.label}</button>)}
+      {options.map((o) => <button key={o.value} type="button" role="radio" aria-checked={value === o.value} className={`seg ${value === o.value ? "on" : ""}`} onClick={() => onChange(o.value)}>{o.label}</button>)}
     </div>
   );
 }

@@ -49,7 +49,20 @@ export function encodePng({ w, h, ch, px }: Png): Buffer {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }
 
-export type Region = { x: number; y: number; w: number; h: number };
+/** The image turned clockwise by `deg` (0, 90, 180 or 270). */
+export function rotatePng(img: Png, deg: number): Png {
+  const turn = ((deg % 360) + 360) % 360;
+  if (!turn) return img;
+  const { w, h, ch, px } = img, side = turn === 90 || turn === 270, W = side ? h : w, H = side ? w : h, o = Buffer.alloc(W * H * ch);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const X = turn === 90 ? h - 1 - y : turn === 180 ? w - 1 - x : y, Y = turn === 90 ? x : turn === 180 ? h - 1 - y : w - 1 - x;
+    px.copy(o, (Y * W + X) * ch, (y * w + x) * ch, (y * w + x + 1) * ch);
+  }
+  return { w: W, h: H, ch, px: o };
+}
+
+/** An area in fractions of the page image; `turn` is how far that image was turned upright (degrees clockwise). */
+export type Region = { x: number; y: number; w: number; h: number; turn?: number };
 
 /** The part of an image inside `r`, whose values are fractions of the image's width and height. */
 export function cropPng(img: Png, r: Region): Png {

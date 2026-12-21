@@ -4,7 +4,7 @@
 // and important passages line up.
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { fileUrl } from "../api";
+import { api, fileUrl } from "../api";
 import { flowText } from "../flowText";
 import { SearchInput } from "../ui";
 import { ChevronDown, ChevronRight, ChevronUp, Crop, External, ScanText } from "../icons";
@@ -65,9 +65,9 @@ export function findHits(pages: Page[], isPdf: boolean, q: string): Hit[] {
 
 /* ------------------------------------------------------------------ find bar */
 
-export function FindBar({ query, onQuery, hits, cur, onStep, inputRef, pages, onJump }: {
+export function FindBar({ query, onQuery, hits, cur, onStep, inputRef, pages, onJump, children }: {
   query: string; onQuery: (q: string) => void; hits: number; cur: number; onStep: (d: 1 | -1) => void;
-  inputRef: React.RefObject<HTMLInputElement | null>; pages?: Page[]; onJump: (n: number) => void;
+  inputRef: React.RefObject<HTMLInputElement | null>; pages?: Page[]; onJump: (n: number) => void; children?: React.ReactNode;
 }) {
   const searching = query.trim().length >= 2;
   return (
@@ -84,6 +84,7 @@ export function FindBar({ query, onQuery, hits, cur, onStep, inputRef, pages, on
         <option value="">Go to page…</option>
         {pages.map((p) => <option key={p.n} value={p.n}>Page {p.n} · {STATE_LABEL[pageState(p)]}</option>)}
       </select>}
+      {children}
     </div>
   );
 }
@@ -147,7 +148,6 @@ export function areaMarks(doc: any, n: number): AreaMark[] {
     ...doc.highlights.filter((h: any) => h.region && h.page === n).map((h: any) => ({ key: `h${h.id}`, region: h.region, kind: "hl" as const, label: "Important area", hl: h.id })),
   ];
 }
-const WHOLE: Region = { x: 0, y: 0, w: 1, h: 1 };
 
 export function DocPages({ doc, hits, cur, force, onPage, areaPages, onAreaPage, picking, selected, onPick }: {
   doc: any; hits: Hit[]; cur: number; force: Set<number>; onPage: (n: number) => void;
@@ -199,7 +199,7 @@ export function DocPages({ doc, hits, cur, force, onPage, areaPages, onAreaPage,
             </header>
             {isPdf && areaPages.has(b.page.n) ? <>
               {picking && <p className="area-hint small muted">Drag over the page to choose an area, such as a table, a signature or a picture.</p>}
-              <AreaPicker src={areaUrl(doc.id, b.page.n, WHOLE)} alt={`Page ${b.page.n} of ${doc.title}`} marks={areaMarks(doc, b.page.n)} picking={picking}
+              <PageImage docId={doc.id} n={b.page.n} alt={`Page ${b.page.n} of ${doc.title}`} marks={areaMarks(doc, b.page.n)} picking={picking}
                 selected={selected?.page === b.page.n ? selected.region : null} onPick={(r) => onPick(b.page.n, r)} />
             </> : <Lazy estimate={estimateHeight(b.page)} force={force.has(b.page.n)}>
               {() => b.page.meta?.part === "body" && !b.page.text.trim()
@@ -377,12 +377,50 @@ export function SelectionPopover({ range, children, onClose }: { range: Range; c
 
 /* ------------------------------------------------------------------ areas of a page image */
 
-export type Region = { x: number; y: number; w: number; h: number };
+/** An area in fractions of a page image; `turn` is how far that image was turned upright (degrees clockwise). */
+export type Region = { x: number; y: number; w: number; h: number; turn?: number };
 export type AreaMark = { key: string; region: Region; kind: "ev" | "hl"; label: string; ev?: number; hl?: number };
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const pct = (r: Region) => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
 /** The image of an area of page `page`, cut by the server from the stored file. */
-export const areaUrl = (docId: number, page: number, r: Region) => fileUrl(`/documents/${docId}/area?page=${page}&x=${r.x}&y=${r.y}&w=${r.w}&h=${r.h}`);
+export const areaUrl = (docId: number, page: number, r: Region) => fileUrl(`/documents/${docId}/area?page=${page}&x=${r.x}&y=${r.y}&w=${r.w}&h=${r.h}${r.turn ? `&turn=${r.turn}` : ""}`);
+
+/** A region of an image, given for that image turned clockwise by `from` degrees, for the image turned by `to`. */
+export function turnRegion(r: Region, from: number, to: number): Region {
+  let out = { x: r.x, y: r.y, w: r.w, h: r.h };
+  // Each quarter turn clockwise moves the point (x, y) to (1 - y, x).
+  for (let q = (((to - from) % 360) + 360) % 360 / 90; q > 0; q--) out = { x: 1 - (out.y + out.h), y: out.x, w: out.h, h: out.w };
+  return { ...out, ...(to ? { turn: to } : {}) };
+}
+
+/**
+ * A PDF page as its image, turned upright the way the OCR orientation check found it, with its marked areas.
+ * New areas are drawn (and later cut) on this upright image; older ones are moved onto it.
+ */
+function PageImage({ docId, n, alt, marks, picking, selected, onPick }: {
+  docId: number; n: number; alt: string; marks: AreaMark[]; picking: boolean; selected: Region | null; onPick: (r: Region) => void;
+}) {
+  const [turn, setTurn] = useState<number | null>(null);
+  const holder = useRef<HTMLDivElement>(null);
+  // Asked for only when the page comes near the screen: with every page shown as an image, the server reads
+  // the orientation of the pages being looked at first.
+  useEffect(() => {
+    const el = holder.current;
+    if (!el) return;
+    const io = new IntersectionObserver((es) => {
+      if (!es.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      api(`/documents/${docId}/turn?page=${n}`).then((r: any) => setTurn(r.turn || 0), () => setTurn(0));
+    }, { rootMargin: "800px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [docId, n]);
+  if (turn === null) return <div ref={holder} className="area-wrap loading" aria-busy="true" aria-label={`Loading ${alt}`} />;
+  const here = (r: Region) => turnRegion(r, r.turn || 0, turn);
+  return <AreaPicker src={areaUrl(docId, n, { x: 0, y: 0, w: 1, h: 1, ...(turn ? { turn } : {}) })} alt={alt} picking={picking}
+    marks={marks.map((m) => ({ ...m, region: here(m.region) }))} selected={selected ? here(selected) : null}
+    onPick={(r) => onPick(turn ? { ...r, turn } : r)} />;
+}
 /** The id of the chosen area's box, which the action popover sits next to. */
 export const AREA_SEL = "area-sel";
 

@@ -8,7 +8,7 @@ import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
-import { thumbFile, areaFile, areaText } from "./thumbs.ts";
+import { thumbFile, areaFile, areaText, pageTurn } from "./thumbs.ts";
 import type { Region } from "./png.ts";
 import { applyForwards, cleanForwardParties } from "./forward.ts";
 import { runScenario } from "./finance.ts";
@@ -564,7 +564,10 @@ function areaOf(d: any, b: any): { page: number; region: Region } {
   const [x, y, w, h] = v.map((n) => Math.round(n * 10000) / 10000);
   if (w < 0.01 || h < 0.01) fail(400, "Draw a larger area.");
   if (x + w > 1.0001 || y + h > 1.0001) fail(400, "The area is not valid.");
-  return { page, region: { x, y, w: Math.min(w, 1 - x), h: Math.min(h, 1 - y) } };
+  // The page image the area was drawn on, turned upright by this many degrees (none for older areas).
+  const turn = Number(r?.turn ?? 0);
+  if (![0, 90, 180, 270].includes(turn)) fail(400, "The area is not valid.");
+  return { page, region: { x, y, w: Math.min(w, 1 - x), h: Math.min(h, 1 - y), ...(turn ? { turn } : {}) } };
 }
 async function areaPng(d: any, b: any) {
   const a = areaOf(d, b);
@@ -580,6 +583,15 @@ app.get("/api/documents/:id/area", async (req: Req, res) => {
   const file = await areaPng(d, req.query);
   res.setHeader("Cache-Control", "private, max-age=86400");
   res.type("png").sendFile(file);
+});
+// How far a PDF page's image is turned to stand upright (from the OCR orientation check), so areas are drawn on it.
+app.get("/api/documents/:id/turn", async (req: Req, res) => {
+  const d = get("SELECT id, case_id, kind, file_path, pages FROM documents WHERE id=? AND deleted_at IS NULL", req.params.id);
+  if (!d) fail(404, "Not found");
+  need(req, d.case_id);
+  const n = Number(req.query.page);
+  if (!Number.isInteger(n) || !(d.kind === "image" ? n === 1 : J(d.pages, []).some((p: any) => p.n === n))) fail(400, "Page not found");
+  res.json({ turn: d.file_path ? await pageTurn(d.id, d.file_path, d.kind, n) : 0 });
 });
 // Only a caption for the user to check: the area's image is the evidence.
 app.post("/api/documents/:id/area-text", async (req: Req, res) => {

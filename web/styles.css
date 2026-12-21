@@ -981,7 +981,7 @@ a.tl-title:hover { text-decoration: underline; }
 
 /* buttons: a soft top light on the primary, a real press, and a hover lift on pointer devices */
 button, .btn { border-radius: var(--r); transition: background-color 150ms ease, border-color 150ms ease, box-shadow 180ms ease, color 150ms ease, transform 140ms var(--ease-out); }
-button:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.template):not(.danger):not(.switcher-btn):not(.navgroup):not(.cal-day):not(.dateinput-btn):not(.sortbtn), .btn:not(.secondary):not(.ghost) {
+button:not(.secondary):not(.seg):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.template):not(.danger):not(.switcher-btn):not(.navgroup):not(.cal-day):not(.dateinput-btn):not(.sortbtn), .btn:not(.secondary):not(.ghost) {
   background-image: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 55%);
   box-shadow: 0 1px 2px rgba(15, 26, 46, .18), inset 0 1px 0 rgba(255,255,255,.10);
 }
@@ -1098,7 +1098,7 @@ button.sm, .btn.sm { font-size: .8125rem; }
 .side a.active { background: rgba(255, 255, 255, .13); font-weight: 600; }
 .side a.active .count { margin-right: 0; }
 /* the main action of a screen: brand yellow with dark ink text (12:1) */
-button:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.template):not(.danger):not(.switcher-btn):not(.navgroup):not(.cal-day):not(.dateinput-btn):not(.sortbtn), .btn:not(.secondary):not(.ghost) {
+button:not(.secondary):not(.seg):not(.ghost):not(.link):not(.tab):not(.iconbtn):not(.template):not(.danger):not(.switcher-btn):not(.navgroup):not(.cal-day):not(.dateinput-btn):not(.sortbtn), .btn:not(.secondary):not(.ghost) {
   background-color: var(--brand); border-color: #e9b000; color: #1f1700;
   background-image: linear-gradient(180deg, rgba(255,255,255,.22), rgba(255,255,255,0) 60%);
   box-shadow: 0 1px 2px rgba(120, 80, 0, .22), inset 0 1px 0 rgba(255,255,255,.35);
@@ -1591,3 +1591,7 @@ ul.attlib > li:first-child { border-top: 0; }
 .from-email a { color: inherit; }
 .also-in { display: inline-block; margin-right: .4rem; padding: 0 .35rem; border-radius: 4px; background: var(--brand-tint); color: var(--brand-ink); font-size: .6875rem; font-weight: 600; }
 @media (max-width: 480px) { .attlib-row select { width: 100%; } .attlib-why { margin-left: 0; } }
+/* Text / Page image switch at the end of the find bar; a page image waits in a page-shaped box. */
+.findbar .docview-mode { margin-left: auto; }
+.area-wrap.loading { aspect-ratio: 1 / 1.414; background: var(--panel); border-radius: 6px; }
+@media (max-width: 480px) { .findbar .docview-mode { margin-left: 0; } }
