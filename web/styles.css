@@ -1399,3 +1399,5 @@ button.hl-jump:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; 
 .tbl tr.attrow > td:first-child { padding-left: 2.4rem; position: relative; }
 .tbl tr.attrow .attclip { position: absolute; left: 1.05rem; top: 1.05rem; color: var(--muted); }
 .tbl tr.attrow { background: #fafafa; }
+/* The screen-reader copy is absolutely positioned: keep it inside the cell, or it escapes the table's scroll box and widens the page. */
+.people { position: relative; }

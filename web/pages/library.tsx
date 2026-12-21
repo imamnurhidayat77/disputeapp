@@ -37,7 +37,7 @@ function People({ list }: { list?: string | null }) {
   const people = [...list.matchAll(/"?([^"<>,;]*?)"?\s*<([^>]+)>|([^\s,;<>"]+@[^\s,;<>"]+)/g)].map((m) => (m[1] || "").trim() || m[2] || m[3]);
   if (!people.length) return <>{list}</>;
   return (
-    <span title={list}>
+    <span className="people" title={list}>
       <span aria-hidden="true">{people[0]}{people.length > 1 && <span className="muted"> +{people.length - 1}</span>}</span>
       <span className="sr-only">{list}</span>
     </span>
