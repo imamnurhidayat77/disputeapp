@@ -1,6 +1,7 @@
 # Runs the app on a VPS: the app container (same image as the Cloudflare deploy: poppler + Litestream)
 # and a Cloudflare Tunnel that publishes it on your domain with HTTPS. No port is opened to the internet.
-# Files and the database live in the "data" volume; Litestream streams the database to R2 as a backup.
+# Files and the database live in the "data" volume; Litestream streams the database to R2 as a backup
+# and "files-backup" copies the files there every hour.
 services:
   app:
     build:
@@ -16,6 +17,30 @@ services:
     volumes:
       - data:/data
     # No published port: only the tunnel container reaches the app, so it cannot clash with other apps on the VPS.
+
+  files-backup:
+    image: rclone/rclone:1.76.1
+    restart: unless-stopped
+    init: true
+    # Same user as the app ("node"); it only needs to read the files.
+    user: "1000:1000"
+    entrypoint: ["sh", "/files-backup.sh"]
+    environment:
+      R2_BUCKET: ${R2_BUCKET}
+      RCLONE_CONFIG: /dev/null
+      RCLONE_CONFIG_R2_TYPE: s3
+      RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+      RCLONE_CONFIG_R2_REGION: auto
+      RCLONE_CONFIG_R2_ENDPOINT: https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+      RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${LITESTREAM_ACCESS_KEY_ID}
+      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${LITESTREAM_SECRET_ACCESS_KEY}
+      # The token reaches this bucket only and may not create or list buckets.
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+    volumes:
+      - data:/data:ro
+      - ./files-backup.sh:/files-backup.sh:ro
+    depends_on:
+      - app
 
   tunnel:
     image: cloudflare/cloudflared:2026.12.2

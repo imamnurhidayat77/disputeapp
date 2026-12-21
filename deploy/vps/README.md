@@ -1,8 +1,8 @@
 # Deploy on a VPS (with Cloudflare Tunnel)
 
 The app runs in Docker on the VPS. Cloudflare Tunnel publishes it at your domain with HTTPS, without opening
-any port on the server. The database is streamed to R2 by Litestream as a backup; uploaded files and packs
-stay on the VPS disk (the `data` Docker volume).
+any port on the server. The database is streamed to R2 by Litestream as a backup. Uploaded files and packs
+stay on the VPS disk (the `data` Docker volume) and are copied to R2 every hour.
 
 Needs: a VPS with Ubuntu 22.04 or 24.04 and at least 2 GB RAM, a domain on Cloudflare, the R2 bucket
 `dispute-platform` and an R2 token with Object Read & Write on that bucket only.
@@ -38,8 +38,10 @@ cd /opt/disputeapp && git pull && cd deploy/vps && docker compose up -d --build
 
 ## Good to know
 
-- Restarts: both containers restart on crash and after a server reboot.
+- Restarts: all containers restart on crash and after a server reboot.
 - Database backup: Litestream keeps the copy in R2 under `db/` (about one second behind). On a new server, the app restores it on first start if the `data` volume is empty.
-- File backup: uploaded files and packs are only on the VPS disk. Turn on the Hostinger VPS backups (hPanel, VPS, Backups) until they are copied to R2 too.
+- File backup: the `files-backup` service copies uploaded files and packs to R2 under `files/` and `packs/` every hour, with the same R2 token as Litestream. A file deleted forever in the app moves to `deleted/<date>/` in the bucket on the next run and is removed 30 days later. To remove one at once, delete it under `deleted/` in the R2 dashboard.
+- Check the file backup: `docker compose logs --tail 5 files-backup` ends with `files-backup: done`. Copy now: `docker compose exec files-backup sh /files-backup.sh once`. Compare every file with R2: `docker compose exec files-backup sh -c 'rclone check /data/files "R2:$R2_BUCKET/files"'`.
+- Restore the files on a new server, after the app has started once and restored the database: `docker compose run --rm -v vps_data:/restore --entrypoint sh files-backup -c 'for d in files packs; do rclone copy "R2:$R2_BUCKET/$d" "/restore/$d"; done'`. Until then the backup leaves R2 as it is, because it never treats an empty disk as deleted files.
 - Check without the tunnel: `docker compose exec app node -e "fetch('http://localhost:3001/api/auth/state').then(r=>console.log(r.status))"`.
 - The app publishes no port, so it does not clash with other Docker apps on the same VPS.
