@@ -748,12 +748,20 @@ export function DocumentView() {
         {latest.id !== doc.id && <div className="notice small"><Alert size={14} /> You are viewing an older version. <Link to={`/cases/${kase.id}/documents/${latest.id}`}>Open the latest version ({latest.version_label})</Link></div>}
         {/* From and To are in the Message header below, so they are not repeated here; a forward shows its original's. */}
         {doc.forwarded && <ForwardedHeader f={doc.forwarded} />}
-        {(doc.parent || doc.versions.length > 1 || doc.thread.length > 1 || doc.attachments.length > 0) && <dl className="dl meta">
+        {(doc.parent || doc.versions.length > 1 || doc.thread.length > 1) && <dl className="dl meta">
           {doc.parent && <><dt>Attached to</dt><dd><Link to={`/cases/${kase.id}/documents/${doc.parent.id}`}>{doc.parent.title}</Link></dd></>}
           {doc.versions.length > 1 && <><dt>Versions</dt><dd className="chips">{doc.versions.map((v: any) => <Link key={v.id} to={`/cases/${kase.id}/documents/${v.id}`} className={`chip ${v.id === doc.id ? "on" : ""}`}>{v.version_label}</Link>)}</dd></>}
           {doc.thread.length > 1 && <><dt>Email thread</dt><dd className="stack">{doc.thread.map((t: any) => t.id === doc.id ? <span key={t.id} className="cur">{t.title} (this message)</span> : <Link key={t.id} to={`/cases/${kase.id}/documents/${t.id}`}>{t.title}</Link>)}</dd></>}
-          {doc.attachments.length > 0 && <><dt>Attachments</dt><dd className="stack">{doc.attachments.map((a: any) => <Link key={a.id} to={`/cases/${kase.id}/documents/${a.id}`}>{shortTitle({ ...a, parent_id: doc.id })}</Link>)}</dd></>}
         </dl>}
+        {doc.attachments.length > 0 && <section className="attlist" aria-labelledby="att-title">
+          <h2 id="att-title" className="attlist-title"><Paperclip size={14} aria-hidden="true" />Attachments <span className="muted">{doc.attachments.length}</span></h2>
+          <ul>{doc.attachments.map((a: any) => {
+            // The file type shows as a tag, so the name drops its extension (the full name is the tooltip).
+            const name = shortTitle({ ...a, parent_id: doc.id }), ext = name.match(/\.([a-z0-9]{1,5})$/i);
+            return <li key={a.id}><Link to={`/cases/${kase.id}/documents/${a.id}`} title={name}>
+              <span className="attlist-name">{ext ? name.slice(0, -ext[0].length) : name}</span><span className="attlist-kind">{ext?.[1] ?? label(a.kind)}</span></Link></li>;
+          })}</ul>
+        </section>}
         {doc.zip && <UnpackZip doc={doc} write={write} onDone={() => { reload(); reloadCase(); }} />}
 
         {aiOpen === "details" && <DocDetailsAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
