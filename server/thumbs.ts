@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import "./pdftools.ts";
-import { DATA_DIR } from "./db.ts";
+import { DATA_DIR, get, J } from "./db.ts";
 import { localPath } from "./storage.ts";
 import PDFDocument from "pdfkit";
 import { cropPng, decodePng, encodePng, rotatePng, type Region } from "./png.ts";
@@ -86,11 +86,13 @@ async function uprightPage(dir: string, file: string, kind: string, n: number, t
 }
 
 /**
- * How far page n of a PDF must be turned (degrees clockwise) to stand upright, from the OCR orientation check
- * (--psm 0) on the page image; 0 for images, when OCR is not installed, or when the check is unsure. Cached.
+ * How far page n of a PDF must be turned (degrees clockwise) to stand upright. A page with a good text layer reads
+ * it from the direction its text runs (pdftotext, a few milliseconds); a scanned page, or one whose text layer does
+ * not fit it, from the OCR orientation check (tesseract --psm 0) on the page image. 0 for images, and when neither
+ * can tell. Cached.
  */
 export async function pageTurn(docId: number, key: string, kind: string, n: number, urgent = false): Promise<number> {
-  if (kind !== "pdf" || !ocrAvailable()) return 0;
+  if (kind !== "pdf") return 0;
   const dir = path.join(DIR, String(docId)), out = path.join(dir, `${n}.turn`);
   if (fs.existsSync(out)) return Number(fs.readFileSync(out, "utf8")) || 0;
   // One check per page at a time: the viewer, the thumbnail and the background check share it. A request for the
@@ -101,6 +103,12 @@ export async function pageTurn(docId: number, key: string, kind: string, n: numb
   const done = (async () => {
     const file = await localPath(key);
     if (!file) return 0;
+    const fromText = await textTurn(docId, file, n);
+    if (fromText !== null || !ocrAvailable()) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(out, String(fromText ?? 0));
+      return fromText ?? 0;
+    }
     return slot(async () => {
       if (fs.existsSync(out)) return Number(fs.readFileSync(out, "utf8")) || 0;
       const turn = await orientation(await rawPage(dir, file, kind, n));
@@ -113,43 +121,99 @@ export async function pageTurn(docId: number, key: string, kind: string, n: numb
 }
 const checking = new Map<string, { done: Promise<number>; hurry: () => void }>();
 
+/** Each page's size in points as drawn (pdfinfo: size, turned by the page's rotation), cached per document. */
+async function pageSizes(docId: number, file: string): Promise<Record<number, [number, number]>> {
+  const dir = path.join(DIR, String(docId)), cache = path.join(dir, "sizes2.json");
+  if (fs.existsSync(cache)) return JSON.parse(fs.readFileSync(cache, "utf8"));
+  const sizes: Record<number, [number, number]> = {};
+  try {
+    const { stdout } = await exec("pdfinfo", ["-f", "1", "-l", "100000", file], { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
+    const rot: Record<number, number> = {};
+    for (const m of stdout.matchAll(/^Page\s+(\d+)\s+rot:\s+(\d+)/gm)) rot[Number(m[1])] = Number(m[2]);
+    for (const m of stdout.matchAll(/^Page\s+(\d+)\s+size:\s+([\d.]+) x ([\d.]+)/gm)) {
+      const n = Number(m[1]), w = Number(m[2]), h = Number(m[3]);
+      if (w > 0 && h > 0) sizes[n] = (rot[n] ?? 0) % 180 ? [h, w] : [w, h];
+    }
+  } catch { return {}; }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(cache, JSON.stringify(sizes));
+  return sizes;
+}
+
 /**
- * Every page of a PDF as it will be drawn: its shape (width / height, from pdfinfo's size and rotation), and its
- * upright turn where that is already known. Lets the viewer give each page its final size, and skip asking for
- * the turn, before the image arrives. Sizes are cached per document; no shapes when pdfinfo is missing.
+ * Every page of a PDF as it will be drawn: its shape (width / height) and its upright turn where that is already
+ * known. Lets the viewer give each page its final size, and skip asking for the turn, before the image arrives.
  */
 export async function pageShapes(docId: number, key: string, pages: number): Promise<{ shapes: Record<number, number>; turns: Record<number, number> }> {
-  const dir = path.join(DIR, String(docId)), cache = path.join(dir, "sizes.json");
+  const dir = path.join(DIR, String(docId));
   const turns: Record<number, number> = {};
   for (let n = 1; n <= pages; n++) {
     const t = path.join(dir, `${n}.turn`);
     if (fs.existsSync(t)) turns[n] = Number(fs.readFileSync(t, "utf8")) || 0;
   }
-  if (fs.existsSync(cache)) return { shapes: JSON.parse(fs.readFileSync(cache, "utf8")), turns };
   const file = await localPath(key);
-  if (!file) return { shapes: {}, turns };
   const shapes: Record<number, number> = {};
-  try {
-    const { stdout } = await exec("pdfinfo", ["-f", "1", "-l", String(pages), file], { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
-    const rot: Record<number, number> = {};
-    for (const m of stdout.matchAll(/^Page\s+(\d+)\s+rot:\s+(\d+)/gm)) rot[Number(m[1])] = Number(m[2]);
-    for (const m of stdout.matchAll(/^Page\s+(\d+)\s+size:\s+([\d.]+) x ([\d.]+)/gm)) {
-      const n = Number(m[1]), w = Number(m[2]), h = Number(m[3]);
-      if (w > 0 && h > 0) shapes[n] = (rot[n] ?? 0) % 180 ? h / w : w / h;
-    }
-  } catch { return { shapes: {}, turns }; }
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(cache, JSON.stringify(shapes));
+  if (file) for (const [n, [w, h]] of Object.entries(await pageSizes(docId, file))) shapes[Number(n)] = w / h;
   return { shapes, turns };
+}
+
+// The stored pages of the documents being checked, so a background check of every page reads them once.
+const pagesOf = new Map<number, { at: number; pages: any[] }>();
+function storedPage(docId: number, n: number) {
+  let hit = pagesOf.get(docId);
+  if (!hit || Date.now() - hit.at > 60_000) {
+    const row = get("SELECT pages FROM documents WHERE id=?", docId);
+    hit = { at: Date.now(), pages: row ? J(row.pages, []) : [] };
+    pagesOf.set(docId, hit);
+  }
+  return hit.pages.find((p: any) => p.n === n);
+}
+
+/**
+ * The turn that makes page n upright, read from the direction its text layer runs: consecutive words side by side
+ * read left to right (0) or right to left (180); words one under the other read downwards (the page lies on its
+ * side: 270) or upwards (90). Null for a scanned page, or when the text layer is thin, does not fit the page or the
+ * stored text, or its words do not agree on one direction: the OCR check decides then.
+ */
+export async function textTurn(docId: number, file: string, n: number): Promise<number | null> {
+  const page = storedPage(docId, n);
+  if (!page || page.meta?.ocr || !String(page.text || "").trim()) return null;
+  const size = (await pageSizes(docId, file))[n];
+  if (!size) return null;
+  const [W, H] = size;
+  let stdout = "";
+  try { ({ stdout } = await exec("pdftotext", ["-bbox-layout", "-f", String(n), "-l", String(n), file, "-"], { timeout: 30_000, maxBuffer: 32 * 1024 * 1024 })); }
+  catch { return null; }
+  const boxes: WordBox[] = [];
+  let off = 0;
+  for (const m of stdout.matchAll(/<word xMin="([-\d.e]+)" yMin="([-\d.e]+)" xMax="([-\d.e]+)" yMax="([-\d.e]+)">([^<]*)<\/word>/g)) {
+    const [x0, y0, x1, y1] = m.slice(1, 5).map(Number);
+    if (x1 < 0 || y1 < 0 || x0 > W || y0 > H) { off++; continue; }
+    boxes.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, t: m[5] });
+  }
+  if (boxes.length < 5 || off > boxes.length / 5) return null;
+  const tied = alignWords(boxes, String(page.text)).filter((w) => w.s >= 0).length;
+  if (tied < boxes.length * 0.6) return null;
+  const votes: Record<number, number> = { 0: 0, 90: 0, 180: 0, 270: 0 };
+  const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) > 0.5 * Math.min(a1 - a0, b1 - b0);
+  for (let i = 1; i < boxes.length; i++) {
+    const a = boxes[i - 1], b = boxes[i];
+    const sameRow = overlap(a.y, a.y + a.h, b.y, b.y + b.h), sameColumn = overlap(a.x, a.x + a.w, b.x, b.x + b.w);
+    if (sameRow && !sameColumn) votes[b.x > a.x ? 0 : 180]++;
+    else if (sameColumn && !sameRow) votes[b.y > a.y ? 270 : 90]++;
+  }
+  const total = Object.values(votes).reduce((x, y) => x + y, 0);
+  const [best, count] = Object.entries(votes).sort((x, y) => y[1] - x[1])[0];
+  return total >= 4 && count >= total * 0.75 ? Number(best) : null;
 }
 
 const warming = new Set<number>();
 /**
- * Checks the orientation of every page of a PDF in the background, one page at a time (so a page someone opens
- * still gets the other slot), when the document is opened: pages scrolled to later are then ready at once.
+ * Works out which way up every page of a PDF stands, in the background and one page at a time, when it is imported:
+ * when the document is first opened, every page already has its upright size and turn.
  */
 export function warmTurns(docId: number, key: string, pages: number) {
-  if (warming.has(docId) || !ocrAvailable()) return;
+  if (warming.has(docId)) return;
   warming.add(docId);
   (async () => {
     for (let n = 1; n <= pages; n++) {
