@@ -9,7 +9,7 @@ import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRAR
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
 import { thumbFile } from "./thumbs.ts";
-import { applyForwards } from "./forward.ts";
+import { applyForwards, cleanForwardParties } from "./forward.ts";
 import { runScenario } from "./finance.ts";
 import { documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
@@ -1183,7 +1183,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   // Log and keep serving on a stray promise rejection; crash (and let the supervisor restart) on anything worse.
   process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
   try { tx(resumeOcr); } catch (e) { console.error("queueing OCR failed", e); }
-  try { tx(applyForwards); } catch (e) { console.error("reading forwarded emails failed", e); }
+  try { tx(applyForwards); tx(cleanForwardParties); } catch (e) { console.error("reading forwarded emails failed", e); }
   // Files imported before sizes were kept: fill in the size of each one found on this machine.
   try { tx(() => { for (const r of all("SELECT id, file_path FROM documents WHERE size IS NULL AND file_path IS NOT NULL")) { const n = sizeOnDisk(r.file_path); if (n !== null) run("UPDATE documents SET size=? WHERE id=?", n, r.id); } }); } catch (e) { console.error("reading file sizes failed", e); }
   const port = Number(process.env.PORT || 3001);

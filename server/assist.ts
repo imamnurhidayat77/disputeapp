@@ -3,6 +3,7 @@ import { aiEnabled, callClaude, locate, MODEL, type Page } from "./ai.ts";
 import { all, J } from "./db.ts";
 import { fail } from "./errors.ts";
 import { GUARD, fence } from "./guard.ts";
+import { partiesOfForward } from "./forward.ts";
 
 const PLAIN = "Write in plain English for someone with no legal training. Use only the material given; never invent facts, names, dates or amounts.";
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -57,11 +58,12 @@ export async function documentDetails(doc: { title: string; library: string; kin
   const original = o ? `<original_email from="${attr(o.from)}" to="${attr(o.to)}" sent="${attr(o.sent)}" subject="${attr(o.subject)}" />\n` : "";
   const out = await ask("You file documents for a dispute team.",
     "Suggest a short descriptive title (under 12 words), the date the document was written or sent (YYYY-MM-DD, or empty if the text does not show it), the organisations or people who are parties to it, and the library it belongs in: correspondence (letters, emails, notices), contracts (contracts, variations, agreements), legal (pleadings, submissions, legal advice), reports (expert or technical reports, programmes), financial (invoices, payment claims, ledgers). Say in one sentence why."
-      + (o ? " This email was forwarded: describe and date the original email given in original_email (who sent what to whom), not the forward." : ""),
+      + (o ? " This email was forwarded: describe and date the original email given in original_email (who sent what to whom), not the forward. Its parties are the original's sender and recipients and anyone the original names; people who only forwarded it or received a forward are not parties." : ""),
     `${original}<document current_title="${attr(doc.title)}" current_library="${doc.library}" kind="${doc.kind}">\n${fence(text)}\n</document>`,
     obj({ title: str, doc_date: str, parties: arr(str), library: { type: "string", enum: LIBS }, why: str }));
   const date = o?.day ?? (ISO.test(out.doc_date) ? out.doc_date : "");
-  return { engine: MODEL, title: String(out.title).slice(0, 300), doc_date: date, parties: (out.parties ?? []).slice(0, 10).map((p: string) => p.slice(0, 200)), library: LIBS.includes(out.library) ? out.library : doc.library, why: out.why };
+  const suggested = (out.parties ?? []).slice(0, 10).map((p: string) => String(p).slice(0, 200));
+  return { engine: MODEL, title: String(out.title).slice(0, 300), doc_date: date, parties: o ? partiesOfForward(suggested, doc.forwarded as any) : suggested, library: LIBS.includes(out.library) ? out.library : doc.library, why: out.why };
 }
 
 /* a2. document summary: points a person can check, each tied to the exact words on a page */
