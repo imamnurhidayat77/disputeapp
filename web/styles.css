@@ -1620,3 +1620,13 @@ ul.attlib > li:first-child { border-top: 0; }
 .area-wrap img.page-full { position: relative; opacity: 0; transition: opacity 150ms var(--ease-out); }
 .area-wrap img.page-full.in { opacity: 1; }
 @media (max-width: 480px) { .findbar .docview-mode { margin-left: 0; } }
+
+/* AI suggestions: the list uses the full height of the dialog and is the only thing that scrolls; the title, the count and
+   the buttons stay in view. */
+dialog.dialog[open]:has(.pick-full) { overflow: hidden; }
+dialog.dialog[open]:has(.pick-full) > form { max-height: calc(100dvh - 2rem); }
+dialog.dialog[open]:has(.pick-full) .modal-body { overflow-y: auto; overscroll-behavior: contain; padding-bottom: .5rem; }
+.pick-bar { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; gap: 1rem; padding: .6rem 0; background: var(--surface); border-bottom: 1px solid var(--line); font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pick-list.pick-full { max-height: none; overflow: visible; margin: 0; padding: 0; border: 0; gap: 0; }
+.pick-full .chk { padding: .7rem .3rem; }
+.pick-group { margin: 1rem 0 .2rem; padding: 0 .3rem; font-size: .8125rem; font-weight: 600; color: var(--heading); }
