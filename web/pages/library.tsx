@@ -514,7 +514,9 @@ export function DocumentView() {
             {doc.pages.map((p: any) => (
               <div key={p.n} className="page">
                 <div className="pagehead"><span>{p.label}</span>{doc.kind === "pdf" && <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original <External size={12} /></a>}</div>
-                <PageText page={p} flow={doc.kind === "pdf"} evidence={doc.evidence.filter((e: any) => e.location.page === p.n && e.location.end > e.location.start)} highlights={doc.highlights.filter((h: any) => h.page === p.n)} />
+                {p.meta?.part === "body" && !p.text.trim()
+                  ? <p className="pagetext muted">This email has no readable text. Use <a href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer">Open original</a>.</p>
+                  : <PageText page={p} flow={doc.kind === "pdf"} evidence={doc.evidence.filter((e: any) => e.location.page === p.n && e.location.end > e.location.start)} highlights={doc.highlights.filter((h: any) => h.page === p.n)} />}
               </div>
             ))}
           </div>
