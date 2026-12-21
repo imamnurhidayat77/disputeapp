@@ -616,12 +616,19 @@ function offsetWithin(container: Node, node: Node, off: number) {
   return r.toString().length;
 }
 
+/** One document. Keyed by id: opening another document (an attachment, a thread email) starts afresh instead of
+ *  keeping the previous one on screen while it loads, or when it fails to load. */
 export function DocumentView() {
+  const { id } = useParams();
+  return <DocumentPage key={id} />;
+}
+
+function DocumentPage() {
   const { id } = useParams();
   const [sp] = useSearchParams();
   const focusEv = Number(sp.get("ev") || 0);
   const { kase, reload: reloadCase } = useCase();
-  const [doc, reload] = useLoad<any>(() => api(`/documents/${id}`), [id]);
+  const [doc, reload, loadErr] = useLoad<any>(() => api(`/documents/${id}`), [id]);
   // Scanned pages are read (OCR) in the background after import: check again until they are done.
   const ocrPending = !!doc?.pages?.some((p: any) => p.meta?.ocr === "pending");
   useEffect(() => {
@@ -853,6 +860,7 @@ export function DocumentView() {
     try { await api(`/documents/${doc.id}`, { method: "PATCH", body: b }); reload(); } catch (e: any) { setErr(e.message); }
   };
 
+  if (!doc && loadErr) return <div className="pad"><Link className="backlink" to={`/cases/${kase.id}/library/correspondence`}><ArrowLeft size={14} />Correspondence</Link><ErrorBox msg={`This document could not be opened: ${loadErr}`} /></div>;
   if (!doc) return <PageSkeleton kind="doc" />;
   const latest = doc.versions[doc.versions.length - 1];
   const reviewed = doc.review_status === "reviewed";
