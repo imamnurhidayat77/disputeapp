@@ -75,12 +75,12 @@ function insertDoc(c: Common, f: Record<string, any>) {
   const v = nextVersion(c.versionOf);
   const r = run(
     `INSERT INTO documents (case_id, library, title, kind, file_path, mime, sha256, version_group, version_no, version_label, parent_id,
-      doc_date, parties, sender, recipients, subject, message_id, thread_id, in_reply_to, pages, created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      doc_date, parties, sender, recipients, subject, message_id, thread_id, in_reply_to, pages, created_by, from_zip)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     c.caseId, c.library, f.title, f.kind, f.file_path ?? null, f.mime ?? null, f.sha256 ?? null, v.group, v.no,
     c.versionLabel || (v.no > 1 ? `v${v.no}` : "v1"), f.parent_id ?? null, f.doc_date ?? c.docDate ?? null,
     JSON.stringify(f.parties ?? c.parties ?? []), f.sender ?? null, f.recipients ?? null, f.subject ?? null,
-    f.message_id ?? null, f.thread_id ?? null, f.in_reply_to ?? null, JSON.stringify(f.pages ?? []), c.userId,
+    f.message_id ?? null, f.thread_id ?? null, f.in_reply_to ?? null, JSON.stringify(f.pages ?? []), c.userId, f.from_zip ?? null,
   );
   if (!v.group) run("UPDATE documents SET version_group=? WHERE id=?", r.id, r.id);
   return r.id;
@@ -291,19 +291,37 @@ async function prepareFile(name: string, buf: Buffer, mime: string, library: Lib
 }
 
 export type Upload = { name: string; buf: Buffer; mime: string; library: Library };
+
+/** The file types each library takes (the same lists as the import picker). */
+export const LIBRARY_TYPES: Record<Library, string[]> = {
+  correspondence: [".eml", ".msg", ".pdf", ".txt"], contracts: [".pdf", ".txt"], legal: [".pdf", ".txt"],
+  reports: [".pdf", ".txt", ".png", ".jpg", ".jpeg"], financial: [".csv", ".pdf", ".txt"],
+};
+const MIME: Record<string, string> = {
+  ".eml": "message/rfc822", ".msg": "application/vnd.ms-outlook", ".pdf": "application/pdf", ".txt": "text/plain",
+  ".csv": "text/csv", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".zip": "application/zip",
+};
+/** The type of a file taken out of a zip, from its name (a zip has no content types). */
+export const mimeFor = (name: string) => MIME[path.extname(name).toLowerCase()] ?? "application/octet-stream";
+/** An email that files are being added to as attachments (a zip attachment being unpacked). */
+export type AttachTo = { id: number; thread_id: string | null; sender: string | null; doc_date: string | null; fromZip: number };
 export type Skipped = { name: string; reason: string };
 
 /**
  * Imports a batch of files as one step: every file is read and checked first, and nothing is
  * stored unless all of them can be. An email already in the case (same SHA-256) is skipped.
  */
-export async function ingestFiles(c: Common, uploads: Upload[]): Promise<{ ids: number[]; skipped: Skipped[] }> {
+export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: AttachTo): Promise<{ ids: number[]; skipped: Skipped[] }> {
   const ready: Prepared[] = [];
   const skipped: Skipped[] = [];
   const seen = new Set<string>();
   for (const u of uploads) {
-    const p = await prepareFile(u.name, u.buf, u.mime, u.library, uploads.length === 1 ? c.title : undefined);
-    if (p.doc.kind === "email") {
+    // Added to an email, a file is an attachment like the email's own: titled by its file name, any type kept.
+    const p = attachTo
+      ? await prepareFile(u.name, u.buf, u.mime, u.library, u.name, true)
+      : await prepareFile(u.name, u.buf, u.mime, u.library, uploads.length === 1 ? c.title : undefined);
+    if (attachTo) Object.assign(p.doc, { thread_id: attachTo.thread_id, sender: attachTo.sender, doc_date: p.doc.doc_date ?? attachTo.doc_date, from_zip: attachTo.fromZip });
+    if (p.doc.kind === "email" && !attachTo) {
       const dup = seen.has(p.sha256) ? { deleted_at: null, title: "" } : get("SELECT title, deleted_at FROM documents WHERE case_id=? AND sha256=? AND kind='email' AND parent_id IS NULL ORDER BY deleted_at IS NOT NULL LIMIT 1", c.caseId, p.sha256);
       if (dup) {
         skipped.push({ name: u.name, reason: seen.has(p.sha256) ? "a copy of another email in this import" : dup.deleted_at ? `already in this case, in the Trash ("${dup.title}")` : `already in this case ("${dup.title}")` });
@@ -332,7 +350,7 @@ export async function ingestFiles(c: Common, uploads: Upload[]): Promise<{ ids: 
         for (const ch of p.children) write(ch, { ...cc, versionOf: null, versionLabel: undefined }, id);
         return id;
       };
-      return ready.map((p) => write(p, c, null));
+      return ready.map((p) => write(p, c, attachTo?.id ?? null));
     });
     return { ids, skipped };
   } catch (e) {

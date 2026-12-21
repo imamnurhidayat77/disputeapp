@@ -18,6 +18,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
     "@kenjiuno/msgreader": "^1.29.0",
+    "@zip.js/zip.js": "^2.28.0",
     "docx": "^9.17.0",
     "express": "^5.3.0",
     "html-to-text": "^10.0.1",

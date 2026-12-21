@@ -8,7 +8,8 @@ export async function api<T = any>(url: string, opts: { method?: string; body?: 
   });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && !url.startsWith("/auth/")) window.dispatchEvent(new Event("signed-out"));
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  // `code` marks errors the page handles in a set way (for example a zip that needs its password).
+  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status, code: j.code as string | undefined });
   return j;
 }
 export const fileUrl = (path: string) => `/api${path}`;

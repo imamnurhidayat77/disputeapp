@@ -157,6 +157,9 @@ if (!(db.prepare("PRAGMA table_info(cases)").all() as any[]).some((c) => c.name 
 // so references from history stay valid and it can be restored; rows that only join things are kept in trash.extra.
 for (const t of ["cases", "documents", "evidence", "claims", "scenarios"])
   if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((c) => c.name === "deleted_at")) db.exec(`ALTER TABLE ${t} ADD COLUMN deleted_at TEXT`);
+// Additive upgrade: a file unpacked from a zip attachment points at that zip, so it is not unpacked twice
+// and a zip found inside it is not opened.
+if (!(db.prepare("PRAGMA table_info(documents)").all() as any[]).some((c) => c.name === "from_zip")) db.exec("ALTER TABLE documents ADD COLUMN from_zip INTEGER");
 db.exec(`CREATE TABLE IF NOT EXISTS trash (
   id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL, kind TEXT NOT NULL, item_id INTEGER NOT NULL, label TEXT NOT NULL,
   extra TEXT NOT NULL DEFAULT '{}', deleted_by INTEGER, deleted_at TEXT NOT NULL DEFAULT (datetime('now'))
