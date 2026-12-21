@@ -174,14 +174,14 @@ function CaseSteps({ kase }: { kase: any }) {
 }
 
 export function CaseHome() {
-  const { kase, reload } = useCase();
+  const { kase, reload, version } = useCase();
   const ai = useAiOn();
   const write = canWrite(kase.role);
   const [url, setUrl] = useSearchParams();
   const [adding, setAdding] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [touring, setTouring] = useState(() => !tourSeen());
-  const [todo, reloadTodo] = useLoad<any[]>(() => api(`/cases/${kase.id}/todo`), [kase.id, kase.stats.evidence, kase.stats.claims, kase.stats.approved, kase.stats.packs]);
+  const [todo, reloadTodo] = useLoad<any[]>(() => api(`/cases/${kase.id}/todo`), [kase.id, version]);
   // ?add=1 (from a "next step" or Home) opens Add documents straight away.
   useEffect(() => { if (url.get("add") === "1") { if (write) setAdding(true); setUrl({}, { replace: true }); } }, [url]);
   const changed = () => { reload(); reloadTodo(); };
@@ -189,7 +189,7 @@ export function CaseHome() {
   const navTo = useNavigate();
   const delCase = async () => { if (await trash(`/cases/${kase.id}`, "this case", "Nobody can open it until you restore it from Deleted cases on the Cases page. A case with approved claims or an issued dispute pack cannot be deleted.")) navTo("/cases"); };
   const [allActivity, setAllActivity] = useState(false);
-  const [activity] = useLoad<any[]>(() => api(`/cases/${kase.id}/audit`), [kase.id, kase.stats.evidence, kase.stats.claims, kase.stats.approved, kase.stats.packs, JSON.stringify(kase.counts)]);
+  const [activity] = useLoad<any[]>(() => api(`/cases/${kase.id}/audit`), [kase.id, version]);
   const [editing, setEditing] = useState(false);
   const [f, setF] = useState(blankCase);
   const [err, setErr] = useState("");
@@ -405,7 +405,8 @@ const TL: Record<string, { tone: string; text: (e: any) => React.ReactNode; to?:
 
 /** Chronology: dated documents, then the team's milestones. */
 function Timeline({ kase }: { kase: any }) {
-  const [items, reload] = useLoad<any[]>(() => api(`/cases/${kase.id}/timeline`), [kase.id]);
+  const { version } = useCase();
+  const [items, reload] = useLoad<any[]>(() => api(`/cases/${kase.id}/timeline`), [kase.id, version]);
   const [all, setAll] = useState(false);
   const [finding, setFinding] = useState(false);
   const ai = useAiOn() && canWrite(kase.role) && ["contracts", "correspondence", "reports", "legal"].some((l) => kase.counts[l]);

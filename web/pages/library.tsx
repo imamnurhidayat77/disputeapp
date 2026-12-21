@@ -128,7 +128,7 @@ function AttachmentList({ caseId, emailId, items }: { caseId: number; emailId: n
 
 export function Library() {
   const { lib = "correspondence" } = useParams();
-  const { kase, reload: reloadCase } = useCase();
+  const { kase, reload: reloadCase, version } = useCase();
   const [f, setF] = useState<Record<string, string>>({});
   const [url, setUrl] = useSearchParams();
   const [importing, setImporting] = useState(url.get("import") === "1");
@@ -137,7 +137,7 @@ export function Library() {
   // ?import=1 (from the case overview) opens the import dialog straight away.
   useEffect(() => { if (url.get("import") === "1") { setImporting(true); setUrl({}, { replace: true }); } }, [url]);
   const qs = new URLSearchParams({ library: lib, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }).toString();
-  const [docs, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/documents?${qs}`), [kase, qs]);
+  const [docs, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/documents?${qs}`), [kase.id, qs, version]);
   // A date filter drops documents that have no date: count them so the page can say so.
   const undatedQs = new URLSearchParams({ library: lib, nodate: "1", ...Object.fromEntries(Object.entries(f).filter(([k, v]) => v && k !== "from" && k !== "to")) }).toString();
   const [undated] = useLoad<any[]>(() => (f.from || f.to ? api(`/cases/${kase.id}/documents?${undatedQs}`) : Promise.resolve([])), [kase.id, undatedQs, !!(f.from || f.to)]);

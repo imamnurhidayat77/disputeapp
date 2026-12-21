@@ -35,10 +35,10 @@ export function LinkEditor({ claims, links, onChange }: { claims: any[]; links: 
 }
 
 export function EvidenceRegister() {
-  const { kase } = useCase();
+  const { kase, version } = useCase();
   const [f, setF] = useState<Record<string, string>>({});
   const qs = new URLSearchParams(Object.fromEntries(Object.entries(f).filter(([, v]) => v))).toString();
-  const [rows, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/evidence?${qs}`), [kase.id, qs]);
+  const [rows, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/evidence?${qs}`), [kase.id, qs, version]);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const filtered = Object.values(f).some(Boolean);
   return (
