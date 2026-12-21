@@ -44,6 +44,7 @@ export function citationText(ref: string, source: any, loc: any) {
   if (loc.clause) parts.push(`cl. ${loc.clause}`);
   if (loc.page && source.kind === "pdf") parts.push(`p. ${loc.page}`);
   if (loc.row) parts.push(`row ${loc.row}`);
+  if (loc.region) parts.push(source.kind === "pdf" ? "image area" : loc.label);
   if (source.kind === "email" && loc.page_label) parts.push(loc.page_label.toLowerCase());
   return `${ref}: ${parts.filter(Boolean).join(", ")}`;
 }

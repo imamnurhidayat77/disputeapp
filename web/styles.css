@@ -1540,3 +1540,28 @@ button.menubtn { padding: .45rem .55rem; }
   .selpop, .menu { animation: fade-in 120ms ease; }
   .gaprow.pending svg { animation: none; }
 }
+
+/* Areas of a page image: chosen by dragging a box; evidence in yellow, important areas in dashed blue. */
+button.ghost.area-toggle { display: inline-flex; align-items: center; gap: .3rem; min-height: 26px; height: 26px; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); box-shadow: none; color: var(--muted); font-size: .6875rem; font-weight: 600; }
+button.ghost.area-toggle:hover { color: var(--heading); border-color: #c4c4cc; }
+button.ghost.area-toggle.on { background: var(--brand-tint); border-color: #f0d27a; color: var(--brand-ink); }
+button.ghost.area-toggle .count { font-size: .6875rem; color: inherit; }
+.area-hint { margin: .1rem 1rem .5rem; }
+.area-wrap { position: relative; margin: 0 1rem 1rem; line-height: 0; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: #fff; user-select: none; -webkit-user-select: none; }
+.docpane > div > .area-wrap { margin: 0 0 .5rem; }
+.area-wrap img { display: block; width: 100%; height: auto; }
+.area-wrap.picking { cursor: crosshair; touch-action: none; }
+.area-wrap:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.area-box { position: absolute; border-radius: 2px; pointer-events: none; }
+.area-box.ev { background: rgba(255, 192, 0, .16); outline: 2px solid #d99a00; }
+.area-box.hl { background: rgba(37, 99, 235, .07); outline: 2px dashed #2563eb; }
+.area-box.sel, .area-box.draft { outline: 2px solid var(--heading); box-shadow: 0 0 0 100vmax rgba(9, 9, 11, .16); }
+.area-box.draft { outline-style: dashed; }
+.area-box.flash { animation: flash 1.6s var(--ease-out); }
+.area-tag { position: absolute; top: 0; left: 0; padding: 0 .3rem; background: #d99a00; color: #1c1300; font-size: .6875rem; font-weight: 700; line-height: 1.5; border-radius: 0 0 3px 0; }
+img.area-crop { display: block; max-width: 100%; height: auto; max-height: 320px; object-fit: contain; border: 1px solid var(--line); border-radius: var(--r); background: #fff; }
+img.area-crop.sm { max-height: 112px; margin-bottom: .35rem; }
+.extract img.area-crop { margin: .5rem 0; }
+figure.ev-area { margin: .5rem 0; }
+figure.ev-area figcaption { display: flex; align-items: flex-start; gap: .4rem; margin-top: .4rem; color: var(--muted); line-height: 1.45; }
+figure.ev-area .ocr-tag { margin: 0; flex: none; }

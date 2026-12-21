@@ -7,7 +7,7 @@ import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask, u
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
-import { DocPages, FindBar, PageRail, SelectionPopover, findHits, pageElement, useNarrow } from "./viewer";
+import { AREA_SEL, AreaPicker, DocPages, FindBar, PageRail, SelectionPopover, areaMarks, areaUrl, findHits, pageElement, useNarrow, type Region } from "./viewer";
 import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash, ScanText, Package, Mail, Chart, FileText } from "../icons";
 
 const LEAD: Record<string, string> = {
@@ -515,7 +515,8 @@ function FileList({ files, problem, onRemove }: { files: File[]; problem: (f: Fi
 
 /* ------------------------------------------------------------------ document viewer + evidence extraction */
 
-type Sel = { page: number; start: number; end: number; extract: string; page_label: string };
+// A selection is a passage of text (start..end) or, on a page image, an area (region).
+type Sel = { page: number; start: number; end: number; extract: string; page_label: string; region?: Region };
 
 function offsetWithin(container: Node, node: Node, off: number) {
   const r = document.createRange();
@@ -633,6 +634,7 @@ export function DocumentView() {
   useEffect(() => {
     if (!doc || !focusEv) return;
     const ev = doc.evidence.find((e: any) => e.id === focusEv);
+    if (ev?.location?.region && isPdf) showArea(ev.location.page);
     if (ev?.location?.page) goTo(ev.location.page, `#ev-${focusEv}`);
     else document.getElementById(`ev-${focusEv}`)?.scrollIntoView({ block: "center" });
   }, [doc?.id, focusEv]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -647,6 +649,20 @@ export function DocumentView() {
     catch (e: any) { setSummary({ err: e.message }); }
   };
   const [selRange, setSelRange] = useState<Range | null>(null);
+  // PDF pages shown as their image, where an area (a table, signature or picture) can be chosen.
+  const [areaPages, setAreaPages] = useState<Set<number>>(() => new Set());
+  const toggleArea = (n: number) => setAreaPages((s) => { const t = new Set(s); if (t.has(n)) t.delete(n); else t.add(n); return t; });
+  const showArea = (n: number) => setAreaPages((s) => (s.has(n) ? s : new Set(s).add(n)));
+  const [ocr, setOcr] = useState<{ busy?: boolean; text: string }>({ text: "" });
+  const onPick = (page: number, region: Region) => {
+    window.getSelection()?.removeAllRanges();
+    setSel({ page, start: 0, end: 0, extract: "", page_label: doc.kind === "pdf" ? `Area of page ${page}` : "Area of the image", region });
+    // The action popover sits next to the chosen box, like it does next to selected words.
+    setSelRange({ getBoundingClientRect: () => document.getElementById(AREA_SEL)?.getBoundingClientRect() ?? new DOMRect() } as Range);
+    setChoosing(true); setFromHl(null); setSaved(""); setErr("");
+    const task = claimTask(kase.id);
+    if (task && !links.length) setLinks([{ claim_id: task.claimId, point: "", relation: "supports" }]);
+  };
 
   const onMouseUp = () => {
     const s = window.getSelection();
@@ -694,25 +710,27 @@ export function DocumentView() {
     } catch (e: any) { setErr(e.message); }
     setSaving(false);
   };
-  const clearSel = () => { setSel(null); setChoosing(false); setFromHl(null); setSelRange(null); window.getSelection()?.removeAllRanges(); };
+  const clearSel = () => { setSel(null); setChoosing(false); setFromHl(null); setSelRange(null); setOcr({ text: "" }); window.getSelection()?.removeAllRanges(); };
   const markImportant = async () => {
     if (!sel) return;
     setSaving(true);
     try {
-      await api(`/documents/${doc.id}/highlights`, { body: { page: sel.page, start: sel.start, end: sel.end, extract: sel.extract } });
+      await api(`/documents/${doc.id}/highlights`, { body: sel.region ? { page: sel.page, region: sel.region } : { page: sel.page, start: sel.start, end: sel.end, extract: sel.extract } });
       clearSel(); setErr(""); setSaved("Marked as important."); reload();
     } catch (e: any) { setErr(e.message); }
     setSaving(false);
   };
   const toEvidence = () => { setChoosing(false); setSelRange(null); setExplanation(""); setClause(""); };
   const makeEvidence = (h: any) => {
-    setSel({ page: h.page, start: h.start, end: h.end, extract: h.extract, page_label: doc.pages.find((x: any) => x.n === h.page)?.label ?? `Page ${h.page}` });
+    if (h.region) setSel({ page: h.page, start: 0, end: 0, extract: "", page_label: doc.kind === "pdf" ? `Area of page ${h.page}` : "Area of the image", region: h.region });
+    else setSel({ page: h.page, start: h.start, end: h.end, extract: h.extract, page_label: doc.pages.find((x: any) => x.n === h.page)?.label ?? `Page ${h.page}` });
     setChoosing(false); setFromHl(h.id); setExplanation(""); setClause(""); setLinks([]); setSaved(""); setErr("");
   };
   const removeHighlight = async (h: any) => {
     try { await api(`/highlights/${h.id}`, { method: "DELETE" }); setSaved("Important passage removed."); setErr(""); reload(); } catch (e: any) { setErr(e.message); }
   };
   const jumpTo = (h: any) => {
+    if (h.region && doc.kind === "pdf") showArea(h.page);
     goTo(h.page, `[data-hl~="${h.id}"]`);
     requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hl~="${h.id}"]`)?.focus({ preventScroll: true })));
   };
@@ -722,6 +740,16 @@ export function DocumentView() {
     formRef.current.scrollIntoView({ block: "nearest" });
     formRef.current.querySelector<HTMLElement>("textarea")?.focus({ preventScroll: true });
   }, [sel, choosing]);
+  // The evidence form for an area reads its text (OCR) once, as an optional caption the user can change or clear.
+  const areaKey = sel?.region && !choosing ? `${sel.page}:${JSON.stringify(sel.region)}` : "";
+  useEffect(() => {
+    if (!areaKey || !sel?.region) return;
+    let live = true;
+    setOcr({ busy: true, text: "" });
+    api(`/documents/${doc.id}/area-text`, { body: { page: sel.page, region: sel.region } })
+      .then((r) => live && setOcr({ text: r.text || "" }), () => live && setOcr({ text: "" }));
+    return () => { live = false; };
+  }, [areaKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // Escape drops the current selection or form.
   useEffect(() => {
     if (!sel || choosing) return;
@@ -798,8 +826,10 @@ export function DocumentView() {
 
         {doc.kind === "image" && (
           <div>
-            <img src={fileUrl(`/documents/${doc.id}/file`)} className="docimg" />
-            {write && <button className="mt" onClick={() => setSel({ page: 1, start: 0, end: 0, extract: doc.title, page_label: "Image" })}>Extract this image as evidence</button>}
+            {write && <p className="area-hint small muted">Drag over the image to choose an area, or use the whole image.</p>}
+            <AreaPicker src={fileUrl(`/documents/${doc.id}/file`)} alt={doc.title} marks={areaMarks(doc, 1)} picking={write}
+              selected={sel?.region ? sel.region : null} onPick={(r) => onPick(1, r)} />
+            {write && <button className="mt" onClick={() => onPick(1, { x: 0, y: 0, w: 1, h: 1 })}>Use the whole image</button>}
           </div>
         )}
         {doc.kind === "csv" && (
@@ -820,7 +850,8 @@ export function DocumentView() {
           <FindBar query={query} onQuery={setQuery} hits={hits.length} cur={cur} onStep={step} inputRef={findInput}
             pages={rail ? doc.pages : undefined} onJump={(n) => goTo(n)} />
           <div ref={viewer} onMouseUp={write ? onMouseUp : undefined}>
-            <DocPages doc={doc} hits={hits} cur={cur} force={force} onPage={setCurrent} />
+            <DocPages doc={doc} hits={hits} cur={cur} force={force} onPage={setCurrent} areaPages={areaPages} onAreaPage={toggleArea}
+              picking={write} selected={sel?.region ? { page: sel.page, region: sel.region } : null} onPick={onPick} />
           </div>
         </>}
         {sel && choosing && selRange && (
@@ -839,8 +870,13 @@ export function DocumentView() {
           <div className="card extract" ref={formRef}>
             <div className="h3">New evidence item</div>
             {fromHl && <div className="small muted">From an important passage. Once saved, it shows as evidence.</div>}
-            <blockquote>{sel.extract}</blockquote>
+            {sel.region
+              ? <img className="area-crop" src={areaUrl(doc.id, sel.page, sel.region)} alt={`The chosen area, ${sel.page_label.toLowerCase()}`} />
+              : <blockquote>{sel.extract}</blockquote>}
             <div className="small muted">Location: {sel.page_label}</div>
+            {sel.region && <label className="block">OCR text <span className="opt">optional caption, read by machine: the image is the evidence</span>
+              <textarea rows={3} value={ocr.text} disabled={ocr.busy} placeholder={ocr.busy ? "Reading the text in this area…" : "No text found. You can type a caption, or leave it empty."} onChange={(e) => setOcr({ text: e.target.value })} />
+            </label>}
             {(doc.library === "contracts" || doc.library === "legal") && sel.end > sel.start && (
               <label className="block">Clause / provision <input value={clause} placeholder="auto-detected if blank" onChange={(e) => setClause(e.target.value)} /></label>
             )}
@@ -850,7 +886,7 @@ export function DocumentView() {
             <div className="h4">Link to claims <span className="opt">optional, can be added later</span></div>
             <LinkEditor claims={kase.claims} links={links} onChange={setLinks} />
             <div className="row gap mt">
-              <button disabled={saving} onClick={() => save((sel as any).row ? { row: (sel as any).row } : doc.kind === "image" ? { label: "Whole image" } : { page: sel.page, start: sel.start, end: sel.end, extract: sel.extract, clause: clause || undefined, highlight_id: fromHl ?? undefined })}>{saving ? "Saving…" : "Save evidence"}</button>
+              <button disabled={saving} onClick={() => save((sel as any).row ? { row: (sel as any).row } : sel.region ? { page: sel.page, region: sel.region, ocr: ocr.text.trim() || undefined, highlight_id: fromHl ?? undefined } : { page: sel.page, start: sel.start, end: sel.end, extract: sel.extract, clause: clause || undefined, highlight_id: fromHl ?? undefined })}>{saving ? "Saving…" : "Save evidence"}</button>
               <button className="secondary" onClick={clearSel}>Cancel</button>
             </div>
           </div>
@@ -863,7 +899,9 @@ export function DocumentView() {
           <ul className="hllist">
             {doc.highlights.map((h: any) => (
               <li key={h.id} className="card hlcard">
-                <button className="ghost hl-jump" onClick={() => jumpTo(h)} aria-label={`Show in the document: ${h.extract.slice(0, 80)}`}><blockquote className="clamp3">{h.extract}</blockquote></button>
+                {h.region
+                  ? <button className="ghost hl-jump" onClick={() => jumpTo(h)} aria-label={`Show the important area on page ${h.page}`}><img className="area-crop sm" src={areaUrl(doc.id, h.page, h.region)} alt="" loading="lazy" /></button>
+                  : <button className="ghost hl-jump" onClick={() => jumpTo(h)} aria-label={`Show in the document: ${h.extract.slice(0, 80)}`}><blockquote className="clamp3">{h.extract}</blockquote></button>}
                 <div className="row between gap ev-foot">
                   <span className="small muted">{doc.pages.find((x: any) => x.n === h.page)?.label ?? `Page ${h.page}`}</span>
                   {write && <span className="row gap">
@@ -883,9 +921,10 @@ export function DocumentView() {
             <li><span><b>Explain</b> what the passage shows, in one sentence.</span></li>
             <li><span><b>Link</b> it to the claim it supports or contradicts, then save.</span></li>
             <li className="howto-note"><span>Not sure yet? Choose <b>Mark as important</b> to mark it in blue and decide later.</span></li>
+            {isPdf && <li className="howto-note"><span>A table, signature or picture? Choose <b>Select area</b> on the page and drag a box around it.</span></li>}
             {kase.claims.length === 0 && <li className="howto-note"><span>No claim yet. <Link to={`/cases/${kase.id}/claims`}>Add a claim</Link> and the AI can point out the passages for you.</span></li>}
           </ol>
-        ) : <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : "Use Extract this image as evidence below the image.") : "Nothing has been extracted from this document yet."}</div>)}
+        ) : <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : "Drag over the image to choose an area, or use the whole image.") : "Nothing has been extracted from this document yet."}</div>)}
       </aside>
     </div>
   );
@@ -905,7 +944,12 @@ export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () =>
   return (
     <div className="card ev" id={compact ? undefined : `card-ev-${e.id}`}>
       <div className="row between gap"><Citation e={e} /><span className="kind">{label(e.kind)}</span></div>
-      {!compact && <blockquote>{e.extract}</blockquote>}
+      {!compact && (e.location.region && e.document_id
+        ? <figure className="ev-area">
+            <img className="area-crop" src={areaUrl(e.document_id, e.location.page, e.location.region)} alt={`${e.ref}: image cut from ${e.source?.title ?? "the document"}${e.source?.kind === "pdf" ? `, page ${e.location.page}` : ""}`} loading="lazy" />
+            {e.location.ocr && <figcaption className="small"><span className="ocr-tag" title="Text read by machine from the image: check it against the image"><ScanText size={12} />OCR</span><span className="clamp3">{e.location.ocr}</span></figcaption>}
+          </figure>
+        : <blockquote>{e.extract}</blockquote>)}
       {e.explanation && <div className="small shows">{e.explanation}</div>}
       {e.source?.newer_version_available && <div className="warn-text small"><Alert size={13} /> The source has a newer version. This item still cites {e.source.version_label || e.source.ref}.</div>}
       {e.links.length > 0 && <div className="links">

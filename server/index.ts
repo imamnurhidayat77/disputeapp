@@ -8,7 +8,8 @@ import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
-import { thumbFile } from "./thumbs.ts";
+import { thumbFile, areaFile, areaText } from "./thumbs.ts";
+import type { Region } from "./png.ts";
 import { applyForwards, cleanForwardParties } from "./forward.ts";
 import { runScenario } from "./finance.ts";
 import { documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
@@ -489,7 +490,7 @@ app.get("/api/documents/:id", (req: Req, res) => {
   if (!d) fail(404, "Not found");
   const role = need(req, d.case_id);
   const evidence = all("SELECT id FROM evidence WHERE document_id=? AND deleted_at IS NULL ORDER BY id", d.id).map((r) => evidenceView(r.id));
-  const highlights = all(`SELECT id, page, start, "end", extract FROM highlights WHERE document_id=? ORDER BY page, start`, d.id);
+  const highlights = all(`SELECT id, page, start, "end", extract, region FROM highlights WHERE document_id=? ORDER BY page, start`, d.id).map((h) => ({ ...h, region: h.region ? J(h.region, null) : null }));
   res.json({
     ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence, highlights,
     forwarded: d.forwarded ? J(d.forwarded, null) : null,
@@ -549,6 +550,42 @@ app.get("/api/documents/:id/thumbs/:n", async (req: Req, res) => {
   res.setHeader("Cache-Control", "private, max-age=86400");
   res.type("png").sendFile(file!);
 });
+/* Areas of a page image (PDF pages, JPG and PNG files): cut from the stored file, which is never changed. */
+/** The page and area asked for, checked against the document, or a 400. */
+function areaOf(d: any, b: any): { page: number; region: Region } {
+  if (d.kind !== "pdf" && d.kind !== "image") fail(400, "Areas can be chosen only on PDF pages and images.");
+  const page = Number(b.page);
+  if (!Number.isInteger(page) || (d.kind === "image" ? page !== 1 : !J(d.pages, []).some((p: any) => p.n === page))) fail(400, "Page not found");
+  const r = b.region ?? b, v = ["x", "y", "w", "h"].map((k) => Number(r?.[k]));
+  if (v.some((n) => !Number.isFinite(n) || n < 0 || n > 1)) fail(400, "The area is not valid.");
+  const [x, y, w, h] = v.map((n) => Math.round(n * 10000) / 10000);
+  if (w < 0.01 || h < 0.01) fail(400, "Draw a larger area.");
+  if (x + w > 1.0001 || y + h > 1.0001) fail(400, "The area is not valid.");
+  return { page, region: { x, y, w: Math.min(w, 1 - x), h: Math.min(h, 1 - y) } };
+}
+async function areaPng(d: any, b: any) {
+  const a = areaOf(d, b);
+  if (!d.file_path) fail(404, "The stored file is missing.");
+  const file = await areaFile(d.id, d.file_path, d.kind, a.page, a.region);
+  if (!file) fail(404, "The stored file is missing.");
+  return file!;
+}
+app.get("/api/documents/:id/area", async (req: Req, res) => {
+  const d = get("SELECT id, case_id, kind, file_path, pages FROM documents WHERE id=? AND deleted_at IS NULL", req.params.id);
+  if (!d) fail(404, "Not found");
+  need(req, d.case_id);
+  const file = await areaPng(d, req.query);
+  res.setHeader("Cache-Control", "private, max-age=86400");
+  res.type("png").sendFile(file);
+});
+// Only a caption for the user to check: the area's image is the evidence.
+app.post("/api/documents/:id/area-text", async (req: Req, res) => {
+  const d = get("SELECT id, case_id, kind, file_path, pages FROM documents WHERE id=? AND deleted_at IS NULL", req.params.id);
+  if (!d) fail(404, "Not found");
+  need(req, d.case_id, true);
+  res.json({ text: await areaText(await areaPng(d, req.body ?? {})) });
+});
+
 app.patch("/api/documents/:id", (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
   if (!d) fail(404, "Not found");
@@ -699,10 +736,22 @@ function passageAt(pages: any[], b: any) {
   if (typeof b.extract !== "string" || extract !== b.extract || !extract.trim()) fail(400, "Selected text does not match the stored document text at that location.");
   return { page: page.n, start, end, extract };
 }
+/** A stable negative number for an area, so an area mark fits the highlights' unique (page, start, end) key. */
+const areaKey = (r: Region) => -1 - (Array.from(JSON.stringify(r)).reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 1);
 app.post("/api/documents/:id/highlights", (req: Req, res) => {
   const d = get("SELECT id, case_id, kind, pages FROM documents WHERE id=? AND deleted_at IS NULL", req.params.id);
   if (!d) fail(404, "Not found");
   need(req, d.case_id, true);
+  if (req.body?.region) {
+    const a = areaOf(d, req.body), k = areaKey(a.region);
+    const same = get(`SELECT id FROM highlights WHERE document_id=? AND page=? AND start=? AND "end"=?`, d.id, a.page, k, k);
+    if (same) { res.json({ id: same.id, page: a.page, region: a.region }); return; }
+    if ((get("SELECT COUNT(*) n FROM highlights WHERE document_id=?", d.id)?.n ?? 0) >= MAX_HIGHLIGHTS) fail(400, `A document can have up to ${MAX_HIGHLIGHTS} important marks.`);
+    const r = run(`INSERT INTO highlights (case_id, document_id, page, start, "end", extract, region, created_by) VALUES (?,?,?,?,?,?,?,?)`, d.case_id, d.id, a.page, k, k, "", JSON.stringify(a.region), req.user.id);
+    audit(d.case_id, req.user.id, "highlight.create", { id: r.id, document_id: d.id, page: a.page, area: true });
+    res.json({ id: r.id, page: a.page, region: a.region });
+    return;
+  }
   if (d.kind === "image" || d.kind === "csv") fail(400, "Only text can be marked as important.");
   const p = passageAt(J(d.pages, []), req.body);
   const same = get(`SELECT id FROM highlights WHERE document_id=? AND page=? AND start=? AND "end"=?`, d.id, p.page, p.start, p.end);
@@ -728,7 +777,7 @@ app.get("/api/cases/:cid/evidence", (req: Req, res) => {
   if (q.claim) { const s = new Set(all("SELECT evidence_id FROM evidence_links WHERE claim_id=?", q.claim).map((r) => r.evidence_id)); ids = ids.filter((i) => s.has(i)); }
   let rows = ids.map((i) => evidenceView(i)!);
   if (q.library) rows = rows.filter((e) => (e.source?.type === "report" ? "financial" : e.source?.library) === q.library);
-  if (q.q) { const s = q.q.toLowerCase(); rows = rows.filter((e) => `${e.ref} ${e.extract} ${e.explanation} ${e.citation}`.toLowerCase().includes(s)); }
+  if (q.q) { const s = q.q.toLowerCase(); rows = rows.filter((e) => `${e.ref} ${e.extract} ${e.explanation} ${e.citation} ${e.location.ocr ?? ""}`.toLowerCase().includes(s)); }
   res.json(rows);
 });
 
@@ -742,7 +791,15 @@ app.post("/api/cases/:cid/evidence", (req: Req, res) => {
       if (!d || d.case_id !== cid(req)) fail(400, "Document not in this case");
       docId = d.id;
       const pages = J(d.pages, []);
-      if (d.kind === "image") { kind = "image"; location = { label: b.label || "Whole image" }; extract = extract || b.label || d.title; }
+      if (b.region) {
+        // An area of a page image: the cut-out is the evidence; text read from it (OCR) is only a caption.
+        const a = areaOf(d, b), whole = a.region.x === 0 && a.region.y === 0 && a.region.w === 1 && a.region.h === 1;
+        kind = "image";
+        const where = d.kind === "pdf" ? `page ${a.page}` : whole ? "whole image" : "area of the image";
+        location = { page: a.page, region: a.region, label: d.kind === "pdf" ? `area of page ${a.page}` : where };
+        if (b.ocr != null) { const o = text(b.ocr, 4000, "OCR text")!.trim(); if (o) location.ocr = o; }
+        extract = d.kind === "pdf" ? `Image of an area of page ${a.page}` : whole ? "Image: the whole file" : "Image of an area of the file";
+      } else if (d.kind === "image") { kind = "image"; location = { label: b.label || "Whole image" }; extract = extract || b.label || d.title; }
       else if (b.row) {
         kind = "transaction";
         const t = get("SELECT * FROM transactions WHERE document_id=? AND row_no=?", d.id, b.row);

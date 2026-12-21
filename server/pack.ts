@@ -14,6 +14,7 @@ import {
 import { all, get, run, J } from "./db.ts";
 import { saveBlob, localPath } from "./storage.ts";
 import { evidenceView, reportView } from "./ai.ts";
+import { areaFile } from "./thumbs.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const money = (n: number | null | undefined) => (n == null ? "" : `${Number(n) < 0 ? "−" : ""}$${Math.abs(Number(n)).toLocaleString("en-NZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
@@ -84,6 +85,12 @@ export function buildPackModel(caseId: number, versionNo: number) {
 type Model = ReturnType<typeof buildPackModel>;
 
 /** Render the cited PDF page to PNG for the exhibit (where the source is a PDF). */
+/** Width and height of a PNG, from its header. */
+const pngSize = (b: Buffer) => ({ width: b.readUInt32BE(16), height: b.readUInt32BE(20) });
+const areaNote = (e: any) => `${e.source.kind === "pdf" ? `Area of page ${e.location.page}` : cap(e.location.label)} of ${e.source.title} (${e.source.version_label}), cut from the original file`;
+/** The OCR caption of an area, marked as such: the image is the evidence. */
+const ocrNote = (e: any) => (e.location.ocr ? `OCR text (read by machine, check against the image): ${e.location.ocr.replace(/\s+/g, " ")}` : "");
+
 function pageImage(e: any, docs: Map<number, any>): Buffer | null {
   const d = e.document_id && docs.get(e.document_id);
   if (!d?.local || !e.location.page) return null;
@@ -269,6 +276,13 @@ export async function renderDocx(m: Model, versionNo: number, file: string) {
     body.push(H(`${e.no}  ·  ${e.ref}`, HeadingLevel.HEADING_2, anchor(e.ref)));
     body.push(note(e.citation));
     if (e.explanation) body.push(new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: "What it shows: ", bold: true }), new TextRun(e.explanation)] }));
+    if (e.crop) {
+      const { width, height } = pngSize(e.crop), k = Math.min(1, 440 / width, 520 / height);
+      body.push(note(areaNote(e)));
+      body.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 120 }, children: [new ImageRun({ type: "png", data: e.crop, transformation: { width: Math.round(width * k), height: Math.round(height * k) } })] }));
+      if (e.location.ocr) body.push(note(ocrNote(e)));
+      continue;
+    }
     body.push(new Paragraph({ indent: { left: 300, right: 300 }, spacing: { before: 80, after: 160, line: 300 }, shading: { type: ShadingType.CLEAR, fill: ZEBRA, color: "auto" }, border: { left: { style: BorderStyle.SINGLE, size: 18, color: NAVY, space: 10 } }, children: [new TextRun({ text: e.extract.replace(/\s+/g, " "), italics: true })] }));
     const img = pageImage(e, m.docs);
     if (img) {
@@ -475,6 +489,22 @@ export async function renderPdf(m: Model, versionNo: number, file: string) {
 
   h1("Exhibits");
   for (const e of m.exhibits) {
+    if (e.crop) {
+      const im = (doc as any).openImage(e.crop);
+      const k = Math.min(W / im.width, 420 / im.height, 1.2), w = im.width * k, h = im.height * k;
+      room(Math.min(bodyH, 150 + h));
+      h2(`${e.no}  ·  ${e.ref}`, anchor(e.ref));
+      note(e.citation);
+      if (e.explanation) { doc.font("B").fontSize(11).text("What it shows: ", M, doc.y, { continued: true, width: W }).font("R").text(e.explanation, { lineGap: 3 }); doc.moveDown(0.5); }
+      note(areaNote(e));
+      room(h + 12);
+      const x = M + (W - w) / 2, y = doc.y;
+      doc.image(im, x, y, { width: w });
+      doc.rect(x, y, w, h).lineWidth(0.6).strokeColor(c(RULE)).stroke();
+      doc.x = M; doc.y = y + h + 10;
+      if (e.location.ocr) note(ocrNote(e));
+      continue;
+    }
     const quote = e.extract.replace(/\s+/g, " ");
     const qh = doc.font("I").fontSize(10.5).heightOfString(quote, { width: W - 34, lineGap: 3 }) + 20;
     const img = pageImage(e, m.docs);
@@ -554,6 +584,13 @@ export async function issuePack(caseId: number, userId: number) {
   const m = buildPackModel(caseId, versionNo);
   // Exhibits show the cited PDF page, which pdftoppm renders from a file on this machine.
   for (const d of m.docs.values()) if (d?.kind === "pdf" && d.file_path) d.local = await localPath(d.file_path);
+  // An area of a page image is shown as the area itself, cut from the original file.
+  for (const e of m.exhibits) {
+    const d = e.location.region && m.docs.get(e.document_id);
+    if (!d?.file_path) continue;
+    const file = await areaFile(d.id, d.file_path, d.kind, e.location.page, e.location.region).catch(() => null);
+    if (file) e.crop = fs.readFileSync(file);
+  }
   const stamp = new Date().toISOString().slice(0, 10);
   const base = `${(m.kase.reference || "case" + caseId).replace(/[^\w-]+/g, "_")}_dispute_pack_v${versionNo}_${stamp}`;
   const docx = `packs/${caseId}/${base}.docx`;

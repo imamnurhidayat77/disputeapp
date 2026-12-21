@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { fileUrl } from "../api";
 import { flowText } from "../flowText";
 import { SearchInput } from "../ui";
-import { ChevronDown, ChevronRight, ChevronUp, External, ScanText } from "../icons";
+import { ChevronDown, ChevronRight, ChevronUp, Crop, External, ScanText } from "../icons";
 
 /** True while the screen is at most `px` wide (the document page stacks to one column at 1100 px). */
 export function useNarrow(px = 1100) {
@@ -140,8 +140,20 @@ function Lazy({ estimate, force, children }: { estimate: number; force: boolean;
 // A rough height before a page is drawn, from its length, so the scroll bar and jumps stay steady.
 const estimateHeight = (p: Page) => Math.min(1400, Math.max(160, 64 + Math.ceil(p.text.length / 85) * 26));
 
-export function DocPages({ doc, hits, cur, force, onPage }: {
+/** Area marks (evidence and important areas) on page n of a document. */
+export function areaMarks(doc: any, n: number): AreaMark[] {
+  return [
+    ...doc.evidence.filter((e: any) => e.location.region && e.location.page === n).map((e: any) => ({ key: `e${e.id}`, region: e.location.region, kind: "ev" as const, label: e.ref, ev: e.id })),
+    ...doc.highlights.filter((h: any) => h.region && h.page === n).map((h: any) => ({ key: `h${h.id}`, region: h.region, kind: "hl" as const, label: "Important area", hl: h.id })),
+  ];
+}
+const WHOLE: Region = { x: 0, y: 0, w: 1, h: 1 };
+
+export function DocPages({ doc, hits, cur, force, onPage, areaPages, onAreaPage, picking, selected, onPick }: {
   doc: any; hits: Hit[]; cur: number; force: Set<number>; onPage: (n: number) => void;
+  /** PDF pages shown as their image, where areas can be chosen (instead of as text). */
+  areaPages: Set<number>; onAreaPage: (n: number) => void;
+  picking: boolean; selected: { page: number; region: Region } | null; onPick: (page: number, r: Region) => void;
 }) {
   const isPdf = doc.kind === "pdf";
   const blocks = useMemo(() => blocksOf(doc.pages, isPdf), [doc.pages, isPdf]);
@@ -176,16 +188,27 @@ export function DocPages({ doc, hits, cur, force, onPage }: {
             <header className="paper-head">
               {b.page.meta?.ocr === "done" && <span className="ocr-tag" title="Text read from a scanned image: check names, dates and amounts against the original"><ScanText size={12} />OCR</span>}
               <span className="paper-no">{isPdf ? `Page ${b.page.n}` : b.page.label}</span>
+              {isPdf && (() => {
+                const n = areaMarks(doc, b.page.n).length, on = areaPages.has(b.page.n);
+                return <button type="button" className={`ghost area-toggle ${on ? "on" : ""}`} aria-pressed={on} onClick={() => onAreaPage(b.page.n)}
+                  title={on ? "Show the text of this page" : picking ? "Show the page image to choose an area (a table, signature or picture)" : "Show the page image"}>
+                  <Crop size={13} />{on ? "Show text" : picking ? "Select area" : "Page image"}{n > 0 && !on && <span className="count">{n}</span>}
+                </button>;
+              })()}
               {isPdf && <a className="iconbtn sm" href={fileUrl(`/documents/${doc.id}/file`) + `#page=${b.page.n}`} target="_blank" rel="noreferrer" aria-label={`Open page ${b.page.n} in the original`} title="Open this page in the original"><External size={13} /></a>}
             </header>
-            <Lazy estimate={estimateHeight(b.page)} force={force.has(b.page.n)}>
+            {isPdf && areaPages.has(b.page.n) ? <>
+              {picking && <p className="area-hint small muted">Drag over the page to choose an area, such as a table, a signature or a picture.</p>}
+              <AreaPicker src={areaUrl(doc.id, b.page.n, WHOLE)} alt={`Page ${b.page.n} of ${doc.title}`} marks={areaMarks(doc, b.page.n)} picking={picking}
+                selected={selected?.page === b.page.n ? selected.region : null} onPick={(r) => onPick(b.page.n, r)} />
+            </> : <Lazy estimate={estimateHeight(b.page)} force={force.has(b.page.n)}>
               {() => b.page.meta?.part === "body" && !b.page.text.trim()
                 ? <p className="pagetext muted">This email has no readable text. Use <a href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer">Open original</a>.</p>
                 : <PageText page={b.page} flow={isPdf}
                     evidence={doc.evidence.filter((e: any) => e.location.page === b.page.n && e.location.end > e.location.start)}
-                    highlights={doc.highlights.filter((h: any) => h.page === b.page.n)}
+                    highlights={doc.highlights.filter((h: any) => h.page === b.page.n && !h.region)}
                     hits={hits.flatMap((h, i) => (h.page === b.page.n ? [{ ...h, i }] : []))} cur={cur} />}
-            </Lazy>
+            </Lazy>}
           </article>)}
     </div>
   );
@@ -349,5 +372,85 @@ export function SelectionPopover({ range, children, onClose }: { range: Range; c
       {children}
     </div>,
     document.body,
+  );
+}
+
+/* ------------------------------------------------------------------ areas of a page image */
+
+export type Region = { x: number; y: number; w: number; h: number };
+export type AreaMark = { key: string; region: Region; kind: "ev" | "hl"; label: string; ev?: number; hl?: number };
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const pct = (r: Region) => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
+/** The image of an area of page `page`, cut by the server from the stored file. */
+export const areaUrl = (docId: number, page: number, r: Region) => fileUrl(`/documents/${docId}/area?page=${page}&x=${r.x}&y=${r.y}&w=${r.w}&h=${r.h}`);
+/** The id of the chosen area's box, which the action popover sits next to. */
+export const AREA_SEL = "area-sel";
+
+/**
+ * A page image with its marked areas. While `picking`, a box dragged over it (or placed with the keyboard: Enter,
+ * the arrow keys to move, Shift with the arrow keys to resize, Enter to choose) is passed to `onPick`.
+ */
+export function AreaPicker({ src, alt, marks, picking, selected, onPick }: {
+  src: string; alt: string; marks: AreaMark[]; picking: boolean; selected?: Region | null; onPick: (r: Region) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState<Region | null>(null);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const at = (e: React.PointerEvent) => {
+    const b = box.current!.getBoundingClientRect();
+    return { x: clamp((e.clientX - b.left) / b.width, 0, 1), y: clamp((e.clientY - b.top) / b.height, 0, 1) };
+  };
+  const span = (a: { x: number; y: number }, b: { x: number; y: number }): Region => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+  const round = (r: Region): Region => {
+    const f = (v: number) => Math.round(v * 10000) / 10000;
+    return { x: f(r.x), y: f(r.y), w: f(Math.min(r.w, 1 - r.x)), h: f(Math.min(r.h, 1 - r.y)) };
+  };
+  const down = (e: React.PointerEvent) => {
+    if (!picking || e.button !== 0) return;
+    e.preventDefault();
+    box.current!.setPointerCapture(e.pointerId);
+    start.current = at(e);
+    setDraft({ ...start.current, w: 0, h: 0 });
+  };
+  const move = (e: React.PointerEvent) => { if (start.current) setDraft(span(start.current, at(e))); };
+  const up = (e: React.PointerEvent) => {
+    if (!start.current) return;
+    const r = span(start.current, at(e));
+    start.current = null; setDraft(null);
+    // A click without a drag chooses nothing.
+    if (r.w >= 0.01 && r.h >= 0.01) onPick(round(r));
+  };
+  const key = (e: React.KeyboardEvent) => {
+    if (!picking) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      if (draft) { onPick(round(draft)); setDraft(null); } else setDraft({ x: 0.3, y: 0.4, w: 0.4, h: 0.2 });
+      return;
+    }
+    if (e.key === "Escape" && draft) { e.stopPropagation(); setDraft(null); return; }
+    const d = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
+    if (!d || !draft) return;
+    e.preventDefault();
+    const s = 0.02;
+    setDraft((r) => {
+      if (!r) return r;
+      if (e.shiftKey) { const w = clamp(r.w + d[0] * s, 0.02, 1 - r.x), h = clamp(r.h + d[1] * s, 0.02, 1 - r.y); return { ...r, w, h }; }
+      return { ...r, x: clamp(r.x + d[0] * s, 0, 1 - r.w), y: clamp(r.y + d[1] * s, 0, 1 - r.h) };
+    });
+  };
+  return (
+    <div ref={box} className={`area-wrap ${picking ? "picking" : ""}`} tabIndex={picking ? 0 : undefined}
+      role={picking ? "application" : undefined}
+      aria-label={picking ? `${alt}. Drag to draw a box around an area, or press Enter to place one, the arrow keys to move it, Shift with the arrow keys to resize it, and Enter to choose it.` : undefined}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { start.current = null; setDraft(null); }} onKeyDown={key}>
+      <img src={src} alt={picking ? "" : alt} draggable={false} />
+      {marks.map((m) => (
+        <span key={m.key} className={`area-box ${m.kind}`} style={pct(m.region)} id={m.ev ? `ev-${m.ev}` : undefined} data-hl={m.hl} tabIndex={-1} title={m.label}>
+          {m.kind === "ev" && <span className="area-tag">{m.label}</span>}
+        </span>
+      ))}
+      {selected && !draft && <span id={AREA_SEL} className="area-box sel" style={pct(selected)} />}
+      {draft && <span className="area-box draft" style={pct(draft)} />}
+    </div>
   );
 }

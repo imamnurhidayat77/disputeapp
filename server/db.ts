@@ -180,6 +180,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS highlights (
   UNIQUE (document_id, page, start, "end")
 )`);
 
+// An important area of a page image ({x, y, w, h} in fractions of the page); NULL for a marked passage of text.
+if (!(db.prepare("PRAGMA table_info(highlights)").all() as any[]).some((c) => c.name === "region")) db.exec("ALTER TABLE highlights ADD COLUMN region TEXT");
+
 export function all<T = any>(sql: string, ...p: any[]): T[] {
   return db.prepare(sql).all(...p) as T[];
 }
