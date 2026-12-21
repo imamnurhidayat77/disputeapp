@@ -138,7 +138,8 @@ export async function purge(trashId: number, userId: number) {
   // Files first: a failure leaves the item in the Trash, and a retry is safe because a missing file is not an error.
   for (const d of docs) { if (d.file_path) await deleteBlob(d.file_path); dropThumbs(d.id); }
   tx(() => {
-    if (docs.length) run(`UPDATE documents SET file_path=NULL, pages='[]' WHERE id IN (${inList(docs.map((d) => d.id))})`, ...docs.map((d) => d.id));
+    // The fingerprint goes too: a document deleted forever is no longer a duplicate of anything imported later.
+    if (docs.length) run(`UPDATE documents SET file_path=NULL, sha256=NULL, pages='[]' WHERE id IN (${inList(docs.map((d) => d.id))})`, ...docs.map((d) => d.id));
     // Important passages quote the document text, so they go with it.
     if (docIds.length) run(`DELETE FROM highlights WHERE document_id IN (${inList(docIds)})`, ...docIds);
     run("DELETE FROM trash WHERE id=?", trashId);
