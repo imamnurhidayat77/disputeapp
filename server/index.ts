@@ -8,7 +8,7 @@ import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
-import { thumbFile, areaFile, areaText, pageTurn, pageWords, warmTurns, pageShapes } from "./thumbs.ts";
+import { thumbFile, areaFile, areaText, pageTurn, pageWords, pageShapes } from "./thumbs.ts";
 import type { Region } from "./png.ts";
 import { applyForwards, cleanForwardParties } from "./forward.ts";
 import { runScenario } from "./finance.ts";
@@ -493,7 +493,6 @@ app.get("/api/documents/:id", async (req: Req, res) => {
   if (!d) fail(404, "Not found");
   const role = need(req, d.case_id);
   const isPdf = d.kind === "pdf" && d.file_path && !d.deleted_at;
-  if (isPdf) warmTurns(d.id, d.file_path, J(d.pages, []).length);
   const drawn = isPdf ? await pageShapes(d.id, d.file_path, J(d.pages, []).length) : { shapes: {}, turns: {} };
   const evidence = all("SELECT id FROM evidence WHERE document_id=? AND deleted_at IS NULL ORDER BY id", d.id).map((r) => evidenceView(r.id));
   const highlights = all(`SELECT id, page, start, "end", extract, region FROM highlights WHERE document_id=? ORDER BY page, start`, d.id).map((h) => ({ ...h, region: h.region ? J(h.region, null) : null }));
