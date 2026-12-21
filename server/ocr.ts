@@ -90,7 +90,7 @@ export function markForOcr(pages: Page[]): Page[] {
 }
 
 /** The turn (degrees clockwise) that makes a page upright, from tesseract's orientation check (--psm 0); 0 if unsure. */
-async function orientation(img: string): Promise<number> {
+export async function orientation(img: string): Promise<number> {
   try {
     const { stdout } = await exec("tesseract", [img, "-", "--psm", "0"], { timeout: 60_000 });
     const turn = Number(/Rotate:\s*(\d+)/.exec(stdout)?.[1] ?? 0), conf = Number(/Orientation confidence:\s*([\d.]+)/.exec(stdout)?.[1] ?? 0);

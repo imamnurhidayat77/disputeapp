@@ -1,5 +1,5 @@
 import { areaTile } from "../areas";
-import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, PageSkeleton, SkeletonRows, SkeletonLines, Menu, type MenuItem } from "../ui";
+import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, PageSkeleton, SkeletonRows, SkeletonLines, Menu, Segmented, type MenuItem } from "../ui";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, apiUpload, fileUrl, money, LIBS, fmtDate, label } from "../api";
@@ -616,12 +616,19 @@ function offsetWithin(container: Node, node: Node, off: number) {
   return r.toString().length;
 }
 
+/** One document. Keyed by id: opening another document (an attachment, a thread email) starts afresh instead of
+ *  keeping the previous one on screen while it loads, or when it fails to load. */
 export function DocumentView() {
+  const { id } = useParams();
+  return <DocumentPage key={id} />;
+}
+
+function DocumentPage() {
   const { id } = useParams();
   const [sp] = useSearchParams();
   const focusEv = Number(sp.get("ev") || 0);
   const { kase, reload: reloadCase } = useCase();
-  const [doc, reload] = useLoad<any>(() => api(`/documents/${id}`), [id]);
+  const [doc, reload, loadErr] = useLoad<any>(() => api(`/documents/${id}`), [id]);
   // Scanned pages are read (OCR) in the background after import: check again until they are done.
   const ocrPending = !!doc?.pages?.some((p: any) => p.meta?.ocr === "pending");
   useEffect(() => {
@@ -745,6 +752,20 @@ export function DocumentView() {
   const [areaPages, setAreaPages] = useState<Set<number>>(() => new Set());
   const toggleArea = (n: number) => setAreaPages((s) => { const t = new Set(s); if (t.has(n)) t.delete(n); else t.add(n); return t; });
   const showArea = (n: number) => setAreaPages((s) => (s.has(n) ? s : new Set(s).add(n)));
+  // Text or Page image for every page of a PDF; Text by default, remembered for each document on this browser.
+  const viewKey = `dp-doc-view-${id}`;
+  const [view, setViewState] = useState<"text" | "image">(() => (localStorage.getItem(viewKey) === "image" ? "image" : "text"));
+  const setView = (v: "text" | "image") => {
+    setViewState(v);
+    try { localStorage.setItem(viewKey, v); } catch { /* private mode: not remembered */ }
+    setAreaPages(v === "image" ? new Set((doc?.pages || []).map((p: any) => p.n)) : new Set());
+  };
+  const viewSet = useRef(false);
+  useEffect(() => {
+    if (!doc || viewSet.current) return;
+    viewSet.current = true;
+    if (view === "image" && doc.kind === "pdf") setAreaPages(new Set(doc.pages.map((p: any) => p.n)));
+  }, [doc]); // eslint-disable-line react-hooks/exhaustive-deps
   const [ocr, setOcr] = useState<{ busy?: boolean; text: string }>({ text: "" });
   const onPick = (page: number, region: Region) => {
     window.getSelection()?.removeAllRanges();
@@ -853,6 +874,7 @@ export function DocumentView() {
     try { await api(`/documents/${doc.id}`, { method: "PATCH", body: b }); reload(); } catch (e: any) { setErr(e.message); }
   };
 
+  if (!doc && loadErr) return <div className="pad"><Link className="backlink" to={`/cases/${kase.id}/library/correspondence`}><ArrowLeft size={14} />Correspondence</Link><ErrorBox msg={`This document could not be opened: ${loadErr}`} /></div>;
   if (!doc) return <PageSkeleton kind="doc" />;
   const latest = doc.versions[doc.versions.length - 1];
   const reviewed = doc.review_status === "reviewed";
@@ -943,7 +965,10 @@ export function DocumentView() {
         {summary && narrow && summaryCard}
         {textual && <>
           <FindBar query={query} onQuery={setQuery} hits={hits.length} cur={cur} onStep={step} inputRef={findInput}
-            pages={rail ? doc.pages : undefined} onJump={(n) => goTo(n)} />
+            pages={rail ? doc.pages : undefined} onJump={(n) => goTo(n)}>
+            {doc.kind === "pdf" && <span className="docview-mode"><Segmented label="Show pages as" value={view} onChange={setView}
+              options={[{ value: "text", label: "Text" }, { value: "image", label: "Page image" }]} /></span>}
+          </FindBar>
           <div ref={viewer} onMouseUp={write ? onMouseUp : undefined}>
             <DocPages doc={doc} hits={hits} cur={cur} force={force} onPage={setCurrent} areaPages={areaPages} onAreaPage={toggleArea}
               picking={write} selected={sel?.region ? { page: sel.page, region: sel.region } : null} onPick={onPick} />
