@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, ingestFiles, clauseAt, docPages, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
+import { resumeOcr, startOcr } from "./ocr.ts";
 import { runScenario } from "./finance.ts";
 import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
@@ -244,7 +245,7 @@ app.get("/api/home", (req: Req, res) => {
     if (unreviewed) todo.push({ kind: "review", case_id: k.id, case_title: k.title, n: unreviewed, library: libs[0].library });
   }
   const ids = cases.map((k) => k.id);
-  const activity = ids.length ? all(`SELECT a.id, a.case_id, a.action, a.detail, a.at, u.name, c.title case_title FROM audit a LEFT JOIN users u ON u.id=a.user_id JOIN cases c ON c.id=a.case_id
+  const activity = ids.length ? all(`SELECT a.id, a.case_id, a.action, a.detail, a.at, CASE WHEN a.user_id IS NULL THEN 'The app' ELSE u.name END AS name, c.title case_title FROM audit a LEFT JOIN users u ON u.id=a.user_id JOIN cases c ON c.id=a.case_id
     WHERE a.case_id IN (${ids.map(() => "?").join(",")}) ORDER BY a.id DESC LIMIT 15`, ...ids) : [];
   const cards = cases.map((k) => ({ ...k,
     documents: get("SELECT COUNT(*) n FROM documents WHERE case_id=? AND deleted_at IS NULL", k.id).n,
@@ -844,7 +845,9 @@ app.post("/api/trash/:id/restore", (req: Req, res) => {
   if (!t) fail(404, "That item is no longer in the Trash.");
   if (t.kind === "case") { if (roleIn(t.case_id, req.user.id) !== "owner") fail(403, "Only a case owner can restore a case."); }
   else need(req, t.case_id, true);
-  res.json(restore(idOf(req), req.user.id));
+  const r = restore(idOf(req), req.user.id);
+  startOcr();   // a restored PDF may still have scanned pages waiting to be read
+  res.json(r);
 });
 // Delete forever is for case owners only: it removes stored files and cannot be undone.
 app.delete("/api/trash/:id", async (req: Req, res) => {
@@ -1095,7 +1098,7 @@ app.get("/api/packs/:id/:fmt", async (req: Req, res) => {
 
 app.get("/api/cases/:cid/audit", (req: Req, res) => {
   need(req, cid(req));
-  res.json(all("SELECT a.*, u.name FROM audit a LEFT JOIN users u ON u.id=a.user_id WHERE case_id=? ORDER BY a.id DESC LIMIT 200", cid(req)));
+  res.json(all("SELECT a.*, CASE WHEN a.user_id IS NULL THEN 'The app' ELSE u.name END AS name FROM audit a LEFT JOIN users u ON u.id=a.user_id WHERE case_id=? ORDER BY a.id DESC LIMIT 200", cid(req)));
 });
 
 /* ------------------------------------------------------------------ errors and static client */
@@ -1124,6 +1127,7 @@ export { app };
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   // Log and keep serving on a stray promise rejection; crash (and let the supervisor restart) on anything worse.
   process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
+  try { tx(resumeOcr); } catch (e) { console.error("queueing OCR failed", e); }
   const port = Number(process.env.PORT || 3001);
   app.listen(port, () => console.log(`Dispute platform API on http://localhost:${port} (AI: ${aiEnabled() ? MODEL : "offline template"})`));
 }

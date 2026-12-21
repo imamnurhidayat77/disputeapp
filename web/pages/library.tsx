@@ -8,7 +8,7 @@ import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
 import { flowText } from "../flowText";
-import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip } from "../icons";
+import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, ScanText } from "../icons";
 
 const LEAD: Record<string, string> = {
   correspondence: "Emails, letters and messages between the parties. Email attachments are imported with their message.",
@@ -164,17 +164,17 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
   const bad = files.filter((f) => fileProblem(f, lib));
   const one = files.length === 1 && !isZip(files[0]);
   const toast = useToast();
-  const zip = useZipPassword();
-  const [sent, setSent] = useState(0);
+  const imp = useImport();
   return (
     <>
     <Modal size="lg" title={`Import into ${LIBS[lib]}`} busy={!!busy} onClose={onClose}
       description={<>Accepted: {ACCEPT[lib].replaceAll(",", ", ")}. A .zip is opened and each file in it is imported.{lib === "financial" && " CSV columns: date, reference, description, category, amount."} Up to 50 MB per file.</>}
       onSubmit={async (e) => {
-        const fd = new FormData(e.currentTarget); fd.append("library", lib);
-        for (const f of files) fd.append("files", f);
+        const form = new FormData(e.currentTarget); form.append("library", lib);
         let note = "";
-        const ok = await run(async () => { note = importNote(await zip.send((pw) => { if (pw !== undefined) fd.set("password", pw); setSent(0); return apiUpload(`/cases/${kase.id}/documents`, fd, setSent); })); });
+        const ok = await run(async () => {
+          note = importNote(await imp.send(kase.id, files.map((f) => ({ f })), form, (left) => { setFiles(left.map((x) => x.f)); onDone(); }));
+        });
         if (ok) { toast(note); onDone(); onClose(); }
       }}
       footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length || bad.length > 0}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
@@ -186,7 +186,7 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
         <input type="file" multiple accept={ACCEPT[lib]} onChange={(e) => setFiles([...(e.target.files || [])])} />
       </label>
       <FileList files={files} problem={(f) => fileProblem(f, lib)} onRemove={(i) => setFiles(files.filter((_, j) => j !== i))} />
-      {busy && <UploadStatus n={files.length} sent={sent} />}
+      {busy && imp.status}
       <div className="grid2">
         {one && <label className="block">Title <span className="opt">optional</span><input name="title" placeholder={files[0].name.replace(/\.[^.]+$/, "")} /></label>}
         <label className="block">Document date <span className="opt">optional</span><DateInput name="doc_date" /></label>
@@ -199,7 +199,7 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
         {one && docs.length > 0 && <label className="block">Version label <span className="opt">optional</span><input name="version_label" placeholder="e.g. Amendment 1" /></label>}
       </div>
     </Modal>
-    {zip.modal}
+    {imp.modal}
     </>
   );
 }
@@ -307,19 +307,72 @@ function importNote(r: ImportResult) {
   return `Imported ${docs(r.ids.length)}.${left ? ` Skipped: ${left}.` : ""}`;
 }
 const plural = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
+// The proxy in front of the server refuses a request over 100 MB, so an import goes up in batches under this.
+const BATCH_BYTES = 90 * 1024 * 1024;
+/** Splits the files, in order, into batches whose sizes add up to less than BATCH_BYTES (a file is at most 50 MB). */
+export function batchFiles<T extends { f: File }>(items: T[]): T[][] {
+  const out: T[][] = [];
+  let cur: T[] = [], size = 0;
+  for (const x of items) {
+    if (cur.length && size + x.f.size > BATCH_BYTES) { out.push(cur); cur = []; size = 0; }
+    cur.push(x); size += x.f.size;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+type Progress = { sent: number; reading: boolean; batch: number; batches: number; files: number };
+/**
+ * Imports files in batches under 90 MB, one request each, asking for a zip password when one is needed.
+ * Each batch is stored all or nothing. When a batch fails, the batches before it stay imported:
+ * onPartial gets the files still to import (so the form can offer just those again) and the error says so.
+ */
+function useImport() {
+  const zip = useZipPassword();
+  const [p, setP] = useState<Progress | null>(null);
+  const send = async <T extends { f: File; lib?: string }>(caseId: number, items: T[], fields: FormData, onPartial: (left: T[]) => void): Promise<ImportResult> => {
+    const groups = batchFiles(items);
+    const total = items.reduce((n, x) => n + x.f.size, 0) || 1;
+    const out: ImportResult = { ids: [], skipped: [] };
+    let done = 0;
+    try {
+      for (const [i, g] of groups.entries()) {
+        const fd = new FormData();
+        fields.forEach((v, k) => fd.append(k, v));
+        for (const x of g) { fd.append("files", x.f); if (x.lib) fd.append("libraries", x.lib); }
+        const size = g.reduce((n, x) => n + x.f.size, 0);
+        const show = (s: number) => setP({ sent: (done + s * size) / total, reading: s >= 1, batch: i + 1, batches: groups.length, files: g.length });
+        show(0);
+        try {
+          const r = await zip.send((pw) => { if (pw !== undefined) fd.set("password", pw); show(0); return apiUpload<ImportResult>(`/cases/${caseId}/documents`, fd, show); });
+          out.ids.push(...r.ids); out.skipped.push(...r.skipped);
+        } catch (e: any) {
+          if (!i) throw e;
+          onPartial(groups.slice(i).flat());
+          const n = out.ids.length;
+          throw new Error(`Batch ${i + 1} of ${groups.length} was not imported: ${e.message} The ${n} ${n === 1 ? "document" : "documents"} from the earlier batches ${n === 1 ? "is" : "are"} in the library; the files below are the ones still to import.`);
+        }
+        done += size;
+      }
+      return out;
+    } finally { setP(null); }
+  };
+  return { send, modal: zip.modal, status: p && <UploadStatus p={p} /> };
+}
+
 /** Two steps the person can see: the upload (with how far it is), then the server reading the files. */
-function UploadStatus({ n, sent }: { n: number; sent: number }) {
-  const pct = Math.round(sent * 100);
-  const reading = sent >= 1;
+function UploadStatus({ p }: { p: Progress }) {
+  const pct = Math.min(100, Math.round(p.sent * 100));
+  const part = p.batches > 1 ? ` (batch ${p.batch} of ${p.batches})` : "";
   return (
     <div className="upload-status">
-      <div className={`progress ${reading ? "busy" : ""}`} role="progressbar" aria-label={reading ? "Reading the files" : "Uploading"}
-        aria-valuemin={0} aria-valuemax={100} aria-valuenow={reading ? undefined : pct}>
-        <span style={{ width: reading ? "100%" : `${pct}%` }} />
+      <div className={`progress ${p.reading ? "busy" : ""}`} role="progressbar" aria-label={p.reading ? "Reading the files" : "Uploading"}
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <span style={{ width: `${pct}%` }} />
       </div>
-      <p role="status">{reading
-        ? <>Step 2 of 2: reading {plural(n)} (emails, PDFs and zips). Large files can take a minute: keep this window open.</>
-        : <>Step 1 of 2: uploading {plural(n)}… {pct}%</>}</p>
+      <p role="status">{p.reading
+        ? <>Reading {plural(p.files)}{part} (emails, PDFs and zips). Large files can take a minute: keep this window open.</>
+        : <>Uploading{part}… {pct}% of all files</>}</p>
     </div>
   );
 }
@@ -333,16 +386,12 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
   const [files, setFiles] = useState<{ f: File; lib: string }[]>(() => (initial || []).map((f) => ({ f, lib: guessLibrary(f) })));
   const [over, dragOn] = useDragOver();
   const [fresh, setFresh] = useState<any[] | null>(null);
-  const zip = useZipPassword();
-  const [sent, setSent] = useState(0);
+  const imp = useImport();
   const bad = files.filter((x) => fileProblem(x.f));
   const pick = (list: FileList | null) => setFiles([...(list || [])].map((f) => ({ f, lib: guessLibrary(f) })));
   const submit = async () => {
-    // One request for the whole batch: the server stores all of it or none of it.
-    const fd = new FormData();
-    for (const x of files) { fd.append("files", x.f); fd.append("libraries", x.lib); }
     let r: ImportResult = { ids: [], skipped: [] };
-    if (!(await run(async () => { r = await zip.send((pw) => { if (pw !== undefined) fd.set("password", pw); setSent(0); return apiUpload(`/cases/${kase.id}/documents`, fd, setSent); }); }))) return;
+    if (!(await run(async () => { r = await imp.send(kase.id, files, new FormData(), (left) => { setFiles(left); onDone(); }); }))) return;
     const ids = r.ids;
     toast(importNote(r));
     onDone();
@@ -376,9 +425,9 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
           </li>
         ))}
       </ul>}
-      {busy && <UploadStatus n={files.length} sent={sent} />}
+      {busy && imp.status}
     </Modal>
-    {zip.modal}
+    {imp.modal}
     </>
   );
 }
@@ -414,6 +463,13 @@ export function DocumentView() {
   const focusEv = Number(sp.get("ev") || 0);
   const { kase, reload: reloadCase } = useCase();
   const [doc, reload] = useLoad<any>(() => api(`/documents/${id}`), [id]);
+  // Scanned pages are read (OCR) in the background after import: check again until they are done.
+  const ocrPending = !!doc?.pages?.some((p: any) => p.meta?.ocr === "pending");
+  useEffect(() => {
+    if (!ocrPending) return;
+    const t = window.setInterval(reload, 8000);
+    return () => window.clearInterval(t);
+  }, [ocrPending, reload]);
   const [sel, setSel] = useState<Sel | null>(null);
   const [explanation, setExplanation] = useState("");
   const [clause, setClause] = useState("");
@@ -599,9 +655,14 @@ export function DocumentView() {
           <div ref={viewer} onMouseUp={write ? onMouseUp : undefined}>
             {doc.pages.map((p: any) => (
               <div key={p.n} className="page">
-                <div className="pagehead"><span>{p.label}</span>{doc.kind === "pdf" && <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original <External size={12} /></a>}</div>
+                <div className="pagehead"><span>{p.label}{p.meta?.ocr === "done" && <span className="ocr-tag" title="Text read from a scanned image">OCR</span>}</span>{doc.kind === "pdf" && <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original <External size={12} /></a>}</div>
+                {p.meta?.ocr === "done" && <p className="ocr-note"><ScanText size={13} /> Text read from a scanned image (OCR). Check names, dates and amounts against the original.</p>}
                 {p.meta?.part === "body" && !p.text.trim()
                   ? <p className="pagetext muted">This email has no readable text. Use <a href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer">Open original</a>.</p>
+                  : doc.kind === "pdf" && !p.text.trim()
+                  ? <p className="pagetext muted" role={p.meta?.ocr === "pending" ? "status" : undefined}>{p.meta?.ocr === "pending"
+                      ? "This page is a scanned image. Its text is being read (OCR); it appears here in a minute or two."
+                      : <>No text on this page: it is probably a scanned image{p.meta?.ocr === "none" ? " with no words the OCR could read" : ""}. Use <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original</a> to read it.</>}</p>
                   : <PageText page={p} flow={doc.kind === "pdf"} evidence={doc.evidence.filter((e: any) => e.location.page === p.n && e.location.end > e.location.start)} highlights={doc.highlights.filter((h: any) => h.page === p.n)} />}
               </div>
             ))}
@@ -691,10 +752,33 @@ function footerStart(page: any): number {
   return FOOTER.test(rest) && rest.length < 4000 ? last.index! : -1;
 }
 
+/**
+ * Email bodies, above all Outlook forwards, carry runs of empty lines. On screen a run shows as one blank line
+ * (and blank lines before the first words not at all). The extra lines stay in the page, hidden, so the stored
+ * text is not changed and offsets of evidence, marks and new selections still match it.
+ */
+function squeezeBlank(s: string, atStart: boolean): React.ReactNode {
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  const lead = atStart ? /^(?:[^\S\n]*\n)+/.exec(s) : null;
+  if (lead) { out.push(<span key="lead" className="sq">{lead[0]}</span>); last = lead[0].length; }
+  // A run of two or more blank lines: the first line break and one blank line stay, the rest is hidden.
+  const base = last;
+  for (const m of s.slice(base).matchAll(/\n[^\S\n]*\n(?:[^\S\n]*\n)+/g)) {
+    const at = base + m.index!, keep = m[0].indexOf("\n", 1) + 1;
+    out.push(s.slice(last, at + keep), <span key={at} className="sq">{m[0].slice(keep)}</span>);
+    last = at + m[0].length;
+  }
+  if (!out.length) return s;
+  out.push(s.slice(last));
+  return out;
+}
+
 function PageText({ page, evidence, highlights = [], flow }: { page: any; evidence: any[]; highlights?: any[]; flow?: boolean }) {
   // split text into segments at highlight boundaries; container textContent must be as long as page.text
   // (flowText only swaps soft line breaks for spaces, so every offset still matches the stored text)
   const text = useMemo(() => (flow ? flowText(page.text) : page.text), [page, flow]);
+  const show = (s: number, e: number) => (page.meta?.part === "body" ? squeezeBlank(text.slice(s, e), s === 0) : text.slice(s, e));
   const parts = useMemo(() => {
     const cuts = new Set([0, page.text.length]);
     for (const e of evidence) { cuts.add(e.location.start); cuts.add(e.location.end); }
@@ -712,9 +796,9 @@ function PageText({ page, evidence, highlights = [], flow }: { page: any; eviden
         // Where an important passage starts, the panel's "show in document" lands here.
         const starts = p.hls.filter((h) => h.start === p.s).map((h) => h.id).join(" ") || undefined;
         // Evidence stays yellow; an important passage is blue with a dashed underline (the underline also shows it on yellow).
-        if (p.evs.length) return <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} className={p.hls.length ? "imp-under" : undefined} data-hl={starts} tabIndex={starts ? -1 : undefined} title={p.evs.map((e) => e.ref).join(", ") + (p.hls.length ? " · important" : "")}>{text.slice(p.s, p.e)}</mark>;
-        if (p.hls.length) return <mark key={p.s} className="imp" data-hl={starts} tabIndex={starts ? -1 : undefined} title="Important passage">{text.slice(p.s, p.e)}</mark>;
-        return <span key={p.s} className={p.foot ? "mailfoot" : undefined}>{text.slice(p.s, p.e)}</span>;
+        if (p.evs.length) return <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} className={p.hls.length ? "imp-under" : undefined} data-hl={starts} tabIndex={starts ? -1 : undefined} title={p.evs.map((e) => e.ref).join(", ") + (p.hls.length ? " · important" : "")}>{show(p.s, p.e)}</mark>;
+        if (p.hls.length) return <mark key={p.s} className="imp" data-hl={starts} tabIndex={starts ? -1 : undefined} title="Important passage">{show(p.s, p.e)}</mark>;
+        return <span key={p.s} className={p.foot ? "mailfoot" : undefined}>{show(p.s, p.e)}</span>;
       })}
     </div>
   );

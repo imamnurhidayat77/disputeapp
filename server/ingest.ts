@@ -11,6 +11,7 @@ import MsgReaderModule from "@kenjiuno/msgreader";
 import { run, get, J, tx } from "./db.ts";
 import { saveBlob, deleteBlob } from "./storage.ts";
 import { unzip, looksLikeZip, ZIP_LIMITS } from "./unzip.ts";
+import { markForOcr, startOcr } from "./ocr.ts";
 
 export type Page = { n: number; label: string; text: string; meta?: any };
 export type Library = "correspondence" | "contracts" | "legal" | "reports" | "financial";
@@ -146,6 +147,15 @@ export function htmlText(html: string): string {
   }
 }
 
+/**
+ * Email bodies, above all forwards from Outlook, carry runs of empty paragraphs (often a lone &nbsp;).
+ * Lines holding only spaces become empty, trailing spaces go, and two or more blank lines become one.
+ * Used at import only: stored text is never rewritten (older emails are tidied on screen, see PageText).
+ */
+export function tidyBody(text: string): string {
+  return text.replace(/[ \t\u00a0\u200b\u200c\u200d\ufeff]+$/gm, "").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "").trimEnd();
+}
+
 export function tidyLinks(text: string): string {
   const bare = (s: string) => s.trim().toLowerCase().replace(/^mailto:/, "").replace(/^https?:\/\//, "").replace(/\/$/, "");
   const word = (s?: string) => (s ? bare(s.replace(/^[("'\[]+|[)"'\].,;:|]+$/g, "")) : "");
@@ -261,7 +271,7 @@ async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, li
       subject: m.subject, message_id: m.messageId, thread_id: thread, in_reply_to: m.inReplyTo,
       pages: [
         { n: 1, label: "Message header", text: head, meta: { part: "header", message_id: m.messageId } },
-        { n: 2, label: "Message body", text: tidyLinks(m.text.replace(/\r/g, "")).trimEnd(), meta: { part: "body", message_id: m.messageId } },
+        { n: 2, label: "Message body", text: tidyBody(tidyLinks(m.text.replace(/\r/g, ""))), meta: { part: "body", message_id: m.messageId } },
       ],
     },
   };
@@ -299,7 +309,7 @@ async function prepareFile(name: string, buf: Buffer, mime: string, library: Lib
       const file = path.join(dir, "in.pdf");
       fs.writeFileSync(file, buf);
       let pages: Page[];
-      try { pages = pdfPages(file); } catch { throw new HttpError(400, `${name} is not a PDF that can be read. Save it again as PDF and try again.`); }
+      try { pages = markForOcr(pdfPages(file)); } catch { throw new HttpError(400, `${name} is not a PDF that can be read. Save it again as PDF and try again.`); }
       return { ...base, doc: { mime: "application/pdf", kind: "pdf", title: title || name, pages } };
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
@@ -390,6 +400,7 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
       };
       return ready.map((p) => write(p, c, attachTo?.id ?? null));
     });
+    startOcr();   // scanned pages are read in the background
     return { ids, skipped, unpacked: ready.flatMap((p) => p.unpacked ?? []) };
   } catch (e) {
     for (const k of stored) await deleteBlob(k).catch(() => {});
