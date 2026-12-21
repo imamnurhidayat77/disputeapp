@@ -8,19 +8,19 @@ import { DataTable, EmptyState, useToast, useConfirm } from "../ui";
 const KIND: Record<string, string> = { document: "Document", evidence: "Evidence", claim: "Claim", scenario: "Financial scenario" };
 
 export function TrashPage() {
-  const { kase, reload: reloadCase } = useCase();
-  const [rows, reload, err] = useLoad<any[]>(() => api(`/cases/${kase.id}/trash`), [kase.id]);
+  const { kase, reload: reloadCase, version } = useCase();
+  const [rows, reload, err] = useLoad<any[]>(() => api(`/cases/${kase.id}/trash`), [kase.id, version]);
   const write = canWrite(kase.role);
   const toast = useToast();
   const confirm = useConfirm();
   const owner = kase.role === "owner";
   const purge = async (t: any) => {
     if (!(await confirm({ title: `Delete “${t.label}” forever?`, body: t.kind === "document" ? "The stored file and its text are removed for good. This cannot be undone." : "It leaves the Trash and can no longer be restored. This cannot be undone.", confirmLabel: "Delete forever", tone: "danger" }))) return;
-    try { await api(`/trash/${t.id}`, { method: "DELETE" }); toast(<>“{t.label}” deleted forever.</>); reload(); }
+    try { await api(`/trash/${t.id}`, { method: "DELETE" }); toast(<>“{t.label}” deleted forever.</>); reloadCase(); }
     catch (e: any) { toast(e.message, "bad"); }
   };
   const restore = async (t: any) => {
-    try { await api(`/trash/${t.id}/restore`, { method: "POST" }); toast(<>{KIND[t.kind]} “{t.label}” restored.</>); reload(); reloadCase(); }
+    try { await api(`/trash/${t.id}/restore`, { method: "POST" }); toast(<>{KIND[t.kind]} “{t.label}” restored.</>); reloadCase(); }
     catch (e: any) { toast(e.message, "bad"); }
   };
   return (

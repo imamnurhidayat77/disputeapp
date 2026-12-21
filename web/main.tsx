@@ -278,7 +278,11 @@ function CaseDrop({ title, onDone, write }: { title: string; onDone: () => void;
 function CaseLayout() {
   const { cid } = useParams();
   const { pathname } = useLocation();
-  const [kase, reload, err] = useLoad<any>(() => api(`/cases/${cid}`), [cid]);
+  const [kase, reloadKase, err] = useLoad<any>(() => api(`/cases/${cid}`), [cid]);
+  // Bumped on every case change (import, restore, delete forever, saved AI suggestion): open pages list it as a
+  // useLoad dependency, so they reload their data without a page reload.
+  const [version, setVersion] = useState(0);
+  const reload = useCallback(() => { reloadKase(); setVersion((v) => v + 1); }, [reloadKase]);
   useEffect(() => {
     if (kase) localStorage.setItem(LAST_CASE, String(kase.id));
     else if (err && lastCase() === Number(cid)) localStorage.removeItem(LAST_CASE);
@@ -292,7 +296,7 @@ function CaseLayout() {
   const formPage = (seg === "strategy" || seg === "scenarios") && sub ? (sub === "new" ? (seg === "strategy" ? "New note" : "New scenario") : "Edit") : null;
   const crumbs = !seg ? [kase.title] : formPage ? [caseLink, <Link to={`/cases/${cid}/${seg}`}>{PAGE[seg]}</Link>, formPage] : [caseLink, lib ? LIBS[lib] : PAGE[seg] || seg];
   return (
-    <CaseCtx.Provider value={{ kase, reload }}>
+    <CaseCtx.Provider value={{ kase, reload, version }}>
       <Frame kase={kase} crumbs={crumbs} title={`${seg ? (lib ? LIBS[lib] : PAGE[seg] || seg) + " · " : ""}${kase.title}`}
         note={kase.role === "viewer" ? <><Eye size={14} />Read-only access</> : undefined}><ClaimTaskBar caseId={kase.id} seg={seg} /><Outlet /><CaseDrop title={kase.title} onDone={reload} write={canWrite(kase.role)} /></Frame>
     </CaseCtx.Provider>

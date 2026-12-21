@@ -13,7 +13,7 @@ export function useLoad<T>(fn: () => Promise<T>, deps: any[]): [T | null, () => 
 
 export type Me = { user: { id: number; name: string; email: string; is_admin: number }; ai: { enabled: boolean; model: string } };
 export const MeCtx = createContext<Me | null>(null);
-export const CaseCtx = createContext<{ kase: any; reload: () => void } | null>(null);
+export const CaseCtx = createContext<{ kase: any; reload: () => void; version: number } | null>(null);
 export const useCase = () => useContext(CaseCtx)!;
 export const canWrite = (role: string) => role === "owner" || role === "editor";
 
