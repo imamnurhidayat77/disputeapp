@@ -169,3 +169,36 @@ export async function draftExecSummary(caseId: number, kase: any) {
     obj({ text: str }));
   return { engine: MODEL, text: String(out.text ?? "") };
 }
+
+const ATTACHMENT_LIBS = ["correspondence", "contracts", "legal", "reports", "financial"];
+// Without AI, a few words in the file name are a fair first guess; the person confirms every one.
+const NAME_HINTS: [RegExp, string, string][] = [
+  [/contract|agreement|variation|deed|lease|terms|conditions|subcontract|purchase order/i, "contracts", "the file name looks like a contract or agreement"],
+  [/court|tribunal|claim form|affidavit|submission|pleading|judg(e)?ment|legal|lawyer|solicitor|counsel|adjudicat|notice of/i, "legal", "the file name looks like a legal document"],
+  [/\.csv$|ledger|invoice|statement|payment|receipt|remittance|bank|account|budget|cash ?flow|financ|loan|lending|valuation/i, "financial", "the file name looks financial (invoice, statement, ledger, loan)"],
+  [/report|assessment|survey|inspection|programme|schedule|expert|review|analysis|plan|drawing|photo|\.(png|jpe?g)$/i, "reports", "the file name looks like a report, plan or photo"],
+];
+function libraryFromName(title: string) {
+  const hit = NAME_HINTS.find(([re]) => re.test(title));
+  return hit ? { library: hit[1], why: `Suggested because ${hit[2]}.` } : { library: "correspondence", why: "Nothing in the name points elsewhere, so it stays under its email." };
+}
+
+/** Which library each email attachment also belongs in: by the AI when it is set up, else from the file name. */
+export async function attachmentLibraries(items: { id: number; title: string; kind: string; pages: Page[] }[]) {
+  const byName = () => items.map((d) => ({ id: d.id, ...libraryFromName(d.title), engine: "name" }));
+  if (!aiEnabled() || !items.length) return byName();
+  try {
+    const docs = items.slice(0, 20).map((d) => `<attachment id="${d.id}" file="${attr(d.title)}" kind="${d.kind}">\n${fence(d.pages.map((p) => p.text).join("\n").slice(0, 1500))}\n</attachment>`).join("\n");
+    const out = await ask("You sort the files attached to emails in one dispute into the case's libraries.",
+      "For each attachment, choose the library it also belongs in: contracts (contracts, variations, agreements, loan terms), legal (pleadings, submissions, legal advice, formal notices), reports (expert or technical reports, valuations, programmes, plans, photos), financial (invoices, statements, ledgers, loan or account figures), or correspondence when it is just part of the email (a letter, a reply, a signature image). Say in one short sentence why.",
+      docs, obj({ items: arr(obj({ id: { type: "integer" }, library: { type: "string", enum: ATTACHMENT_LIBS }, why: str })) }));
+    const got = new Map<number, any>((out.items ?? []).map((x: any) => [Number(x.id), x]));
+    return items.map((d) => {
+      const x = got.get(d.id);
+      return x && ATTACHMENT_LIBS.includes(x.library) ? { id: d.id, library: x.library, why: String(x.why ?? "").slice(0, 300), engine: MODEL } : { id: d.id, ...libraryFromName(d.title), engine: "name" };
+    });
+  } catch (e) {
+    console.error("attachment library suggestion failed", (e as Error).message);
+    return byName();
+  }
+}

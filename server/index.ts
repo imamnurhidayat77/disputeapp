@@ -12,7 +12,7 @@ import { thumbFile, areaFile, areaText } from "./thumbs.ts";
 import type { Region } from "./png.ts";
 import { applyForwards, cleanForwardParties } from "./forward.ts";
 import { runScenario } from "./finance.ts";
-import { documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
+import { attachmentLibraries, documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
 import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims, suggestArguments } from "./ai.ts";
 import { issuePack } from "./pack.ts";
@@ -357,7 +357,9 @@ app.get("/api/cases/:cid/documents", (req: Req, res) => {
   need(req, cid(req));
   const q = req.query as Record<string, string>;
   const where = ["d.case_id=?", "d.deleted_at IS NULL"]; const p: any[] = [cid(req)];
-  if (q.library) { where.push("d.library=?"); p.push(q.library); }
+  // Correspondence also lists every attachment of its emails (under the email), whichever library it is shown in too.
+  if (q.library === "correspondence") where.push("(d.library='correspondence' OR d.parent_id IN (SELECT e.id FROM documents e WHERE e.library='correspondence' AND e.kind='email' AND e.deleted_at IS NULL))");
+  else if (q.library) { where.push("d.library=?"); p.push(q.library); }
   if (q.status) { where.push("d.review_status=?"); p.push(q.status); }
   if (q.important === "1") where.push("d.important=1");
   if (q.from) { where.push("d.doc_date>=?"); p.push(q.from); }
@@ -372,6 +374,7 @@ app.get("/api/cases/:cid/documents", (req: Req, res) => {
       CASE WHEN d.forwarded LIKE '{%' THEN json_extract(d.forwarded, '$.chain[0].from') END forwarded_by,
       d.important, d.review_status, d.created_at,
       (SELECT p.title FROM documents p WHERE p.id=d.parent_id AND p.deleted_at IS NULL) parent_title,
+      (SELECT p.doc_date FROM documents p WHERE p.id=d.parent_id AND p.deleted_at IS NULL) parent_date,
       (SELECT COUNT(*) FROM documents a WHERE a.parent_id=d.id AND a.deleted_at IS NULL) attachment_count,
       -- Text a person can select (not an image, a table, or a file kept as the original only).
       (d.kind NOT IN ('image', 'csv') AND EXISTS (SELECT 1 FROM json_each(d.pages) pg
@@ -594,6 +597,8 @@ app.patch("/api/documents/:id", (req: Req, res) => {
   if (b.review_status != null && !["unreviewed", "in_review", "reviewed"].includes(b.review_status)) fail(400, "Unknown review status.");
   if (b.title != null && (typeof b.title !== "string" || !b.title.trim() || b.title.length > 500)) fail(400, "Enter a title of up to 500 characters.");
   oneOf(b.library, ["correspondence", "contracts", "legal", "reports", "financial"] as const, "Library");
+  // A zip stays under its email: the files inside it are what can be shown in another library.
+  if (b.library != null && b.library !== d.library && d.parent_id && /\.zip$/i.test(d.title)) fail(400, "A zip stays under its email. Unpack it and choose a library for the files inside.");
   if (b.doc_date != null && b.doc_date !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(b.doc_date)) fail(400, "Enter the date as YYYY-MM-DD.");
   if (b.parties != null && (!Array.isArray(b.parties) || b.parties.length > 50 || b.parties.some((p: any) => typeof p !== "string" || p.length > 300))) fail(400, "Parties must be a list of names.");
   run("UPDATE documents SET important=?, review_status=?, title=?, doc_date=?, parties=?, library=? WHERE id=?",
@@ -603,6 +608,21 @@ app.patch("/api/documents/:id", (req: Req, res) => {
 });
 
 /* ------------------------------------------------------------------ optional AI helpers (they only propose; people save) */
+
+// Suggested libraries for email attachments (just imported, or just unpacked from a zip). Nothing is saved here.
+app.post("/api/cases/:cid/attachment-libraries", async (req: Req, res) => {
+  need(req, cid(req), true);
+  const ids = req.body?.ids;
+  if (!Array.isArray(ids) || ids.length > 200 || ids.some((i: unknown) => !Number.isInteger(i))) fail(400, "The documents are not valid.");
+  // An email stands for its attachments; an attachment for itself. Zips stay under their email.
+  const rows = all(`SELECT d.id, d.title, d.kind, d.pages, d.library FROM documents d JOIN documents e ON e.id=d.parent_id
+      WHERE d.case_id=? AND d.deleted_at IS NULL AND e.kind='email' AND e.deleted_at IS NULL
+        AND (d.parent_id IN (SELECT value FROM json_each(?)) OR d.id IN (SELECT value FROM json_each(?))) ORDER BY d.id`,
+    cid(req), JSON.stringify(ids), JSON.stringify(ids)).filter((d) => !/\.zip$/i.test(d.title));
+  const items = rows.map((d) => ({ id: d.id, title: d.title, kind: d.kind, library: d.library, pages: J(d.pages, []) }));
+  const sugg = await attachmentLibraries(items);
+  res.json(items.map((d, i) => ({ ...sugg[i], id: d.id, title: d.title, current: d.library })));
+});
 
 app.post("/api/documents/:id/ai-details", async (req: Req, res) => {
   const c = caseOf.document(req.params.id); need(req, c, true);
