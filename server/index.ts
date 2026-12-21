@@ -8,10 +8,11 @@ import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
-import { thumbFile } from "./thumbs.ts";
+import { thumbFile, areaFile, areaText } from "./thumbs.ts";
+import type { Region } from "./png.ts";
 import { applyForwards, cleanForwardParties } from "./forward.ts";
 import { runScenario } from "./finance.ts";
-import { documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
+import { suggestLibraries, documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
 import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims, suggestArguments } from "./ai.ts";
 import { issuePack } from "./pack.ts";
@@ -301,7 +302,8 @@ app.post("/api/sample-case", async (req: Req, res) => {
 app.get("/api/cases/:cid", (req: Req, res) => {
   const role = need(req, cid(req));
   const c = get("SELECT * FROM cases WHERE id=?", cid(req));
-  const counts = Object.fromEntries(all("SELECT library, COUNT(*) n FROM documents WHERE case_id=? AND deleted_at IS NULL GROUP BY library", c.id).map((r) => [r.library, r.n]));
+  const counts = Object.fromEntries(all(`SELECT lib library, COUNT(*) n FROM (SELECT library lib FROM documents WHERE case_id=? AND deleted_at IS NULL
+      UNION ALL SELECT also_library FROM documents WHERE case_id=? AND deleted_at IS NULL AND also_library IS NOT NULL) GROUP BY lib`, c.id, c.id).map((r) => [r.library, r.n]));
   counts.strategy = get("SELECT COUNT(*) n FROM notes WHERE case_id=?", c.id).n;
   res.json({
     ...c, parties: J(c.parties, []), role, counts,
@@ -356,7 +358,8 @@ app.get("/api/cases/:cid/documents", (req: Req, res) => {
   need(req, cid(req));
   const q = req.query as Record<string, string>;
   const where = ["d.case_id=?", "d.deleted_at IS NULL"]; const p: any[] = [cid(req)];
-  if (q.library) { where.push("d.library=?"); p.push(q.library); }
+  // A document shows in its own library and in the one it is also shown in (the same document, not a copy).
+  if (q.library) { where.push("(d.library=? OR d.also_library=?)"); p.push(q.library, q.library); }
   if (q.status) { where.push("d.review_status=?"); p.push(q.status); }
   if (q.important === "1") where.push("d.important=1");
   if (q.from) { where.push("d.doc_date>=?"); p.push(q.from); }
@@ -367,10 +370,11 @@ app.get("/api/cases/:cid/documents", (req: Req, res) => {
   if (q.q) { where.push("(d.title LIKE ? OR d.pages LIKE ? OR d.subject LIKE ?)"); p.push(`%${q.q}%`, `%${q.q}%`, `%${q.q}%`); }
   if (q.claim) { where.push("d.id IN (SELECT e.document_id FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id WHERE l.claim_id=? AND e.deleted_at IS NULL)"); p.push(q.claim); }
   if (q.latest !== "0") where.push("d.version_no = (SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group)");
-  const rows = all(`SELECT d.id, d.library, d.title, d.kind, d.version_no, d.version_label, d.version_group, d.parent_id, d.doc_date, d.parties, d.sender, d.recipients, d.subject, d.thread_id,
+  const rows = all(`SELECT d.id, d.library, d.title, d.kind, d.version_no, d.version_label, d.version_group, d.parent_id, d.from_zip, d.zip_name, d.also_library, d.doc_date, d.parties, d.sender, d.recipients, d.subject, d.thread_id,
       CASE WHEN d.forwarded LIKE '{%' THEN json_extract(d.forwarded, '$.chain[0].from') END forwarded_by,
       d.important, d.review_status, d.created_at,
       (SELECT p.title FROM documents p WHERE p.id=d.parent_id AND p.deleted_at IS NULL) parent_title,
+      (SELECT p.doc_date FROM documents p WHERE p.id=d.parent_id AND p.deleted_at IS NULL) parent_date,
       (SELECT COUNT(*) FROM documents a WHERE a.parent_id=d.id AND a.deleted_at IS NULL) attachment_count,
       -- Text a person can select (not an image, a table, or a file kept as the original only).
       (d.kind NOT IN ('image', 'csv') AND EXISTS (SELECT 1 FROM json_each(d.pages) pg
@@ -410,7 +414,7 @@ app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, re
       isZipName(n) ? "a zip inside a zip, which is not opened" : types.includes(path.extname(n).toLowerCase()) ? null : `not a file type this library takes (${types.join(", ")})` });
     zips.push({ name: f.originalname, files: z.files.length });
     unzipped.push(...z.skipped.map((s) => ({ name: `${s.name} (in ${f.originalname})`, reason: s.reason })));
-    uploads.push(...z.files.map((x) => ({ name: x.name, buf: x.buf, mime: mimeFor(x.name), library: libs[i], fromZip: true })));
+    uploads.push(...z.files.map((x) => ({ name: x.name, buf: x.buf, mime: mimeFor(x.name), library: libs[i], fromZip: true, zipName: f.originalname })));
   }
   const r = uploads.length ? await ingestFiles({ caseId: cid(req), library: libs[0], userId: req.user.id, title: files.length === 1 && !hasZip ? req.body.title || undefined : undefined,
     versionOf: req.body.version_of ? Number(req.body.version_of) : null, versionLabel: req.body.version_label || undefined, docDate: req.body.doc_date || undefined,
@@ -489,7 +493,7 @@ app.get("/api/documents/:id", (req: Req, res) => {
   if (!d) fail(404, "Not found");
   const role = need(req, d.case_id);
   const evidence = all("SELECT id FROM evidence WHERE document_id=? AND deleted_at IS NULL ORDER BY id", d.id).map((r) => evidenceView(r.id));
-  const highlights = all(`SELECT id, page, start, "end", extract FROM highlights WHERE document_id=? ORDER BY page, start`, d.id);
+  const highlights = all(`SELECT id, page, start, "end", extract, region FROM highlights WHERE document_id=? ORDER BY page, start`, d.id).map((h) => ({ ...h, region: h.region ? J(h.region, null) : null }));
   res.json({
     ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence, highlights,
     forwarded: d.forwarded ? J(d.forwarded, null) : null,
@@ -549,6 +553,42 @@ app.get("/api/documents/:id/thumbs/:n", async (req: Req, res) => {
   res.setHeader("Cache-Control", "private, max-age=86400");
   res.type("png").sendFile(file!);
 });
+/* Areas of a page image (PDF pages, JPG and PNG files): cut from the stored file, which is never changed. */
+/** The page and area asked for, checked against the document, or a 400. */
+function areaOf(d: any, b: any): { page: number; region: Region } {
+  if (d.kind !== "pdf" && d.kind !== "image") fail(400, "Areas can be chosen only on PDF pages and images.");
+  const page = Number(b.page);
+  if (!Number.isInteger(page) || (d.kind === "image" ? page !== 1 : !J(d.pages, []).some((p: any) => p.n === page))) fail(400, "Page not found");
+  const r = b.region ?? b, v = ["x", "y", "w", "h"].map((k) => Number(r?.[k]));
+  if (v.some((n) => !Number.isFinite(n) || n < 0 || n > 1)) fail(400, "The area is not valid.");
+  const [x, y, w, h] = v.map((n) => Math.round(n * 10000) / 10000);
+  if (w < 0.01 || h < 0.01) fail(400, "Draw a larger area.");
+  if (x + w > 1.0001 || y + h > 1.0001) fail(400, "The area is not valid.");
+  return { page, region: { x, y, w: Math.min(w, 1 - x), h: Math.min(h, 1 - y) } };
+}
+async function areaPng(d: any, b: any) {
+  const a = areaOf(d, b);
+  if (!d.file_path) fail(404, "The stored file is missing.");
+  const file = await areaFile(d.id, d.file_path, d.kind, a.page, a.region);
+  if (!file) fail(404, "The stored file is missing.");
+  return file!;
+}
+app.get("/api/documents/:id/area", async (req: Req, res) => {
+  const d = get("SELECT id, case_id, kind, file_path, pages FROM documents WHERE id=? AND deleted_at IS NULL", req.params.id);
+  if (!d) fail(404, "Not found");
+  need(req, d.case_id);
+  const file = await areaPng(d, req.query);
+  res.setHeader("Cache-Control", "private, max-age=86400");
+  res.type("png").sendFile(file);
+});
+// Only a caption for the user to check: the area's image is the evidence.
+app.post("/api/documents/:id/area-text", async (req: Req, res) => {
+  const d = get("SELECT id, case_id, kind, file_path, pages FROM documents WHERE id=? AND deleted_at IS NULL", req.params.id);
+  if (!d) fail(404, "Not found");
+  need(req, d.case_id, true);
+  res.json({ text: await areaText(await areaPng(d, req.body ?? {})) });
+});
+
 app.patch("/api/documents/:id", (req: Req, res) => {
   const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
   if (!d) fail(404, "Not found");
@@ -557,15 +597,38 @@ app.patch("/api/documents/:id", (req: Req, res) => {
   if (b.review_status != null && !["unreviewed", "in_review", "reviewed"].includes(b.review_status)) fail(400, "Unknown review status.");
   if (b.title != null && (typeof b.title !== "string" || !b.title.trim() || b.title.length > 500)) fail(400, "Enter a title of up to 500 characters.");
   oneOf(b.library, ["correspondence", "contracts", "legal", "reports", "financial"] as const, "Library");
+  // Show in library: one more library the document also shows in. A zip attached to an email stays under it.
+  if (b.also_library !== undefined && b.also_library !== null && b.also_library !== "") oneOf(b.also_library, ["correspondence", "contracts", "legal", "reports", "financial"] as const, "Library");
+  if (b.also_library && d.parent_id && /\.zip$/i.test(d.title)) fail(400, "A zip stays under its email. Unpack it and choose a library for the files inside.");
+  const lib = b.library ?? d.library;
+  const also = b.also_library === undefined ? d.also_library : b.also_library || null;
   if (b.doc_date != null && b.doc_date !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(b.doc_date)) fail(400, "Enter the date as YYYY-MM-DD.");
   if (b.parties != null && (!Array.isArray(b.parties) || b.parties.length > 50 || b.parties.some((p: any) => typeof p !== "string" || p.length > 300))) fail(400, "Parties must be a list of names.");
-  run("UPDATE documents SET important=?, review_status=?, title=?, doc_date=?, parties=?, library=? WHERE id=?",
-    b.important != null ? (b.important ? 1 : 0) : d.important, b.review_status ?? d.review_status, b.title?.trim() ?? d.title, b.doc_date === "" ? null : b.doc_date ?? d.doc_date, b.parties ? JSON.stringify(b.parties) : d.parties, b.library ?? d.library, d.id);
+  run("UPDATE documents SET important=?, review_status=?, title=?, doc_date=?, parties=?, library=?, also_library=? WHERE id=?",
+    b.important != null ? (b.important ? 1 : 0) : d.important, b.review_status ?? d.review_status, b.title?.trim() ?? d.title, b.doc_date === "" ? null : b.doc_date ?? d.doc_date, b.parties ? JSON.stringify(b.parties) : d.parties, lib, also === lib ? null : also, d.id);
   audit(d.case_id, req.user.id, "document.update", { id: d.id, ...b });
   res.json({ ok: true });
 });
 
 /* ------------------------------------------------------------------ optional AI helpers (they only propose; people save) */
+
+// Show in library: a suggested second library for each document (just imported, unpacked, or one asked about).
+// An email stands for its attachments; a zip attached to an email stays under it. Nothing is saved here.
+app.post("/api/cases/:cid/library-suggestions", async (req: Req, res) => {
+  need(req, cid(req), true);
+  const ids = req.body?.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 200 || ids.some((i: unknown) => !Number.isInteger(i))) fail(400, "The documents are not valid.");
+  const rows = all(`SELECT d.id, d.title, d.kind, d.pages, d.library, d.also_library, d.parent_id, d.zip_name,
+        (SELECT COUNT(*) FROM documents a WHERE a.parent_id=d.id AND a.deleted_at IS NULL) kids
+      FROM documents d WHERE d.case_id=? AND d.deleted_at IS NULL
+        AND (d.id IN (SELECT value FROM json_each(?)) OR d.parent_id IN (SELECT value FROM json_each(?))) ORDER BY d.id`,
+    cid(req), JSON.stringify(ids), JSON.stringify(ids))
+    .filter((d) => !(d.parent_id && /\.zip$/i.test(d.title)) && !(d.kind === "email" && d.kids > 0 && ids.length > 1));
+  const items = rows.map((d) => ({ id: d.id, title: d.title, kind: d.kind, library: d.library, pages: J(d.pages, []) }));
+  const sugg = await suggestLibraries(items);
+  res.json(rows.map((d, i) => ({ id: d.id, title: d.title, kind: d.kind, library: d.library, current: d.also_library ?? "",
+    attachment: !!d.parent_id, zip_name: d.zip_name, suggest: sugg[i].library === d.library ? "" : sugg[i].library, why: sugg[i].why, engine: sugg[i].engine })));
+});
 
 app.post("/api/documents/:id/ai-details", async (req: Req, res) => {
   const c = caseOf.document(req.params.id); need(req, c, true);
@@ -699,10 +762,22 @@ function passageAt(pages: any[], b: any) {
   if (typeof b.extract !== "string" || extract !== b.extract || !extract.trim()) fail(400, "Selected text does not match the stored document text at that location.");
   return { page: page.n, start, end, extract };
 }
+/** A stable negative number for an area, so an area mark fits the highlights' unique (page, start, end) key. */
+const areaKey = (r: Region) => -1 - (Array.from(JSON.stringify(r)).reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 1);
 app.post("/api/documents/:id/highlights", (req: Req, res) => {
   const d = get("SELECT id, case_id, kind, pages FROM documents WHERE id=? AND deleted_at IS NULL", req.params.id);
   if (!d) fail(404, "Not found");
   need(req, d.case_id, true);
+  if (req.body?.region) {
+    const a = areaOf(d, req.body), k = areaKey(a.region);
+    const same = get(`SELECT id FROM highlights WHERE document_id=? AND page=? AND start=? AND "end"=?`, d.id, a.page, k, k);
+    if (same) { res.json({ id: same.id, page: a.page, region: a.region }); return; }
+    if ((get("SELECT COUNT(*) n FROM highlights WHERE document_id=?", d.id)?.n ?? 0) >= MAX_HIGHLIGHTS) fail(400, `A document can have up to ${MAX_HIGHLIGHTS} important marks.`);
+    const r = run(`INSERT INTO highlights (case_id, document_id, page, start, "end", extract, region, created_by) VALUES (?,?,?,?,?,?,?,?)`, d.case_id, d.id, a.page, k, k, "", JSON.stringify(a.region), req.user.id);
+    audit(d.case_id, req.user.id, "highlight.create", { id: r.id, document_id: d.id, page: a.page, area: true });
+    res.json({ id: r.id, page: a.page, region: a.region });
+    return;
+  }
   if (d.kind === "image" || d.kind === "csv") fail(400, "Only text can be marked as important.");
   const p = passageAt(J(d.pages, []), req.body);
   const same = get(`SELECT id FROM highlights WHERE document_id=? AND page=? AND start=? AND "end"=?`, d.id, p.page, p.start, p.end);
@@ -727,8 +802,8 @@ app.get("/api/cases/:cid/evidence", (req: Req, res) => {
   let ids = all("SELECT id FROM evidence WHERE case_id=? AND deleted_at IS NULL ORDER BY id", cid(req)).map((r) => r.id);
   if (q.claim) { const s = new Set(all("SELECT evidence_id FROM evidence_links WHERE claim_id=?", q.claim).map((r) => r.evidence_id)); ids = ids.filter((i) => s.has(i)); }
   let rows = ids.map((i) => evidenceView(i)!);
-  if (q.library) rows = rows.filter((e) => (e.source?.type === "report" ? "financial" : e.source?.library) === q.library);
-  if (q.q) { const s = q.q.toLowerCase(); rows = rows.filter((e) => `${e.ref} ${e.extract} ${e.explanation} ${e.citation}`.toLowerCase().includes(s)); }
+  if (q.library) rows = rows.filter((e) => (e.source?.type === "report" ? "financial" : e.source?.library) === q.library || e.source?.also_library === q.library);
+  if (q.q) { const s = q.q.toLowerCase(); rows = rows.filter((e) => `${e.ref} ${e.extract} ${e.explanation} ${e.citation} ${e.location.ocr ?? ""}`.toLowerCase().includes(s)); }
   res.json(rows);
 });
 
@@ -742,7 +817,15 @@ app.post("/api/cases/:cid/evidence", (req: Req, res) => {
       if (!d || d.case_id !== cid(req)) fail(400, "Document not in this case");
       docId = d.id;
       const pages = J(d.pages, []);
-      if (d.kind === "image") { kind = "image"; location = { label: b.label || "Whole image" }; extract = extract || b.label || d.title; }
+      if (b.region) {
+        // An area of a page image: the cut-out is the evidence; text read from it (OCR) is only a caption.
+        const a = areaOf(d, b), whole = a.region.x === 0 && a.region.y === 0 && a.region.w === 1 && a.region.h === 1;
+        kind = "image";
+        const where = d.kind === "pdf" ? `page ${a.page}` : whole ? "whole image" : "area of the image";
+        location = { page: a.page, region: a.region, label: d.kind === "pdf" ? `area of page ${a.page}` : where };
+        if (b.ocr != null) { const o = text(b.ocr, 4000, "OCR text")!.trim(); if (o) location.ocr = o; }
+        extract = d.kind === "pdf" ? `Image of an area of page ${a.page}` : whole ? "Image: the whole file" : "Image of an area of the file";
+      } else if (d.kind === "image") { kind = "image"; location = { label: b.label || "Whole image" }; extract = extract || b.label || d.title; }
       else if (b.row) {
         kind = "transaction";
         const t = get("SELECT * FROM transactions WHERE document_id=? AND row_no=?", d.id, b.row);

@@ -122,13 +122,13 @@ function insertDoc(c: Common, f: Record<string, any>) {
   const v = nextVersion(c.versionOf);
   const r = run(
     `INSERT INTO documents (case_id, library, title, kind, file_path, mime, sha256, version_group, version_no, version_label, parent_id,
-      doc_date, parties, sender, recipients, subject, message_id, thread_id, in_reply_to, pages, created_by, from_zip, forwarded, size)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      doc_date, parties, sender, recipients, subject, message_id, thread_id, in_reply_to, pages, created_by, from_zip, forwarded, size, zip_name)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     c.caseId, c.library, f.title, f.kind, f.file_path ?? null, f.mime ?? null, f.sha256 ?? null, v.group, v.no,
     c.versionLabel || (v.no > 1 ? `v${v.no}` : "v1"), f.parent_id ?? null, f.doc_date ?? c.docDate ?? null,
     JSON.stringify(f.parties ?? c.parties ?? []), f.sender ?? null, f.recipients ?? null, f.subject ?? null,
     f.message_id ?? null, f.thread_id ?? null, f.in_reply_to ?? null, JSON.stringify(f.pages ?? []), c.userId, f.from_zip ?? null,
-    f.kind === "email" ? f.forwarded ?? "" : null, f.size ?? null,
+    f.kind === "email" ? f.forwarded ?? "" : null, f.size ?? null, f.zip_name ?? null,
   );
   if (!v.group) run("UPDATE documents SET version_group=? WHERE id=?", r.id, r.id);
   return r.id;
@@ -383,7 +383,7 @@ async function prepareFile(name: string, buf: Buffer, mime: string, library: Lib
   return { ...base, doc: { mime: mime || "application/octet-stream", kind: "text", title: title || name, pages: [{ n: 1, label: readable ? "Text" : "Original file only", text }] } };
 }
 
-export type Upload = { name: string; buf: Buffer; mime: string; library: Library; fromZip?: boolean };
+export type Upload = { name: string; buf: Buffer; mime: string; library: Library; fromZip?: boolean; zipName?: string };
 
 /** The file types each library takes (the same lists as the import picker). */
 export const LIBRARY_TYPES: Record<Library, string[]> = {
@@ -415,6 +415,7 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
       // Only an email imported on its own has its zip attachments unpacked: one taken out of a zip does not,
       // so a zip is never opened inside another.
       : await prepareFile(u.name, u.buf, u.mime, u.library, uploads.length === 1 ? c.title : undefined, false, !u.fromZip);
+    if (u.zipName) p.doc.zip_name = u.zipName;
     if (attachTo) Object.assign(p.doc, { thread_id: attachTo.thread_id, sender: attachTo.sender, doc_date: p.doc.doc_date ?? attachTo.doc_date, from_zip: attachTo.fromZip });
     if (p.doc.kind === "email" && !attachTo) {
       const dup = seen.has(p.sha256) ? { deleted_at: null, title: "" } : get("SELECT title, deleted_at FROM documents WHERE case_id=? AND sha256=? AND kind='email' AND parent_id IS NULL ORDER BY deleted_at IS NOT NULL LIMIT 1", c.caseId, p.sha256);

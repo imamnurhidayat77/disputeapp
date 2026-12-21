@@ -111,9 +111,19 @@ async function readPage(file: string, n: number): Promise<string> {
   try {
     const img = path.join(dir, "p");
     await exec("pdftoppm", ["-png", "-r", "300", "-f", String(n), "-l", String(n), "-singlefile", file, img], { timeout: 60_000 });
-    let input = `${img}.png`;
+    return await readImage(`${img}.png`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The text of a PNG image, turned upright first when it lies sideways or upside down. */
+export async function readImage(png: string): Promise<string> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ocr-"));
+  try {
+    let input = png;
     const turn = await orientation(input);
-    if (turn) { uprightPgm(input, turn, `${img}.pgm`); input = `${img}.pgm`; }
+    if (turn) { input = path.join(dir, "p.pgm"); uprightPgm(png, turn, input); }
     const { stdout } = await exec("tesseract", [input, "-", "--psm", "4", "-l", "eng", "-c", "preserve_interword_spaces=1", "-c", "thresholding_method=2"], { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 });
     return tidyOcr(stdout);
   } finally {

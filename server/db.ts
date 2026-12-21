@@ -180,6 +180,12 @@ db.exec(`CREATE TABLE IF NOT EXISTS highlights (
   UNIQUE (document_id, page, start, "end")
 )`);
 
+// A second library a document also shows in (it stays in its own); and the zip a file dropped into a library came out of.
+if (!(db.prepare("PRAGMA table_info(documents)").all() as any[]).some((c) => c.name === "also_library")) db.exec("ALTER TABLE documents ADD COLUMN also_library TEXT");
+if (!(db.prepare("PRAGMA table_info(documents)").all() as any[]).some((c) => c.name === "zip_name")) db.exec("ALTER TABLE documents ADD COLUMN zip_name TEXT");
+// An important area of a page image ({x, y, w, h} in fractions of the page); NULL for a marked passage of text.
+if (!(db.prepare("PRAGMA table_info(highlights)").all() as any[]).some((c) => c.name === "region")) db.exec("ALTER TABLE highlights ADD COLUMN region TEXT");
+
 export function all<T = any>(sql: string, ...p: any[]): T[] {
   return db.prepare(sql).all(...p) as T[];
 }

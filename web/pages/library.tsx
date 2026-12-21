@@ -7,8 +7,8 @@ import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask, u
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
-import { DocPages, FindBar, PageRail, SelectionPopover, findHits, pageElement, useNarrow } from "./viewer";
-import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash, ScanText, Package, Mail, Chart, FileText } from "../icons";
+import { AREA_SEL, AreaPicker, DocPages, FindBar, PageRail, SelectionPopover, areaMarks, areaUrl, findHits, pageElement, useNarrow, type Region } from "./viewer";
+import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash, ScanText, Package, Mail, Chart, FileText, ChevronDown } from "../icons";
 
 const LEAD: Record<string, string> = {
   correspondence: "Emails, letters and messages between the parties. Email attachments are imported with their message.",
@@ -24,12 +24,27 @@ const ACCEPT: Record<string, string> = {
 // Attachments imported before titles became the bare file name carry " (attachment to: <subject>)".
 // The page shows the link to the email instead, so the suffix is hidden here; the stored title is not changed.
 const shortTitle = (d: { title: string; parent_id?: number | null }) => (d.parent_id ? d.title.replace(/ \(attachment to: [^]*\)$/, "") : d.title);
-/** Each attachment right after its email (when the email is in the list), so the two read as one item. */
-function withAttachmentsAfterEmails<T extends { id: number; parent_id?: number | null }>(rows: T[]): T[] {
+type Row = { id: number; parent_id?: number | null; from_zip?: number | null };
+/**
+ * The list as shown: each email, then (when `open(email)`) its attachments folded under it, with files unpacked
+ * from a zip under their zip. An attachment whose email is not in the list stands on its own.
+ */
+function foldAttachments<T extends Row>(rows: T[], open: (email: T, kids: T[]) => boolean): { d: T; depth: number; email?: T }[] {
   const ids = new Set(rows.map((r) => r.id));
-  const kids = (id: number) => rows.filter((r) => r.parent_id === id);
-  return rows.filter((r) => !r.parent_id || !ids.has(r.parent_id)).flatMap((r) => [r, ...kids(r.id)]);
+  const out: { d: T; depth: number; email?: T }[] = [];
+  for (const r of rows.filter((x) => !x.parent_id || !ids.has(x.parent_id))) {
+    out.push({ d: r, depth: 0 });
+    const kids = rows.filter((x) => x.parent_id === r.id);
+    if (!kids.length || !open(r, kids)) continue;
+    const kidIds = new Set(kids.map((k) => k.id));
+    for (const k of kids.filter((x) => !x.from_zip || !kidIds.has(x.from_zip))) {
+      out.push({ d: k, depth: 1, email: r });
+      for (const z of kids.filter((x) => x.from_zip === k.id)) out.push({ d: z, depth: 2, email: r });
+    }
+  }
+  return out;
 }
+const zipDoc = (d: { title: string }) => /\.zip$/i.test(d.title);
 
 /** "Name <a@b>, C <c@d>" → the first name (or address), "+N" for the rest; the full list is in the tooltip and for screen readers. */
 function People({ list }: { list?: string | null }) {
@@ -138,11 +153,13 @@ export function Library() {
   const [moreOpen, setMoreOpen] = useState(false);
   const extra = ["from", "to", "party", "status", "claim", "important"].filter((k) => f[k]).length;
   const missing = (docs || []).filter(missingDetails);
-  const rows = withAttachmentsAfterEmails(docs || []);
+  // Attachments fold under their email; they open by themselves when a search or filter found them, or one has evidence.
+  const [openEmails, setOpenEmails] = useState<Record<number, boolean>>({});
+  const shown = foldAttachments(docs || [], (e, kids) => openEmails[e.id] ?? (filtered || kids.some((k) => k.evidence_count > 0)));
+  const rows = shown.map((x) => x.d);
   // Point at an email or file of its own first; an attachment only when nothing else is left.
   // Only a document with text to select can become evidence; an email or a file of its own comes before an attachment.
   const noEvidence = rows.find((d) => d.has_text && !d.evidence_count && !d.parent_id) ?? rows.find((d) => d.has_text && !d.evidence_count);
-  const listed = new Set(rows.map((d) => d.id));
   return (
     <div className="pad">
       <PageHead icon={areaTile(lib!)} title={LIBS[lib]} lead={LEAD[lib]}>
@@ -184,20 +201,29 @@ export function Library() {
           {write ? <>Add files from your computer. Accepted: {ACCEPT[lib].replaceAll(",", ", ")}.</> : "Documents imported by your team will appear here."}
         </EmptyState>
       ) : (
-        <table className="tbl">
+        <table className="tbl doclist">
           <thead><tr><th>Document</th><th>Date</th><th>{lib === "correspondence" ? "From / to" : "Parties"}</th><th>Version</th><th>Review</th><th className="num">Evidence</th><th>Claims</th></tr></thead>
           <tbody>
-            {docs && rows.map((d) => { const nested = !!d.parent_id && listed.has(d.parent_id); return (
-              <tr key={d.id} className={`clickrow${nested ? " attrow" : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest("a")) nav(`/cases/${kase.id}/documents/${d.id}`); }}>
+            {docs && shown.map(({ d, depth, email }) => {
+              const nested = depth > 0, open = openEmails[d.id] ?? shown.some((x) => x.email?.id === d.id);
+              // An attachment repeats nothing its email already says: its date, sender and version show only when they differ.
+              const same = (k: "doc_date" | "sender" | "version_label") => !!email && (email as any)[k] === d[k];
+              return (
+              <tr key={d.id} className={`clickrow${nested ? ` attrow depth${depth}` : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest("a, button")) nav(`/cases/${kase.id}/documents/${d.id}`); }}>
                 <td>
                   {d.important ? <Star filled className="star inline-star" aria-label="Important" /> : null}
-                  {nested && <Paperclip size={14} className="attclip" aria-label="Attachment" />}
+                  {nested && <span className="attclip" aria-label={depth === 2 ? "File from the zip" : "Attachment"}>{depth === 2 ? <span className="zipline" /> : <Paperclip size={14} />}</span>}
                   <Link className="strong" to={`/cases/${kase.id}/documents/${d.id}`}>{shortTitle(d)}</Link>
-                  <div className="muted small">{d.parent_id && !nested ? <>Attached to {d.parent_title || "an email"} · </> : ""}<span className="kind">{label(d.kind)}</span>{d.attachment_count > 0 && <> · <Paperclip size={12} aria-hidden="true" /> {d.attachment_count} {d.attachment_count === 1 ? "attachment" : "attachments"}</>}{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
+                  <div className="muted small">{d.parent_id && !nested ? <span className="from-email">From email: <Link to={`/cases/${kase.id}/documents/${d.parent_id}`}>{d.parent_title || "an email"}</Link>{d.parent_date ? `, ${fmtDate(d.parent_date)}` : ""} · </span>
+                      : d.library !== lib ? <span className="from-email">{d.zip_name ? `From ${d.zip_name}, in ${LIBS[d.library]}` : `From ${LIBS[d.library]}`} · </span> : ""}
+                    {d.also_library && d.also_library !== lib && <span className="also-in">Also in {LIBS[d.also_library]}</span>}<span className="kind">{zipDoc(d) ? "ZIP" : label(d.kind)}</span>
+                    {d.attachment_count > 0 && <> · <button type="button" className="link small att-toggle" aria-expanded={open} onClick={() => setOpenEmails({ ...openEmails, [d.id]: !open })}>
+                      <Paperclip size={12} aria-hidden="true" />{d.attachment_count} {d.attachment_count === 1 ? "attachment" : "attachments"}<ChevronDown size={12} className="chev" aria-hidden="true" /></button></>}
+                    {missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
                 </td>
-                <td className="nowrap">{fmtDate(d.doc_date) || <span className="muted">—</span>}</td>
-                <td className="small">{lib === "correspondence" ? <><People list={d.sender} />{!nested && <div className="muted"><People list={d.recipients} /></div>}{d.forwarded_by && <div className="muted fwd-by">Forwarded by {personName(d.forwarded_by)}</div>}</> : d.parties.join(", ") || <span className="muted">—</span>}</td>
-                <td className="small">{d.version_label}</td>
+                <td className="nowrap">{same("doc_date") ? null : fmtDate(d.doc_date) || <span className="muted">—</span>}</td>
+                <td className="small">{lib === "correspondence" ? <>{!same("sender") && !(nested && !d.sender) && <People list={d.sender} />}{!nested && <div className="muted"><People list={d.recipients} /></div>}{d.forwarded_by && <div className="muted fwd-by">Forwarded by {personName(d.forwarded_by)}</div>}</> : d.parties.join(", ") || <span className="muted">—</span>}</td>
+                <td className="small">{same("version_label") ? null : d.version_label}</td>
                 <td><span className={`badge ${d.review_status}`}>{label(d.review_status)}</span></td>
                 <td className="num">{d.evidence_count || <span className="muted">—</span>}</td>
                 <td className="small nowrap">{d.claim_refs ? String(d.claim_refs).split(",").join(", ") : <span className="muted">—</span>}</td>
@@ -232,17 +258,22 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
   const one = files.length === 1 && !isZip(files[0]);
   const toast = useToast();
   const imp = useImport();
+  const [filed, setFiled] = useState<number[] | null>(null);
+  if (filed) return <ShowInLibrary ids={filed} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;
   return (
     <>
     <Modal size="lg" title={`Import into ${LIBS[lib]}`} busy={!!busy} onClose={onClose}
       description={<>Accepted: {ACCEPT[lib].replaceAll(",", ", ")}. A .zip is opened and each file in it is imported.{lib === "financial" && " CSV columns: date, reference, description, category, amount."} Up to 50 MB per file.</>}
       onSubmit={async (e) => {
         const form = new FormData(e.currentTarget); form.append("library", lib);
-        let note = "";
+        let r: ImportResult = { ids: [], skipped: [] };
         const ok = await run(async () => {
-          note = importNote(await imp.send(kase.id, files.map((f) => ({ f })), form, (left) => { setFiles(left.map((x) => x.f)); onDone(); }));
+          r = await imp.send(kase.id, files.map((f) => ({ f })), form, (left) => { setFiles(left.map((x) => x.f)); onDone(); });
         });
-        if (ok) { toast(note); onDone(); onClose(); }
+        if (!ok) return;
+        toast(importNote(r)); onDone();
+        // Emails with attachments: offer to file the attachments in other libraries too.
+        if (r.ids.length) setFiled(r.ids); else onClose();
       }}
       footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>Cancel</Button><Button loading={!!busy} disabled={!files.length || bad.length > 0}>{busy ? "Importing…" : `Import ${files.length > 1 ? `${files.length} files` : "file"}`}</Button></>}>
       <ErrorBox msg={err} />
@@ -271,17 +302,73 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
   );
 }
 
+const ALL_LIBS = ["correspondence", "contracts", "legal", "reports", "financial"];
+/**
+ * Show in library: a document stays in its own library (an attachment under its email) and can also show in one
+ * more. It is the same document (one file, one review, the same evidence and OCR), not a copy. The suggestion comes
+ * from the AI when it is set up, else from the file name; nothing changes until the user saves. `ids` are documents
+ * (an email stands for its attachments). After an import it opens only when there is a suggestion; `manual` always.
+ */
+export function ShowInLibrary({ ids, manual, onClose, onDone }: { ids: number[]; manual?: boolean; onClose: () => void; onDone: () => void }) {
+  const { kase } = useCase();
+  const toast = useToast();
+  const { busy, err, run } = useAction();
+  const [items, setItems] = useState<any[] | null>(null);
+  const [pick, setPick] = useState<Record<number, string>>({});
+  const [loadErr, setLoadErr] = useState("");
+  useEffect(() => {
+    api(`/cases/${kase.id}/library-suggestions`, { body: { ids } }).then((r: any[]) => {
+      if (!r.length || (!manual && !r.some((x) => x.suggest && x.suggest !== x.current))) return onClose();
+      // Those with a suggestion first: they are the ones to look at.
+      setItems(manual ? r : [...r].sort((a, b) => Number(!!b.suggest) - Number(!!a.suggest)));
+      setPick(Object.fromEntries(r.map((x) => [x.id, manual ? x.current : x.suggest || x.current])));
+    }, (e) => setLoadErr(e.message));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const changed = (items || []).filter((x) => pick[x.id] !== x.current);
+  const save = () => run(async () => {
+    for (const x of changed) await api(`/documents/${x.id}`, { method: "PATCH", body: { also_library: pick[x.id] } });
+    toast(changed.length ? `${changed.length === 1 ? "1 document" : `${changed.length} documents`} also shown in ${changed.length === 1 && pick[changed[0].id] ? LIBS[pick[changed[0].id]] : "another library"}. ${changed.length === 1 ? "It stays" : "They stay"} where ${changed.length === 1 ? "it was" : "they were"} too.` : "Nothing changed.");
+    onDone();
+  });
+  if (!items && !loadErr) return null;
+  const one = items?.length === 1;
+  const home = (x: any) => (x.attachment ? "Only under its email" : `Only in ${LIBS[x.library]}`);
+  return (
+    <Modal title={manual && one ? "Show in library" : "Where else should these show?"} busy={!!busy} onClose={onClose}
+      description={<>{one ? "It stays where it is" : "Each one stays where it is"}{items?.some((x) => x.attachment) ? " (an attachment under its email)" : ""}. Choose a library to show {one ? "it" : "it"} there as well: the same file, with the same review, evidence and OCR, not a copy.</>}
+      onSubmit={(e) => { e.preventDefault(); save(); }}
+      footer={<><Button type="button" variant="secondary" disabled={!!busy} onClick={onClose}>{manual ? "Cancel" : "Not now"}</Button><Button loading={!!busy} disabled={!items}>{changed.length ? `Save ${changed.length === 1 ? "1 change" : `${changed.length} changes`}` : "Done"}</Button></>}>
+      <ErrorBox msg={loadErr || err} />
+      {items && <ul className="attlib">{items.map((x) => (
+        <li key={x.id}>
+          <label className="attlib-row">
+            <span className="attlib-name"><span className="att-icon" aria-hidden="true">{fileIcon(x)}</span>{shortTitle({ ...x, parent_id: x.attachment ? 1 : null })}</span>
+            <select value={pick[x.id]} onChange={(e) => setPick({ ...pick, [x.id]: e.target.value })} aria-label={`Also show ${x.title} in`}>
+              <option value="">{home(x)}</option>
+              {ALL_LIBS.filter((l) => l !== x.library).map((l) => <option key={l} value={l}>Also in {LIBS[l]}</option>)}
+            </select>
+          </label>
+          {x.suggest && x.why && <p className="attlib-why small muted"><span className="sugg-tag">{x.engine === "name" ? "From the file name" : "AI"}: {LIBS[x.suggest]}</span> {x.why}</p>}
+        </li>
+      ))}</ul>}
+    </Modal>
+  );
+}
+
 /** A .zip attached to an email: unpack it once, and its files become attachments of the same email. */
 function UnpackZip({ doc, write, onDone }: { doc: any; write: boolean; onDone: () => void }) {
   const { busy, err, run } = useAction();
   const toast = useToast();
   const zip = useZipPassword();
+  const [filed, setFiled] = useState<number[] | null>(null);
+  if (filed) return <ShowInLibrary ids={filed} onClose={() => { setFiled(null); onDone(); }} onDone={() => { setFiled(null); onDone(); }} />;
   if (doc.zip.unpacked) return <p className="muted small">This zip is unpacked: its files are listed with the email's attachments.</p>;
   if (!write) return null;
   const unpack = () => run(async () => {
     const r: ImportResult = await zip.send((password) => api(`/documents/${doc.id}/unpack`, { body: { password } }));
     toast(importNote(r).replace(/^Imported/, "Unpacked"));
     onDone();
+    if (r.ids.length) setFiled(r.ids);
   });
   return (
     <>
@@ -462,10 +549,14 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
     const ids = r.ids;
     toast(importNote(r));
     onDone();
-    if (!ai || !ids.length) return onClose();
+    if (!ids.length) return onClose();
+    if (!ai) return setFiled(ids);
     setFresh(await Promise.all(ids.map((id) => api(`/documents/${id}`))));
   };
-  if (fresh) return <LibraryDetailsAi fresh docs={fresh} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;
+  // After the details, the attachments of imported emails: where else they should show.
+  const [filed, setFiled] = useState<number[] | null>(null);
+  if (filed) return <ShowInLibrary ids={filed} onClose={onClose} onDone={() => { onDone(); onClose(); }} />;
+  if (fresh) return <LibraryDetailsAi fresh docs={fresh} onClose={() => setFiled(fresh.map((d) => d.id))} onDone={() => { onDone(); setFiled(fresh.map((d) => d.id)); }} />;
   return (
     <>
     <Modal size="lg" title="Add documents" busy={!!busy} onClose={onClose}
@@ -515,7 +606,8 @@ function FileList({ files, problem, onRemove }: { files: File[]; problem: (f: Fi
 
 /* ------------------------------------------------------------------ document viewer + evidence extraction */
 
-type Sel = { page: number; start: number; end: number; extract: string; page_label: string };
+// A selection is a passage of text (start..end) or, on a page image, an area (region).
+type Sel = { page: number; start: number; end: number; extract: string; page_label: string; region?: Region };
 
 function offsetWithin(container: Node, node: Node, off: number) {
   const r = document.createRange();
@@ -573,6 +665,7 @@ export function DocumentView() {
     } catch (e: any) { toast(e.message); }
   };
   const [aiOpen, setAiOpen] = useState<"" | "details" | "rows">("");
+  const [showIn, setShowIn] = useState(false);
   const aiRead = useAiOn();
   const viewer = useRef<HTMLDivElement>(null);
   const isPdf = doc?.kind === "pdf";
@@ -633,6 +726,7 @@ export function DocumentView() {
   useEffect(() => {
     if (!doc || !focusEv) return;
     const ev = doc.evidence.find((e: any) => e.id === focusEv);
+    if (ev?.location?.region && isPdf) showArea(ev.location.page);
     if (ev?.location?.page) goTo(ev.location.page, `#ev-${focusEv}`);
     else document.getElementById(`ev-${focusEv}`)?.scrollIntoView({ block: "center" });
   }, [doc?.id, focusEv]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -647,6 +741,20 @@ export function DocumentView() {
     catch (e: any) { setSummary({ err: e.message }); }
   };
   const [selRange, setSelRange] = useState<Range | null>(null);
+  // PDF pages shown as their image, where an area (a table, signature or picture) can be chosen.
+  const [areaPages, setAreaPages] = useState<Set<number>>(() => new Set());
+  const toggleArea = (n: number) => setAreaPages((s) => { const t = new Set(s); if (t.has(n)) t.delete(n); else t.add(n); return t; });
+  const showArea = (n: number) => setAreaPages((s) => (s.has(n) ? s : new Set(s).add(n)));
+  const [ocr, setOcr] = useState<{ busy?: boolean; text: string }>({ text: "" });
+  const onPick = (page: number, region: Region) => {
+    window.getSelection()?.removeAllRanges();
+    setSel({ page, start: 0, end: 0, extract: "", page_label: doc.kind === "pdf" ? `Area of page ${page}` : "Area of the image", region });
+    // The action popover sits next to the chosen box, like it does next to selected words.
+    setSelRange({ getBoundingClientRect: () => document.getElementById(AREA_SEL)?.getBoundingClientRect() ?? new DOMRect() } as Range);
+    setChoosing(true); setFromHl(null); setSaved(""); setErr("");
+    const task = claimTask(kase.id);
+    if (task && !links.length) setLinks([{ claim_id: task.claimId, point: "", relation: "supports" }]);
+  };
 
   const onMouseUp = () => {
     const s = window.getSelection();
@@ -694,25 +802,27 @@ export function DocumentView() {
     } catch (e: any) { setErr(e.message); }
     setSaving(false);
   };
-  const clearSel = () => { setSel(null); setChoosing(false); setFromHl(null); setSelRange(null); window.getSelection()?.removeAllRanges(); };
+  const clearSel = () => { setSel(null); setChoosing(false); setFromHl(null); setSelRange(null); setOcr({ text: "" }); window.getSelection()?.removeAllRanges(); };
   const markImportant = async () => {
     if (!sel) return;
     setSaving(true);
     try {
-      await api(`/documents/${doc.id}/highlights`, { body: { page: sel.page, start: sel.start, end: sel.end, extract: sel.extract } });
+      await api(`/documents/${doc.id}/highlights`, { body: sel.region ? { page: sel.page, region: sel.region } : { page: sel.page, start: sel.start, end: sel.end, extract: sel.extract } });
       clearSel(); setErr(""); setSaved("Marked as important."); reload();
     } catch (e: any) { setErr(e.message); }
     setSaving(false);
   };
   const toEvidence = () => { setChoosing(false); setSelRange(null); setExplanation(""); setClause(""); };
   const makeEvidence = (h: any) => {
-    setSel({ page: h.page, start: h.start, end: h.end, extract: h.extract, page_label: doc.pages.find((x: any) => x.n === h.page)?.label ?? `Page ${h.page}` });
+    if (h.region) setSel({ page: h.page, start: 0, end: 0, extract: "", page_label: doc.kind === "pdf" ? `Area of page ${h.page}` : "Area of the image", region: h.region });
+    else setSel({ page: h.page, start: h.start, end: h.end, extract: h.extract, page_label: doc.pages.find((x: any) => x.n === h.page)?.label ?? `Page ${h.page}` });
     setChoosing(false); setFromHl(h.id); setExplanation(""); setClause(""); setLinks([]); setSaved(""); setErr("");
   };
   const removeHighlight = async (h: any) => {
     try { await api(`/highlights/${h.id}`, { method: "DELETE" }); setSaved("Important passage removed."); setErr(""); reload(); } catch (e: any) { setErr(e.message); }
   };
   const jumpTo = (h: any) => {
+    if (h.region && doc.kind === "pdf") showArea(h.page);
     goTo(h.page, `[data-hl~="${h.id}"]`);
     requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hl~="${h.id}"]`)?.focus({ preventScroll: true })));
   };
@@ -722,6 +832,16 @@ export function DocumentView() {
     formRef.current.scrollIntoView({ block: "nearest" });
     formRef.current.querySelector<HTMLElement>("textarea")?.focus({ preventScroll: true });
   }, [sel, choosing]);
+  // The evidence form for an area reads its text (OCR) once, as an optional caption the user can change or clear.
+  const areaKey = sel?.region && !choosing ? `${sel.page}:${JSON.stringify(sel.region)}` : "";
+  useEffect(() => {
+    if (!areaKey || !sel?.region) return;
+    let live = true;
+    setOcr({ busy: true, text: "" });
+    api(`/documents/${doc.id}/area-text`, { body: { page: sel.page, region: sel.region } })
+      .then((r) => live && setOcr({ text: r.text || "" }), () => live && setOcr({ text: "" }));
+    return () => { live = false; };
+  }, [areaKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // Escape drops the current selection or form.
   useEffect(() => {
     if (!sel || choosing) return;
@@ -749,6 +869,7 @@ export function DocumentView() {
     ...(write ? [
       { label: doc.important ? "Remove the star" : "Star this document", icon: <Star size={15} filled={!!doc.important} />, onSelect: () => patch({ important: !doc.important }) },
       ...(isPdf && !ocrPending ? [{ label: "Read again", icon: <ScanText size={15} />, onSelect: ocrAgain }] : []),
+      ...(!(doc.parent && /\.zip$/i.test(doc.title)) ? [{ label: "Show in library", icon: <FileText size={15} />, onSelect: () => setShowIn(true) }] : []),
       doc.review_status === "in_review"
         ? { label: "Mark unreviewed", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "unreviewed" }) }
         : { label: "Mark in review", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "in_review" }) },
@@ -771,6 +892,7 @@ export function DocumentView() {
               <span>{label(doc.kind)}{doc.parent_id ? " attachment" : ""} · {doc.version_label}{doc.versions.length > 1 ? ` of ${doc.versions.length} versions` : ""}{isPdf ? ` · ${doc.pages.length} ${doc.pages.length === 1 ? "page" : "pages"}` : ""}</span>
               <span>{doc.doc_date ? fmtDate(doc.doc_date) : <i>No date</i>}</span>
               {doc.parties.length > 0 && <span className="docmeta-parties">{doc.parties.join(", ")}</span>}
+              {doc.also_library && <span className="docmeta-flag">Also in <Link to={`/cases/${kase.id}/library/${doc.also_library}`}>{LIBS[doc.also_library]}</Link></span>}
               {!!doc.important && <span className="docmeta-flag"><Star size={13} filled /> Starred</span>}
               {doc.review_status !== "unreviewed" && <span className="docmeta-flag">{reviewed ? <><Check size={13} /> Reviewed</> : "In review"}</span>}
             </p>
@@ -793,13 +915,16 @@ export function DocumentView() {
         {doc.attachments.length > 0 && <AttachmentList caseId={kase.id} emailId={doc.id} items={doc.attachments} />}
         {doc.zip && <UnpackZip doc={doc} write={write} onDone={() => { reload(); reloadCase(); }} />}
 
+        {showIn && <ShowInLibrary ids={[doc.id]} manual onClose={() => setShowIn(false)} onDone={() => { setShowIn(false); reload(); reloadCase(); }} />}
         {aiOpen === "details" && <DocDetailsAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
         {aiOpen === "rows" && <CategoriesAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
 
         {doc.kind === "image" && (
           <div>
-            <img src={fileUrl(`/documents/${doc.id}/file`)} className="docimg" />
-            {write && <button className="mt" onClick={() => setSel({ page: 1, start: 0, end: 0, extract: doc.title, page_label: "Image" })}>Extract this image as evidence</button>}
+            {write && <p className="area-hint small muted">Drag over the image to choose an area, or use the whole image.</p>}
+            <AreaPicker src={fileUrl(`/documents/${doc.id}/file`)} alt={doc.title} marks={areaMarks(doc, 1)} picking={write}
+              selected={sel?.region ? sel.region : null} onPick={(r) => onPick(1, r)} />
+            {write && <button className="mt" onClick={() => onPick(1, { x: 0, y: 0, w: 1, h: 1 })}>Use the whole image</button>}
           </div>
         )}
         {doc.kind === "csv" && (
@@ -820,7 +945,8 @@ export function DocumentView() {
           <FindBar query={query} onQuery={setQuery} hits={hits.length} cur={cur} onStep={step} inputRef={findInput}
             pages={rail ? doc.pages : undefined} onJump={(n) => goTo(n)} />
           <div ref={viewer} onMouseUp={write ? onMouseUp : undefined}>
-            <DocPages doc={doc} hits={hits} cur={cur} force={force} onPage={setCurrent} />
+            <DocPages doc={doc} hits={hits} cur={cur} force={force} onPage={setCurrent} areaPages={areaPages} onAreaPage={toggleArea}
+              picking={write} selected={sel?.region ? { page: sel.page, region: sel.region } : null} onPick={onPick} />
           </div>
         </>}
         {sel && choosing && selRange && (
@@ -839,8 +965,13 @@ export function DocumentView() {
           <div className="card extract" ref={formRef}>
             <div className="h3">New evidence item</div>
             {fromHl && <div className="small muted">From an important passage. Once saved, it shows as evidence.</div>}
-            <blockquote>{sel.extract}</blockquote>
+            {sel.region
+              ? <img className="area-crop" src={areaUrl(doc.id, sel.page, sel.region)} alt={`The chosen area, ${sel.page_label.toLowerCase()}`} />
+              : <blockquote>{sel.extract}</blockquote>}
             <div className="small muted">Location: {sel.page_label}</div>
+            {sel.region && <label className="block">OCR text <span className="opt">optional caption, read by machine: the image is the evidence</span>
+              <textarea rows={3} value={ocr.text} disabled={ocr.busy} placeholder={ocr.busy ? "Reading the text in this area…" : "No text found. You can type a caption, or leave it empty."} onChange={(e) => setOcr({ text: e.target.value })} />
+            </label>}
             {(doc.library === "contracts" || doc.library === "legal") && sel.end > sel.start && (
               <label className="block">Clause / provision <input value={clause} placeholder="auto-detected if blank" onChange={(e) => setClause(e.target.value)} /></label>
             )}
@@ -850,7 +981,7 @@ export function DocumentView() {
             <div className="h4">Link to claims <span className="opt">optional, can be added later</span></div>
             <LinkEditor claims={kase.claims} links={links} onChange={setLinks} />
             <div className="row gap mt">
-              <button disabled={saving} onClick={() => save((sel as any).row ? { row: (sel as any).row } : doc.kind === "image" ? { label: "Whole image" } : { page: sel.page, start: sel.start, end: sel.end, extract: sel.extract, clause: clause || undefined, highlight_id: fromHl ?? undefined })}>{saving ? "Saving…" : "Save evidence"}</button>
+              <button disabled={saving} onClick={() => save((sel as any).row ? { row: (sel as any).row } : sel.region ? { page: sel.page, region: sel.region, ocr: ocr.text.trim() || undefined, highlight_id: fromHl ?? undefined } : { page: sel.page, start: sel.start, end: sel.end, extract: sel.extract, clause: clause || undefined, highlight_id: fromHl ?? undefined })}>{saving ? "Saving…" : "Save evidence"}</button>
               <button className="secondary" onClick={clearSel}>Cancel</button>
             </div>
           </div>
@@ -863,7 +994,9 @@ export function DocumentView() {
           <ul className="hllist">
             {doc.highlights.map((h: any) => (
               <li key={h.id} className="card hlcard">
-                <button className="ghost hl-jump" onClick={() => jumpTo(h)} aria-label={`Show in the document: ${h.extract.slice(0, 80)}`}><blockquote className="clamp3">{h.extract}</blockquote></button>
+                {h.region
+                  ? <button className="ghost hl-jump" onClick={() => jumpTo(h)} aria-label={`Show the important area on page ${h.page}`}><img className="area-crop sm" src={areaUrl(doc.id, h.page, h.region)} alt="" loading="lazy" /></button>
+                  : <button className="ghost hl-jump" onClick={() => jumpTo(h)} aria-label={`Show in the document: ${h.extract.slice(0, 80)}`}><blockquote className="clamp3">{h.extract}</blockquote></button>}
                 <div className="row between gap ev-foot">
                   <span className="small muted">{doc.pages.find((x: any) => x.n === h.page)?.label ?? `Page ${h.page}`}</span>
                   {write && <span className="row gap">
@@ -883,9 +1016,10 @@ export function DocumentView() {
             <li><span><b>Explain</b> what the passage shows, in one sentence.</span></li>
             <li><span><b>Link</b> it to the claim it supports or contradicts, then save.</span></li>
             <li className="howto-note"><span>Not sure yet? Choose <b>Mark as important</b> to mark it in blue and decide later.</span></li>
+            {isPdf && <li className="howto-note"><span>A table, signature or picture? Choose <b>Select area</b> on the page and drag a box around it.</span></li>}
             {kase.claims.length === 0 && <li className="howto-note"><span>No claim yet. <Link to={`/cases/${kase.id}/claims`}>Add a claim</Link> and the AI can point out the passages for you.</span></li>}
           </ol>
-        ) : <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : "Use Extract this image as evidence below the image.") : "Nothing has been extracted from this document yet."}</div>)}
+        ) : <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : "Drag over the image to choose an area, or use the whole image.") : "Nothing has been extracted from this document yet."}</div>)}
       </aside>
     </div>
   );
@@ -905,7 +1039,12 @@ export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () =>
   return (
     <div className="card ev" id={compact ? undefined : `card-ev-${e.id}`}>
       <div className="row between gap"><Citation e={e} /><span className="kind">{label(e.kind)}</span></div>
-      {!compact && <blockquote>{e.extract}</blockquote>}
+      {!compact && (e.location.region && e.document_id
+        ? <figure className="ev-area">
+            <img className="area-crop" src={areaUrl(e.document_id, e.location.page, e.location.region)} alt={`${e.ref}: image cut from ${e.source?.title ?? "the document"}${e.source?.kind === "pdf" ? `, page ${e.location.page}` : ""}`} loading="lazy" />
+            {e.location.ocr && <figcaption className="small"><span className="ocr-tag" title="Text read by machine from the image: check it against the image"><ScanText size={12} />OCR</span><span className="clamp3">{e.location.ocr}</span></figcaption>}
+          </figure>
+        : <blockquote>{e.extract}</blockquote>)}
       {e.explanation && <div className="small shows">{e.explanation}</div>}
       {e.source?.newer_version_available && <div className="warn-text small"><Alert size={13} /> The source has a newer version. This item still cites {e.source.version_label || e.source.ref}.</div>}
       {e.links.length > 0 && <div className="links">
