@@ -748,24 +748,28 @@ function DocumentPage() {
     catch (e: any) { setSummary({ err: e.message }); }
   };
   const [selRange, setSelRange] = useState<Range | null>(null);
-  // PDF pages shown as their image, where an area (a table, signature or picture) can be chosen.
-  const [areaPages, setAreaPages] = useState<Set<number>>(() => new Set());
-  const toggleArea = (n: number) => setAreaPages((s) => { const t = new Set(s); if (t.has(n)) t.delete(n); else t.add(n); return t; });
-  const showArea = (n: number) => setAreaPages((s) => (s.has(n) ? s : new Set(s).add(n)));
   // Text or Page image for every page of a PDF; Text by default, remembered for each document on this browser.
   const viewKey = `dp-doc-view-${id}`;
   const [view, setViewState] = useState<"text" | "image">(() => (localStorage.getItem(viewKey) === "image" ? "image" : "text"));
+  // A page the user switched with its own button (Show text / Select area) keeps that choice.
+  const [own, setOwn] = useState<Record<number, boolean>>({});
+  // Pages whose image is turned to stand upright (sideways or upside down as stored), as they are checked.
+  const [turned, setTurned] = useState<Set<number>>(() => new Set());
+  const onTurn = (n: number, t: number) => { if (t) setTurned((s) => (s.has(n) ? s : new Set(s).add(n))); };
   const setView = (v: "text" | "image") => {
-    setViewState(v);
+    setViewState(v); setOwn({});
     try { localStorage.setItem(viewKey, v); } catch { /* private mode: not remembered */ }
-    setAreaPages(v === "image" ? new Set((doc?.pages || []).map((p: any) => p.n)) : new Set());
   };
-  const viewSet = useRef(false);
-  useEffect(() => {
-    if (!doc || viewSet.current) return;
-    viewSet.current = true;
-    if (view === "image" && doc.kind === "pdf") setAreaPages(new Set(doc.pages.map((p: any) => p.n)));
-  }, [doc]); // eslint-disable-line react-hooks/exhaustive-deps
+  // In Text view a page still opens as its image when its text reads badly as text: it lies sideways, it is a
+  // table, or it has areas marked on it. Every other page shows its text.
+  const areaPages = useMemo(() => new Set<number>(doc?.kind !== "pdf" ? [] : doc.pages.map((p: any) => p.n).filter((n: number) => {
+    if (n in own) return own[n];
+    if (view === "image") return true;
+    const p = doc.pages.find((x: any) => x.n === n);
+    return turned.has(n) || p?.meta?.layout === "table" || areaMarks(doc, n).length > 0;
+  })), [doc, view, own, turned]);
+  const toggleArea = (n: number) => setOwn((o) => ({ ...o, [n]: !areaPages.has(n) }));
+  const showArea = (n: number) => { if (!areaPages.has(n)) setOwn((o) => ({ ...o, [n]: true })); };
   const [ocr, setOcr] = useState<{ busy?: boolean; text: string }>({ text: "" });
   const onPick = (page: number, region: Region) => {
     window.getSelection()?.removeAllRanges();
@@ -970,7 +974,7 @@ function DocumentPage() {
               options={[{ value: "text", label: "Text" }, { value: "image", label: "Page image" }]} /></span>}
           </FindBar>
           <div ref={viewer} onMouseUp={write ? onMouseUp : undefined}>
-            <DocPages doc={doc} hits={hits} cur={cur} force={force} onPage={setCurrent} areaPages={areaPages} onAreaPage={toggleArea}
+            <DocPages doc={doc} hits={hits} cur={cur} force={force} onPage={setCurrent} areaPages={areaPages} onAreaPage={toggleArea} onTurn={onTurn}
               picking={write} selected={sel?.region ? { page: sel.page, region: sel.region } : null} onPick={onPick} />
           </div>
         </>}

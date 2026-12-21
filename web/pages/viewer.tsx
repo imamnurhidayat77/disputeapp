@@ -149,10 +149,12 @@ export function areaMarks(doc: any, n: number): AreaMark[] {
   ];
 }
 
-export function DocPages({ doc, hits, cur, force, onPage, areaPages, onAreaPage, picking, selected, onPick }: {
+export function DocPages({ doc, hits, cur, force, onPage, areaPages, onAreaPage, onTurn, picking, selected, onPick }: {
   doc: any; hits: Hit[]; cur: number; force: Set<number>; onPage: (n: number) => void;
   /** PDF pages shown as their image, where areas can be chosen (instead of as text). */
   areaPages: Set<number>; onAreaPage: (n: number) => void;
+  /** Told the upright turn of each PDF page shown as text, once it comes near the screen. */
+  onTurn?: (n: number, turn: number) => void;
   picking: boolean; selected: { page: number; region: Region } | null; onPick: (page: number, r: Region) => void;
 }) {
   const isPdf = doc.kind === "pdf";
@@ -202,12 +204,12 @@ export function DocPages({ doc, hits, cur, force, onPage, areaPages, onAreaPage,
               <PageImage docId={doc.id} n={b.page.n} alt={`Page ${b.page.n} of ${doc.title}`} marks={areaMarks(doc, b.page.n)} picking={picking}
                 selected={selected?.page === b.page.n ? selected.region : null} onPick={(r) => onPick(b.page.n, r)} />
             </> : <Lazy estimate={estimateHeight(b.page)} force={force.has(b.page.n)}>
-              {() => b.page.meta?.part === "body" && !b.page.text.trim()
+              {() => <>{isPdf && onTurn && <TurnProbe docId={doc.id} n={b.page.n} onTurn={onTurn} />}{b.page.meta?.part === "body" && !b.page.text.trim()
                 ? <p className="pagetext muted">This email has no readable text. Use <a href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer">Open original</a>.</p>
                 : <PageText page={b.page} flow={isPdf}
                     evidence={doc.evidence.filter((e: any) => e.location.page === b.page.n && e.location.end > e.location.start)}
                     highlights={doc.highlights.filter((h: any) => h.page === b.page.n && !h.region)}
-                    hits={hits.flatMap((h, i) => (h.page === b.page.n ? [{ ...h, i }] : []))} cur={cur} />}
+                    hits={hits.flatMap((h, i) => (h.page === b.page.n ? [{ ...h, i }] : []))} cur={cur} />}</>}
             </Lazy>}
           </article>)}
     </div>
@@ -393,6 +395,19 @@ export function turnRegion(r: Region, from: number, to: number): Region {
   return { ...out, ...(to ? { turn: to } : {}) };
 }
 
+// The upright turn of each page, asked for once per page while the document is open.
+const turns = new Map<string, Promise<number>>();
+function turnOf(docId: number, n: number) {
+  const k = `${docId}:${n}`;
+  if (!turns.has(k)) turns.set(k, api(`/documents/${docId}/turn?page=${n}`).then((r: any) => r.turn || 0, () => 0));
+  return turns.get(k)!;
+}
+/** Reports a text page's turn, so a page that lies sideways can open as its upright image instead. */
+function TurnProbe({ docId, n, onTurn }: { docId: number; n: number; onTurn: (n: number, turn: number) => void }) {
+  useEffect(() => { let live = true; turnOf(docId, n).then((t) => { if (live) onTurn(n, t); }); return () => { live = false; }; }, [docId, n]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
 /**
  * A PDF page as its image, turned upright the way the OCR orientation check found it, with its marked areas.
  * New areas are drawn (and later cut) on this upright image; older ones are moved onto it.
@@ -410,7 +425,7 @@ function PageImage({ docId, n, alt, marks, picking, selected, onPick }: {
     const io = new IntersectionObserver((es) => {
       if (!es.some((e) => e.isIntersecting)) return;
       io.disconnect();
-      api(`/documents/${docId}/turn?page=${n}`).then((r: any) => setTurn(r.turn || 0), () => setTurn(0));
+      turnOf(docId, n).then(setTurn);
     }, { rootMargin: "800px 0px" });
     io.observe(el);
     return () => io.disconnect();
