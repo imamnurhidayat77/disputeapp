@@ -10,6 +10,7 @@ import { convert } from "html-to-text";
 import MsgReaderModule from "@kenjiuno/msgreader";
 import { run, get, J, tx } from "./db.ts";
 import { saveBlob, deleteBlob } from "./storage.ts";
+import { unzip, looksLikeZip, ZIP_LIMITS } from "./unzip.ts";
 
 export type Page = { n: number; label: string; text: string; meta?: any };
 export type Library = "correspondence" | "contracts" | "legal" | "reports" | "financial";
@@ -225,21 +226,35 @@ type Prepared = {
   doc: Record<string, any>;            // documents row, without file, case, version or parent
   rows?: string[][];                   // ledger rows of a CSV, as [date, reference, description, category, amount]
   children: Prepared[];                // email attachments
+  zipOf?: Prepared;                    // the zip attachment this file was unpacked from
+  unpacked?: { name: string; files: number }[]; // zip attachments unpacked on import
 };
 
-async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, library: Library, title?: string): Promise<Prepared> {
+async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, library: Library, title?: string, unpackZips = false): Promise<Prepared> {
   const thread = m.references[0] || m.inReplyTo || m.messageId || null;
   const head = `From: ${m.from}\nTo: ${m.to}${m.cc ? `\nCc: ${m.cc}` : ""}\nDate: ${m.sent?.text ?? ""}\nSubject: ${m.subject ?? ""}`;
   const day = m.sent?.day;
   const children: Prepared[] = [];
+  const unpacked: { name: string; files: number }[] = [];
+  const budget = { used: 0 };   // all of one email's zips together stay within the zip limit
   for (const a of m.attachments) {
     // The title is the file name; the document page links back to its email ("Attached to").
     const child = await prepareFile(a.filename, a.content, a.contentType, library, a.filename, true);
     Object.assign(child.doc, { thread_id: thread, sender: m.from, doc_date: child.doc.doc_date ?? day ?? null });
     children.push(child);
+    if (!unpackZips || !/\.zip$/i.test(a.filename) || !looksLikeZip(a.content)) continue;
+    const files = await unpackOnImport(a.filename, a.content, library, ZIP_LIMITS.total - budget.used);
+    if (!files) continue;
+    for (const f of files) {
+      Object.assign(f.doc, { thread_id: thread, sender: m.from, doc_date: f.doc.doc_date ?? day ?? null });
+      f.zipOf = child;
+    }
+    budget.used += files.reduce((n, f) => n + f.buf.length, 0);
+    children.push(...files);
+    unpacked.push({ name: a.filename, files: files.length });
   }
   return {
-    name, buf, sha256: sha(buf), library, children,
+    name, buf, sha256: sha(buf), library, children, unpacked: unpacked.length ? unpacked : undefined,
     doc: {
       mime, kind: "email", title: title || m.subject || name, doc_date: day, parties: [...new Set(m.names)],
       sender: m.from, recipients: [m.to, m.cc].filter(Boolean).join("; "),
@@ -253,12 +268,30 @@ async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, li
 }
 
 /** Reads one file into pages and fields. Writes nothing; throws HttpError when the file cannot be read. */
-async function prepareFile(name: string, buf: Buffer, mime: string, library: Library, title?: string, attachment = false): Promise<Prepared> {
+/**
+ * A zip attached to an email imported on its own is unpacked straight away when it needs no password.
+ * Its files become attachments of the email (not opened further: no zip in them is unpacked). A zip
+ * with a password, over the limits, damaged, or holding a file that cannot be read is left as it is:
+ * the email still comes in, and the zip page offers "Unpack zip" with the reason.
+ */
+async function unpackOnImport(name: string, buf: Buffer, library: Library, room: number): Promise<Prepared[] | null> {
+  try {
+    const z = await unzip(name, buf, { reject: () => null });
+    if (!z.files.length || z.files.reduce((n, f) => n + f.buf.length, 0) > room) return null;
+    const out: Prepared[] = [];
+    for (const f of z.files) out.push(await prepareFile(f.name, f.buf, mimeFor(f.name), library, f.name, true));
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+async function prepareFile(name: string, buf: Buffer, mime: string, library: Library, title?: string, attachment = false, unpackZips = false): Promise<Prepared> {
   const ext = path.extname(name).toLowerCase();
   const base = { name, buf, sha256: sha(buf), library, children: [] as Prepared[] };
-  if (ext === ".eml" || mime === "message/rfc822") return prepareEmail(name, buf, "message/rfc822", fromEml(await simpleParser(buf, { keepCidLinks: true, skipHtmlToText: true })), library, title);
+  if (ext === ".eml" || mime === "message/rfc822") return prepareEmail(name, buf, "message/rfc822", fromEml(await simpleParser(buf, { keepCidLinks: true, skipHtmlToText: true })), library, title, unpackZips);
   // Outlook "drag the email out" files (classic Outlook on Windows saves .msg).
-  if (ext === ".msg" || mime === "application/vnd.ms-outlook") return prepareEmail(name, buf, "application/vnd.ms-outlook", fromMsg(buf, name), library, title);
+  if (ext === ".msg" || mime === "application/vnd.ms-outlook") return prepareEmail(name, buf, "application/vnd.ms-outlook", fromMsg(buf, name), library, title, unpackZips);
   if (ext === ".pdf" || mime === "application/pdf") {
     // pdftotext needs a real file: a private temporary one, removed straight after.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ingest-"));
@@ -290,7 +323,7 @@ async function prepareFile(name: string, buf: Buffer, mime: string, library: Lib
   return { ...base, doc: { mime: mime || "application/octet-stream", kind: "text", title: title || name, pages: [{ n: 1, label: readable ? "Text" : "Original file only", text }] } };
 }
 
-export type Upload = { name: string; buf: Buffer; mime: string; library: Library };
+export type Upload = { name: string; buf: Buffer; mime: string; library: Library; fromZip?: boolean };
 
 /** The file types each library takes (the same lists as the import picker). */
 export const LIBRARY_TYPES: Record<Library, string[]> = {
@@ -311,7 +344,7 @@ export type Skipped = { name: string; reason: string };
  * Imports a batch of files as one step: every file is read and checked first, and nothing is
  * stored unless all of them can be. An email already in the case (same SHA-256) is skipped.
  */
-export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: AttachTo): Promise<{ ids: number[]; skipped: Skipped[] }> {
+export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: AttachTo): Promise<{ ids: number[]; skipped: Skipped[]; unpacked: { name: string; files: number }[] }> {
   const ready: Prepared[] = [];
   const skipped: Skipped[] = [];
   const seen = new Set<string>();
@@ -319,7 +352,9 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
     // Added to an email, a file is an attachment like the email's own: titled by its file name, any type kept.
     const p = attachTo
       ? await prepareFile(u.name, u.buf, u.mime, u.library, u.name, true)
-      : await prepareFile(u.name, u.buf, u.mime, u.library, uploads.length === 1 ? c.title : undefined);
+      // Only an email imported on its own has its zip attachments unpacked: one taken out of a zip does not,
+      // so a zip is never opened inside another.
+      : await prepareFile(u.name, u.buf, u.mime, u.library, uploads.length === 1 ? c.title : undefined, false, !u.fromZip);
     if (attachTo) Object.assign(p.doc, { thread_id: attachTo.thread_id, sender: attachTo.sender, doc_date: p.doc.doc_date ?? attachTo.doc_date, from_zip: attachTo.fromZip });
     if (p.doc.kind === "email" && !attachTo) {
       const dup = seen.has(p.sha256) ? { deleted_at: null, title: "" } : get("SELECT title, deleted_at FROM documents WHERE case_id=? AND sha256=? AND kind='email' AND parent_id IS NULL ORDER BY deleted_at IS NOT NULL LIMIT 1", c.caseId, p.sha256);
@@ -342,8 +377,11 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
     };
     for (const p of ready) await store(p);
     const ids = tx(() => {
+      const written = new Map<Prepared, number>();   // a zip is written before the files unpacked from it
       const write = (p: Prepared, cc: Common, parent: number | null): number => {
-        const id = insertDoc({ ...cc, library: p.library }, { ...p.doc, file_path: keys.get(p), sha256: p.sha256, parent_id: parent });
+        const id = insertDoc({ ...cc, library: p.library }, { ...p.doc, file_path: keys.get(p), sha256: p.sha256, parent_id: parent,
+          from_zip: p.zipOf ? written.get(p.zipOf) : p.doc.from_zip });
+        written.set(p, id);
         (p.rows ?? []).forEach((r, i) =>
           run("INSERT INTO transactions (case_id, document_id, row_no, tx_date, reference, description, category, amount) VALUES (?,?,?,?,?,?,?,?)",
             c.caseId, id, i + 2, r[0], r[1], r[2], r[3], Number(r[4])));
@@ -352,7 +390,7 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
       };
       return ready.map((p) => write(p, c, attachTo?.id ?? null));
     });
-    return { ids, skipped };
+    return { ids, skipped, unpacked: ready.flatMap((p) => p.unpacked ?? []) };
   } catch (e) {
     for (const k of stored) await deleteBlob(k).catch(() => {});
     throw e;

@@ -398,7 +398,7 @@ app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, re
   // A zip is opened here and each file in it goes through the same import as a file chosen on its own.
   const uploads: Upload[] = [];
   const unzipped: Skipped[] = [];
-  const zips: { name: string; files: number }[] = [];
+  const zips: { name: string; files: number; attached?: boolean }[] = [];
   for (const [i, f] of files.entries()) {
     if (!isZipName(f.originalname)) { uploads.push({ name: f.originalname, buf: f.buffer, mime: f.mimetype, library: libs[i] }); continue; }
     const types = LIBRARY_TYPES[libs[i]];
@@ -406,13 +406,15 @@ app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, re
       isZipName(n) ? "a zip inside a zip, which is not opened" : types.includes(path.extname(n).toLowerCase()) ? null : `not a file type this library takes (${types.join(", ")})` });
     zips.push({ name: f.originalname, files: z.files.length });
     unzipped.push(...z.skipped.map((s) => ({ name: `${s.name} (in ${f.originalname})`, reason: s.reason })));
-    uploads.push(...z.files.map((x) => ({ name: x.name, buf: x.buf, mime: mimeFor(x.name), library: libs[i] })));
+    uploads.push(...z.files.map((x) => ({ name: x.name, buf: x.buf, mime: mimeFor(x.name), library: libs[i], fromZip: true })));
   }
   const r = uploads.length ? await ingestFiles({ caseId: cid(req), library: libs[0], userId: req.user.id, title: files.length === 1 && !hasZip ? req.body.title || undefined : undefined,
     versionOf: req.body.version_of ? Number(req.body.version_of) : null, versionLabel: req.body.version_label || undefined, docDate: req.body.doc_date || undefined,
     parties: req.body.parties ? String(req.body.parties).split(",").map((s) => s.trim()).filter(Boolean) : undefined },
-    uploads) : { ids: [], skipped: [] };
+    uploads) : { ids: [], skipped: [], unpacked: [] };
   const ids = r.ids, skipped = [...unzipped, ...r.skipped];
+  // Zip attachments of the imported emails that were unpacked on import, alongside the zips dropped here.
+  zips.push(...r.unpacked.map((u) => ({ name: u.name, files: u.files, attached: true })));
   if (ids.length || zips.length) audit(cid(req), req.user.id, "document.import", { ids, skipped: skipped.length ? skipped.map((x) => x.name) : undefined, zips: zips.length ? zips : undefined });
   res.json({ ids, skipped });
 });
