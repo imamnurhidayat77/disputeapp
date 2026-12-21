@@ -11,7 +11,7 @@ import path from "node:path";
 import "./pdftools.ts";
 import { all, get, run, J, audit } from "./db.ts";
 import { localPath } from "./storage.ts";
-import { tableLike, useTableLayout, type Page } from "./ingest.ts";
+import { rowsJoined, tableLike, useTableLayout, type Page } from "./ingest.ts";
 import { uprightPgm } from "./rotate.ts";
 
 const exec = promisify(execFile);
@@ -203,7 +203,9 @@ export function queueReadAgain(docId: number, layout: string[] | null, ocr: bool
     if (broken) queue(p, 0); else p.meta = { ...p.meta, ocr: "pending" };
     queued++;
   }
-  const tableCandidates = layout ? pages.filter((p) => !p.meta?.ocr && p.meta?.layout !== "table" && tableLike(p.text)) : [];
+  // Only pages that really are tables count as kept (not maps full of house numbers).
+  const tableCandidates = layout && layout.length === pages.length
+    ? pages.filter((p, i) => !p.meta?.ocr && p.meta?.layout !== "table" && tableLike(p.text) && rowsJoined(p.text, layout[i])) : [];
   kept += tableCandidates.filter((p) => used.has(p.n)).length;
   const tables = useTableLayout(pages, layout, used);
   if (queued || tables) run("UPDATE documents SET pages = ? WHERE id = ?", JSON.stringify(pages), docId);

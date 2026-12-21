@@ -39,7 +39,7 @@ export function tableLike(text: string) {
  * The layout text really is a table: most amounts now sit on a row after their label, and no line runs far wider
  * than a page (maps scatter house numbers across the sheet and come out as long runs of spaces).
  */
-function rowsJoined(plain: string, layout: string) {
+export function rowsJoined(plain: string, layout: string) {
   const lines = layout.split("\n");
   if (!layout.trim() || lines.some((l) => l.length > 160)) return false;
   const joined = lines.filter((l) => /[A-Za-z][^\n]*? {2,}[-$(]?\s*\d[\d,.]*%?/.test(l)).length;
