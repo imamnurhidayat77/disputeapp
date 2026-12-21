@@ -147,7 +147,7 @@ const DRAFT_SCHEMA = {
   },
 };
 
-export async function callClaude(instruction: string, materials: string, schema: any, system = SYSTEM) {
+export async function callClaude(instruction: string, materials: string, schema: any, system = SYSTEM, effort: "low" | "high" = "high") {
   const client = new Anthropic();
   const resp = await client.beta.messages.create({
     model: MODEL,
@@ -155,7 +155,7 @@ export async function callClaude(instruction: string, materials: string, schema:
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
     thinking: { type: "adaptive" },
-    output_config: { effort: "high", format: { type: "json_schema", schema } },
+    output_config: { effort, format: { type: "json_schema", schema } },
     system,
     messages: [{ role: "user", content: `${materials}\n\n${instruction}` }],
   } as any);

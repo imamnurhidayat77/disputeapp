@@ -197,7 +197,7 @@ export function PackCheck({ caseId, claims }: { caseId: number; claims: any[] })
 }
 
 /* f. questions about the case */
-type Turn = { id: number; q: string; a?: string; sources?: any[]; err?: string; scope?: string; unverified?: boolean };
+type Turn = { id: number; q: string; a?: string; sources?: any[]; err?: string; scope?: string; unverified?: boolean; partial?: { pages: number; of: number } };
 const STARTERS = ["What is this case about?", "What does each side say about the amount?", "What are the key dates?"];
 const MAX_Q = 1000;
 // Each case keeps its conversation while the app is open, so closing the dialog loses nothing.
@@ -234,7 +234,7 @@ export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void
     const ctl = new AbortController(); abort.current = ctl;
     try {
       const r = await api(`/cases/${caseId}/ask`, { body: { question: text, history }, signal: ctl.signal });
-      patchLast({ a: r.answer || "The documents do not answer this.", sources: r.sources, scope: r.scope, unverified: r.unverified });
+      patchLast({ a: r.answer || "The documents do not answer this.", sources: r.sources, scope: r.scope, unverified: r.unverified, partial: r.partial });
     } catch (x: any) {
       patchLast({ err: ctl.signal.aborted ? "Stopped." : x.message || "The AI could not answer. Try again." });
     }
@@ -278,6 +278,7 @@ export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void
                   : !t.a ? <span className="typing"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>Reading the documents…</span></span>
                   : <>
                     <p className={t.scope === "off_topic" ? "muted" : undefined}>{t.a}</p>
+                    {t.partial && <p className="muted small">Searched all {t.partial.of} pages and read the {t.partial.pages} most relevant.</p>}
                     {t.unverified && <div className="notice small mt" role="note"><Alert size={14} /> None of the quotes behind this answer could be found in the documents. Treat it as unchecked and look in the documents yourself.</div>}
                     {!!t.sources?.length && <div className="chat-sources">
                       <div className="chat-sources-head">Sources</div>
