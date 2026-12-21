@@ -1401,3 +1401,9 @@ button.hl-jump:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; 
 .tbl tr.attrow { background: #fafafa; }
 /* The screen-reader copy is absolutely positioned: keep it inside the cell, or it escapes the table's scroll box and widens the page. */
 .people { position: relative; }
+/* Import: the bar fills while uploading, then pulses while the server reads the files (no exact progress there). */
+.upload-status .progress { margin: .75rem 0 .35rem; }
+.upload-status p { margin: 0; }
+.progress.busy span { animation: progress-pulse 1.4s ease-in-out infinite; }
+@keyframes progress-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .progress.busy span { animation: none; } }

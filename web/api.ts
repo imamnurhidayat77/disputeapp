@@ -12,6 +12,27 @@ export async function api<T = any>(url: string, opts: { method?: string; body?: 
   if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status, code: j.code as string | undefined });
   return j;
 }
+/**
+ * Sends a form of files and reports how much of it has gone up (fetch cannot report upload progress).
+ * onProgress gets 0..1 while the files are sent; at 1 the server is reading them. Errors match api().
+ */
+export function apiUpload<T = any>(url: string, body: FormData, onProgress: (sent: number) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", "/api" + url);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    x.upload.onload = () => onProgress(1);
+    x.onload = () => {
+      let j: any = {};
+      try { j = JSON.parse(x.responseText); } catch { /* not JSON: use the status text */ }
+      if (x.status === 401) window.dispatchEvent(new Event("signed-out"));
+      if (x.status >= 400) return reject(Object.assign(new Error(j.error || x.statusText || "The upload failed."), { status: x.status, code: j.code as string | undefined }));
+      resolve(j);
+    };
+    x.onerror = () => reject(new Error("The upload stopped. Check the connection and try again."));
+    x.send(body);
+  });
+}
 export const fileUrl = (path: string) => `/api${path}`;
 export const money = (n: number | null | undefined) => (n == null ? "" : `${n < 0 ? "−" : ""}$${Math.abs(Number(n)).toLocaleString("en-NZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 export const LIBS: Record<string, string> = {
