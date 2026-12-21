@@ -49,14 +49,19 @@ function source(docs: Doc[], docId: number, page: number, quote: string) {
 
 /* a. document details */
 const LIBS = ["correspondence", "contracts", "legal", "reports", "financial"];
-export async function documentDetails(doc: { title: string; library: string; kind: string; pages: Page[] }) {
+export async function documentDetails(doc: { title: string; library: string; kind: string; pages: Page[]; forwarded?: { original?: { from: string; to: string; sent: string; day: string | null; subject: string } } | null }) {
   const text = doc.pages.map((p) => p.text).join("\n").slice(0, 30_000);
   if (!text.trim()) fail(400, "This document has no readable text for the AI to work from.");
+  // A forwarded email is dated and titled by the original email inside it, not by the forward that reached us.
+  const o = doc.forwarded?.original;
+  const original = o ? `<original_email from="${attr(o.from)}" to="${attr(o.to)}" sent="${attr(o.sent)}" subject="${attr(o.subject)}" />\n` : "";
   const out = await ask("You file documents for a dispute team.",
-    "Suggest a short descriptive title (under 12 words), the date the document was written or sent (YYYY-MM-DD, or empty if the text does not show it), the organisations or people who are parties to it, and the library it belongs in: correspondence (letters, emails, notices), contracts (contracts, variations, agreements), legal (pleadings, submissions, legal advice), reports (expert or technical reports, programmes), financial (invoices, payment claims, ledgers). Say in one sentence why.",
-    `<document current_title="${attr(doc.title)}" current_library="${doc.library}" kind="${doc.kind}">\n${fence(text)}\n</document>`,
+    "Suggest a short descriptive title (under 12 words), the date the document was written or sent (YYYY-MM-DD, or empty if the text does not show it), the organisations or people who are parties to it, and the library it belongs in: correspondence (letters, emails, notices), contracts (contracts, variations, agreements), legal (pleadings, submissions, legal advice), reports (expert or technical reports, programmes), financial (invoices, payment claims, ledgers). Say in one sentence why."
+      + (o ? " This email was forwarded: describe and date the original email given in original_email (who sent what to whom), not the forward." : ""),
+    `${original}<document current_title="${attr(doc.title)}" current_library="${doc.library}" kind="${doc.kind}">\n${fence(text)}\n</document>`,
     obj({ title: str, doc_date: str, parties: arr(str), library: { type: "string", enum: LIBS }, why: str }));
-  return { engine: MODEL, title: String(out.title).slice(0, 300), doc_date: ISO.test(out.doc_date) ? out.doc_date : "", parties: (out.parties ?? []).slice(0, 10).map((p: string) => p.slice(0, 200)), library: LIBS.includes(out.library) ? out.library : doc.library, why: out.why };
+  const date = o?.day ?? (ISO.test(out.doc_date) ? out.doc_date : "");
+  return { engine: MODEL, title: String(out.title).slice(0, 300), doc_date: date, parties: (out.parties ?? []).slice(0, 10).map((p: string) => p.slice(0, 200)), library: LIBS.includes(out.library) ? out.library : doc.library, why: out.why };
 }
 
 /* a2. document summary: points a person can check, each tied to the exact words on a page */

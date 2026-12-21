@@ -569,8 +569,8 @@ app.patch("/api/documents/:id", (req: Req, res) => {
 
 app.post("/api/documents/:id/ai-details", async (req: Req, res) => {
   const c = caseOf.document(req.params.id); need(req, c, true);
-  const d = get("SELECT title, library, kind, pages FROM documents WHERE id=?", req.params.id);
-  const r = await documentDetails({ ...d, pages: J(d.pages, []) });
+  const d = get("SELECT title, library, kind, pages, forwarded FROM documents WHERE id=?", req.params.id);
+  const r = await documentDetails({ ...d, pages: J(d.pages, []), forwarded: d.forwarded ? J(d.forwarded, null) : null });
   audit(c, req.user.id, "ai.document_details", { document: Number(req.params.id) });
   res.json(r);
 });
