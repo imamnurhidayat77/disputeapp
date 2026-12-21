@@ -46,6 +46,12 @@ export function brokenText(text: string): boolean {
   if (junk / chars.length > 0.3) return true;
   const odd = (chars.match(/[^\p{L}\p{N}.,;:'"()\[\]\/&%$@#*+=?!\-–—’‘“”•·_|<>]/gu) || []).length;
   if (odd / chars.length > 0.35) return true;
+  // Letters mapped to the wrong font table come out as Greek, Latin Extended and the like: more than half of the
+  // letters outside plain A-Z is not an English page.
+  const letters = (chars.match(/\p{L}/gu) || []).length;
+  if (letters >= 20 && (letters - (chars.match(/[A-Za-z]/g) || []).length) / letters > 0.5) return true;
+  // Control characters (such as \u0003) can stand between the words of a shifted layer: read them as spaces.
+  text = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, " ");
   const words = text.match(/[A-Za-z]{2,}/g) || [];
   if (words.length < 20 || commonShare(words) >= 0.05) return false;
   // Few real words: if moving every character by one fixed code turns them into English, the layer is shifted.
