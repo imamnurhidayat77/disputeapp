@@ -163,6 +163,8 @@ if (!(db.prepare("PRAGMA table_info(documents)").all() as any[]).some((c) => c.n
 // Additive upgrade: a forwarded email's original header and its chain of forwards (server/forward.ts).
 // NULL: not checked yet; "": not a forward; otherwise JSON.
 if (!(db.prepare("PRAGMA table_info(documents)").all() as any[]).some((c) => c.name === "forwarded")) db.exec("ALTER TABLE documents ADD COLUMN forwarded TEXT");
+// Additive upgrade: the stored file's size in bytes (NULL for rows from before, until it is filled in at start).
+if (!(db.prepare("PRAGMA table_info(documents)").all() as any[]).some((c) => c.name === "size")) db.exec("ALTER TABLE documents ADD COLUMN size INTEGER");
 db.exec(`CREATE TABLE IF NOT EXISTS trash (
   id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL, kind TEXT NOT NULL, item_id INTEGER NOT NULL, label TEXT NOT NULL,
   extra TEXT NOT NULL DEFAULT '{}', deleted_by INTEGER, deleted_at TEXT NOT NULL DEFAULT (datetime('now'))

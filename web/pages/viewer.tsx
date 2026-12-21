@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { fileUrl } from "../api";
 import { flowText } from "../flowText";
 import { SearchInput } from "../ui";
-import { ChevronDown, ChevronUp, External, ScanText } from "../icons";
+import { ChevronDown, ChevronRight, ChevronUp, External, ScanText } from "../icons";
 
 /** True while the screen is at most `px` wide (the document page stacks to one column at 1100 px). */
 export function useNarrow(px = 1100) {
@@ -171,6 +171,7 @@ export function DocPages({ doc, hits, cur, force, onPage }: {
     <div ref={box} className="pages">
       {blocks.map((b) => b.kind === "gap"
         ? <GapRow key={blockId(b)} doc={doc} b={b} />
+        : doc.forwarded && b.page.meta?.part === "header" ? <FoldedHeader key={blockId(b)} doc={doc} page={b.page} hits={hits} cur={cur} />
         : <article key={blockId(b)} id={blockId(b)} className="paper" data-first={b.page.n} data-last={b.page.n} aria-label={b.page.label}>
             <header className="paper-head">
               {b.page.meta?.ocr === "done" && <span className="ocr-tag" title="Text read from a scanned image: check names, dates and amounts against the original"><ScanText size={12} />OCR</span>}
@@ -187,6 +188,26 @@ export function DocPages({ doc, hits, cur, force, onPage }: {
             </Lazy>
           </article>)}
     </div>
+  );
+}
+
+/**
+ * A forwarded email's own header (the forward that reached us): its original's header is shown above, so this one
+ * folds into a line that opens. It opens by itself when a find match or a mark is in it.
+ */
+function FoldedHeader({ doc, page, hits, cur }: { doc: any; page: Page; hits: Hit[]; cur: number }) {
+  const evidence = doc.evidence.filter((e: any) => e.location.page === page.n && e.location.end > e.location.start);
+  const highlights = doc.highlights.filter((h: any) => h.page === page.n);
+  const mine = hits.flatMap((h, i) => (h.page === page.n ? [{ ...h, i }] : []));
+  const field = (k: string) => page.text.match(new RegExp(`^${k}:[ \\t]*(.*)$`, "im"))?.[1].replace(/\s*<[^>]*>\s*$/, "").trim();
+  const [open, setOpen] = useState(false);
+  const shown = open || mine.length > 0 || evidence.length > 0 || highlights.length > 0;
+  return (
+    <details id={`pg-${page.n}`} className="paper paper-fold" data-first={page.n} data-last={page.n} open={shown}
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary><ChevronRight size={14} className="fold-chev" aria-hidden="true" /><span className="paper-no">{page.label}</span><span className="fold-sum">Forward received from {field("From") || "—"}{field("Date") ? ` · ${field("Date")}` : ""}</span></summary>
+      <PageText page={page} evidence={evidence} highlights={highlights} hits={mine} cur={cur} />
+    </details>
   );
 }
 

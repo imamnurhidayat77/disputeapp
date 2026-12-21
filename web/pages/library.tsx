@@ -8,7 +8,7 @@ import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
 import { DocPages, FindBar, PageRail, SelectionPopover, findHits, pageElement, useNarrow } from "./viewer";
-import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash, ScanText } from "../icons";
+import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash, ScanText, Package, Mail, Chart, FileText } from "../icons";
 
 const LEAD: Record<string, string> = {
   correspondence: "Emails, letters and messages between the parties. Email attachments are imported with their message.",
@@ -70,6 +70,43 @@ function ForwardedHeader({ f }: { f: { original: any; chain: any[] } }) {
           {f.chain.map((h, i) => <li key={i}><span className="strong">{h.from}</span> to {h.to || "—"}{h.cc ? <>, cc {h.cc}</> : null}<span className="muted"> · {h.sent} · {h.subject}</span></li>)}
         </ol>
       </details>
+    </section>
+  );
+}
+
+const fmtSize = (n?: number | null) => n == null ? "" : n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 ** 2).toFixed(n < 10 * 1024 ** 2 ? 1 : 0)} MB`;
+const fileIcon = (a: any) => /\.zip$/i.test(a.title) ? <Package size={16} /> : a.kind === "email" ? <Mail size={16} /> : a.kind === "csv" ? <Chart size={16} /> : <FileText size={16} />;
+
+/** One attachment: type icon, name, size, pages and how its text was read. */
+function AttachmentRow({ caseId, emailId, a }: { caseId: number; emailId: number; a: any }) {
+  const name = shortTitle({ ...a, parent_id: emailId });
+  const ocr = a.ocr && (a.ocr.state === "pending" ? <span className="att-ocr pending"><ScanText size={12} />Reading {a.ocr.pages} {a.ocr.pages === 1 ? "page" : "pages"} (OCR)</span>
+    : a.ocr.state === "done" ? <span className="att-ocr"><ScanText size={12} />OCR on {a.ocr.pages} {a.ocr.pages === 1 ? "page" : "pages"}</span>
+    : <span className="att-ocr none"><ScanText size={12} />Scanned, no words found</span>);
+  const facts = [fmtSize(a.size), a.page_count ? `${a.page_count} ${a.page_count === 1 ? "page" : "pages"}` : ""].filter(Boolean).join(" · ");
+  return (
+    <Link className="att-row" to={`/cases/${caseId}/documents/${a.id}`}>
+      <span className="att-icon" aria-hidden="true">{fileIcon(a)}</span>
+      <span className="att-name">{name}</span>
+      <span className="att-facts">{facts}{facts && ocr ? <span aria-hidden="true"> · </span> : null}{ocr}</span>
+    </Link>
+  );
+}
+
+/** An email's attachments; files unpacked from a zip are listed, indented, under their zip. */
+function AttachmentList({ caseId, emailId, items }: { caseId: number; emailId: number; items: any[] }) {
+  const ids = new Set(items.map((a) => a.id));
+  const top = items.filter((a) => !a.from_zip || !ids.has(a.from_zip));
+  return (
+    <section className="attlist" aria-labelledby="att-title">
+      <h2 id="att-title" className="attlist-title"><Paperclip size={14} aria-hidden="true" />Attachments <span className="muted">{items.length}</span></h2>
+      <ul>{top.map((a) => {
+        const inside = items.filter((x) => x.from_zip === a.id);
+        return <li key={a.id}>
+          <AttachmentRow caseId={caseId} emailId={emailId} a={a} />
+          {inside.length > 0 && <ul className="att-zip" aria-label={`Files from ${a.title}`}>{inside.map((x) => <li key={x.id}><AttachmentRow caseId={caseId} emailId={emailId} a={x} /></li>)}</ul>}
+        </li>;
+      })}</ul>
     </section>
   );
 }
@@ -753,15 +790,7 @@ export function DocumentView() {
           {doc.versions.length > 1 && <><dt>Versions</dt><dd className="chips">{doc.versions.map((v: any) => <Link key={v.id} to={`/cases/${kase.id}/documents/${v.id}`} className={`chip ${v.id === doc.id ? "on" : ""}`}>{v.version_label}</Link>)}</dd></>}
           {doc.thread.length > 1 && <><dt>Email thread</dt><dd className="stack">{doc.thread.map((t: any) => t.id === doc.id ? <span key={t.id} className="cur">{t.title} (this message)</span> : <Link key={t.id} to={`/cases/${kase.id}/documents/${t.id}`}>{t.title}</Link>)}</dd></>}
         </dl>}
-        {doc.attachments.length > 0 && <section className="attlist" aria-labelledby="att-title">
-          <h2 id="att-title" className="attlist-title"><Paperclip size={14} aria-hidden="true" />Attachments <span className="muted">{doc.attachments.length}</span></h2>
-          <ul>{doc.attachments.map((a: any) => {
-            // The file type shows as a tag, so the name drops its extension (the full name is the tooltip).
-            const name = shortTitle({ ...a, parent_id: doc.id }), ext = name.match(/\.([a-z0-9]{1,5})$/i);
-            return <li key={a.id}><Link to={`/cases/${kase.id}/documents/${a.id}`} title={name}>
-              <span className="attlist-name">{ext ? name.slice(0, -ext[0].length) : name}</span><span className="attlist-kind">{ext?.[1] ?? label(a.kind)}</span></Link></li>;
-          })}</ul>
-        </section>}
+        {doc.attachments.length > 0 && <AttachmentList caseId={kase.id} emailId={doc.id} items={doc.attachments} />}
         {doc.zip && <UnpackZip doc={doc} write={write} onDone={() => { reload(); reloadCase(); }} />}
 
         {aiOpen === "details" && <DocDetailsAi doc={doc} onClose={() => setAiOpen("")} onDone={() => { setAiOpen(""); reload(); reloadCase(); }} />}
