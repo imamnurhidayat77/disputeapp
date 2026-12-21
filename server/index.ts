@@ -5,7 +5,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
-import { ingestFile, ingestFiles, tidyStoredEmailBodies, clauseAt, docPages, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
+import { ingestFile, ingestFiles, clauseAt, docPages, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { resumeOcr, startOcr } from "./ocr.ts";
 import { runScenario } from "./finance.ts";
@@ -1127,7 +1127,6 @@ export { app };
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   // Log and keep serving on a stray promise rejection; crash (and let the supervisor restart) on anything worse.
   process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
-  try { tx(tidyStoredEmailBodies); } catch (e) { console.error("tidying stored email bodies failed", e); }
   try { tx(resumeOcr); } catch (e) { console.error("queueing OCR failed", e); }
   const port = Number(process.env.PORT || 3001);
   app.listen(port, () => console.log(`Dispute platform API on http://localhost:${port} (AI: ${aiEnabled() ? MODEL : "offline template"})`));

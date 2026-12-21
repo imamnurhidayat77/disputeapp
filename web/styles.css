@@ -1410,3 +1410,6 @@ button.hl-jump:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; 
 /* A page whose text came from OCR: say so above the text, quietly (it can misread names, dates and amounts). */
 .ocr-note { display: flex; align-items: center; gap: .4rem; margin: 0; padding: .5rem 1.25rem 0; font-size: .75rem; color: var(--muted); }
 .ocr-note svg { flex: none; }
+/* Extra blank lines of an email body: hidden on screen, kept in the page so text offsets match the stored text. */
+.pagetext .sq { display: none; }
+.ocr-tag { margin-left: .45rem; padding: 0 .35rem; border-radius: 4px; border: 1px solid var(--line); background: var(--surface); font-size: .6875rem; font-weight: 600; letter-spacing: .02em; color: var(--muted); }

@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { simpleParser } from "mailparser";
 import { convert } from "html-to-text";
 import MsgReaderModule from "@kenjiuno/msgreader";
-import { run, get, all, J, tx, audit } from "./db.ts";
+import { run, get, J, tx } from "./db.ts";
 import { saveBlob, deleteBlob } from "./storage.ts";
 import { unzip, looksLikeZip, ZIP_LIMITS } from "./unzip.ts";
 import { markForOcr, startOcr } from "./ocr.ts";
@@ -150,33 +150,10 @@ export function htmlText(html: string): string {
 /**
  * Email bodies, above all forwards from Outlook, carry runs of empty paragraphs (often a lone &nbsp;).
  * Lines holding only spaces become empty, trailing spaces go, and two or more blank lines become one.
+ * Used at import only: stored text is never rewritten (older emails are tidied on screen, see PageText).
  */
 export function tidyBody(text: string): string {
   return text.replace(/[ \t\u00a0\u200b\u200c\u200d\ufeff]+$/gm, "").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "").trimEnd();
-}
-
-/**
- * Tidies the bodies of emails imported before tidyBody, once, at start. Only emails with nothing that points into
- * their text by position (evidence, even in the Trash, or important passages): their offsets must stay valid.
- * Each change is audited; running it again changes nothing.
- */
-export function tidyStoredEmailBodies() {
-  const rows = all<{ id: number; case_id: number; pages: string }>(
-    `SELECT d.id, d.case_id, d.pages FROM documents d WHERE d.kind = 'email'
-       AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.document_id = d.id)
-       AND NOT EXISTS (SELECT 1 FROM highlights h WHERE h.document_id = d.id)`);
-  for (const r of rows) {
-    const pages = J(r.pages, []) as Page[];
-    let changed = false;
-    for (const p of pages) {
-      if (p.meta?.part !== "body") continue;
-      const t = tidyBody(p.text);
-      if (t !== p.text) { p.text = t; changed = true; }
-    }
-    if (!changed) continue;
-    run("UPDATE documents SET pages = ? WHERE id = ?", JSON.stringify(pages), r.id);
-    audit(r.case_id, null, "document.tidy_body", { document: r.id });
-  }
 }
 
 export function tidyLinks(text: string): string {

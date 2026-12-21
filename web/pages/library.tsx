@@ -655,7 +655,7 @@ export function DocumentView() {
           <div ref={viewer} onMouseUp={write ? onMouseUp : undefined}>
             {doc.pages.map((p: any) => (
               <div key={p.n} className="page">
-                <div className="pagehead"><span>{p.label}</span>{doc.kind === "pdf" && <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original <External size={12} /></a>}</div>
+                <div className="pagehead"><span>{p.label}{p.meta?.ocr === "done" && <span className="ocr-tag" title="Text read from a scanned image">OCR</span>}</span>{doc.kind === "pdf" && <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original <External size={12} /></a>}</div>
                 {p.meta?.ocr === "done" && <p className="ocr-note"><ScanText size={13} /> Text read from a scanned image (OCR). Check names, dates and amounts against the original.</p>}
                 {p.meta?.part === "body" && !p.text.trim()
                   ? <p className="pagetext muted">This email has no readable text. Use <a href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer">Open original</a>.</p>
@@ -752,10 +752,33 @@ function footerStart(page: any): number {
   return FOOTER.test(rest) && rest.length < 4000 ? last.index! : -1;
 }
 
+/**
+ * Email bodies, above all Outlook forwards, carry runs of empty lines. On screen a run shows as one blank line
+ * (and blank lines before the first words not at all). The extra lines stay in the page, hidden, so the stored
+ * text is not changed and offsets of evidence, marks and new selections still match it.
+ */
+function squeezeBlank(s: string, atStart: boolean): React.ReactNode {
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  const lead = atStart ? /^(?:[^\S\n]*\n)+/.exec(s) : null;
+  if (lead) { out.push(<span key="lead" className="sq">{lead[0]}</span>); last = lead[0].length; }
+  // A run of two or more blank lines: the first line break and one blank line stay, the rest is hidden.
+  const base = last;
+  for (const m of s.slice(base).matchAll(/\n[^\S\n]*\n(?:[^\S\n]*\n)+/g)) {
+    const at = base + m.index!, keep = m[0].indexOf("\n", 1) + 1;
+    out.push(s.slice(last, at + keep), <span key={at} className="sq">{m[0].slice(keep)}</span>);
+    last = at + m[0].length;
+  }
+  if (!out.length) return s;
+  out.push(s.slice(last));
+  return out;
+}
+
 function PageText({ page, evidence, highlights = [], flow }: { page: any; evidence: any[]; highlights?: any[]; flow?: boolean }) {
   // split text into segments at highlight boundaries; container textContent must be as long as page.text
   // (flowText only swaps soft line breaks for spaces, so every offset still matches the stored text)
   const text = useMemo(() => (flow ? flowText(page.text) : page.text), [page, flow]);
+  const show = (s: number, e: number) => (page.meta?.part === "body" ? squeezeBlank(text.slice(s, e), s === 0) : text.slice(s, e));
   const parts = useMemo(() => {
     const cuts = new Set([0, page.text.length]);
     for (const e of evidence) { cuts.add(e.location.start); cuts.add(e.location.end); }
@@ -773,9 +796,9 @@ function PageText({ page, evidence, highlights = [], flow }: { page: any; eviden
         // Where an important passage starts, the panel's "show in document" lands here.
         const starts = p.hls.filter((h) => h.start === p.s).map((h) => h.id).join(" ") || undefined;
         // Evidence stays yellow; an important passage is blue with a dashed underline (the underline also shows it on yellow).
-        if (p.evs.length) return <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} className={p.hls.length ? "imp-under" : undefined} data-hl={starts} tabIndex={starts ? -1 : undefined} title={p.evs.map((e) => e.ref).join(", ") + (p.hls.length ? " · important" : "")}>{text.slice(p.s, p.e)}</mark>;
-        if (p.hls.length) return <mark key={p.s} className="imp" data-hl={starts} tabIndex={starts ? -1 : undefined} title="Important passage">{text.slice(p.s, p.e)}</mark>;
-        return <span key={p.s} className={p.foot ? "mailfoot" : undefined}>{text.slice(p.s, p.e)}</span>;
+        if (p.evs.length) return <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} className={p.hls.length ? "imp-under" : undefined} data-hl={starts} tabIndex={starts ? -1 : undefined} title={p.evs.map((e) => e.ref).join(", ") + (p.hls.length ? " · important" : "")}>{show(p.s, p.e)}</mark>;
+        if (p.hls.length) return <mark key={p.s} className="imp" data-hl={starts} tabIndex={starts ? -1 : undefined} title="Important passage">{show(p.s, p.e)}</mark>;
+        return <span key={p.s} className={p.foot ? "mailfoot" : undefined}>{show(p.s, p.e)}</span>;
       })}
     </div>
   );
