@@ -851,11 +851,19 @@ function DocumentPage() {
     } catch (e: any) { setErr(e.message); }
     setSaving(false);
   };
-  const toEvidence = () => { setChoosing(false); setSelRange(null); setExplanation(""); setClause(""); };
+  const toEvidence = () => {
+    // The chosen box's shape on screen: the crop in the form keeps it while it loads, so the form does not jump.
+    const box = document.getElementById(AREA_SEL)?.getBoundingClientRect();
+    if (box && box.height > 0) setCropShape(box.width / box.height);
+    setChoosing(false); setSelRange(null); setExplanation(""); setClause("");
+  };
+  const [cropShape, setCropShape] = useState<number | null>(null);
+  const [cropIn, setCropIn] = useState(false);
+  useEffect(() => { setCropIn(false); if (!sel?.region) setCropShape(null); }, [sel]);
   const makeEvidence = (h: any) => {
     if (h.region) setSel({ page: h.page, start: 0, end: 0, extract: "", page_label: doc.kind === "pdf" ? `Area of page ${h.page}` : "Area of the image", region: h.region });
     else setSel({ page: h.page, start: h.start, end: h.end, extract: h.extract, page_label: doc.pages.find((x: any) => x.n === h.page)?.label ?? `Page ${h.page}` });
-    setChoosing(false); setFromHl(h.id); setExplanation(""); setClause(""); setLinks([]); setSaved(""); setErr("");
+    setCropShape(null); setChoosing(false); setFromHl(h.id); setExplanation(""); setClause(""); setLinks([]); setSaved(""); setErr("");
   };
   const removeHighlight = async (h: any) => {
     try { await api(`/highlights/${h.id}`, { method: "DELETE" }); setSaved("Important passage removed."); setErr(""); reload(); } catch (e: any) { setErr(e.message); }
@@ -868,7 +876,11 @@ function DocumentPage() {
   // Opening the evidence form (from the choice or from an important passage) brings it into view, with the cursor in it.
   useEffect(() => {
     if (!sel || choosing || !formRef.current) return;
-    formRef.current.scrollIntoView({ block: "nearest" });
+    // Glides to a form that is close by; one far below the document (narrow screens) is reached at once, since a
+    // long glide over many pages reads as slow. Never glides with reduced motion.
+    const near = Math.abs(formRef.current.getBoundingClientRect().top) < innerHeight * 1.5;
+    const glide = near && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    formRef.current.scrollIntoView({ block: "nearest", behavior: glide ? "smooth" : "auto" });
     formRef.current.querySelector<HTMLElement>("textarea")?.focus({ preventScroll: true });
   }, [sel, choosing]);
   // The evidence form for an area reads its text (OCR) once, as an optional caption the user can change or clear.
@@ -1010,7 +1022,9 @@ function DocumentPage() {
             <div className="h3">New evidence item</div>
             {fromHl && <div className="small muted">From an important passage. Once saved, it shows as evidence.</div>}
             {sel.region
-              ? <img className="area-crop" src={areaUrl(doc.id, sel.page, sel.region)} alt={`The chosen area, ${sel.page_label.toLowerCase()}`} />
+              ? <img className={`area-crop${cropIn ? " in" : ""}`} src={areaUrl(doc.id, sel.page, sel.region)} alt={`The chosen area, ${sel.page_label.toLowerCase()}`}
+                  width={cropShape ? Math.round(cropShape * 1000) : undefined} height={cropShape ? 1000 : undefined}
+                  onLoad={() => setCropIn(true)} onError={() => setCropIn(true)} />
               : <blockquote>{sel.extract}</blockquote>}
             <div className="small muted">Location: {sel.page_label}</div>
             {sel.region && <label className="block">OCR text <span className="opt">optional caption, read by machine: the image is the evidence</span>
