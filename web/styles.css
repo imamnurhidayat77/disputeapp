@@ -263,6 +263,15 @@ label.block > input, label.block > select, label.block > textarea { margin-top: 
 
 /* document viewer */
 .dl.meta { margin: 0 0 1rem; font-size: .875rem; }
+/* A forwarded email: its original's header, then the forwards as one small line that opens. */
+.fwd { padding: .75rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.fwd .dl.meta { margin: 0; overflow-wrap: anywhere; }
+.fwd-title { margin: 0 0 .5rem; font-size: .8125rem; font-weight: 600; color: var(--heading); }
+.fwd-chain { margin-top: .6rem; font-size: .8125rem; color: var(--muted); }
+.fwd-chain > summary { width: fit-content; }
+.fwd-chain > summary:hover { color: var(--heading); }
+.fwd-chain ol { margin: .4rem 0 0; padding-left: 1.2rem; display: grid; gap: .3rem; overflow-wrap: anywhere; }
+.fwd-by { font-size: .75rem; }
 .dd, .stack { display: grid; gap: .15rem; }
 .stack .cur { color: var(--heading); font-weight: 500; }
 .chips { display: flex; flex-wrap: wrap; gap: .35rem; }
@@ -1431,19 +1440,20 @@ button.thumb.on { background: var(--surface); border-color: var(--line-strong); 
 .pmark.empty { color: var(--muted); background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 
 /* Find bar: stays reachable while reading. */
-.findbar { position: sticky; top: var(--top); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; max-width: 720px; padding: .55rem 0; background: var(--bg); }
+.findbar { position: sticky; top: var(--top); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .55rem 0; background: var(--bg); }
 .findbar .search { flex: 1 1 220px; max-width: 360px; }
 .findcount { font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 4.5rem; }
 .findbar .pagejump { display: none; width: auto; }
 @media (max-width: 1100px) { .docview.has-rail { grid-template-columns: 1fr; } .pagerail { display: none; } .findbar .pagejump { display: block; } }
 
-/* Pages as paper: a readable measure, a soft shadow, the page number small in the corner. */
-.pages { max-width: 720px; }
+/* Pages as paper across the full column: a soft shadow, the page number small in the corner. */
 .paper { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; margin: 0 0 1.25rem; box-shadow: 0 1px 2px rgba(15, 26, 46, .05), 0 6px 20px -10px rgba(15, 26, 46, .16); scroll-margin-top: calc(var(--top) + 64px); }
 .paper-head { display: flex; justify-content: flex-end; align-items: center; gap: .35rem; min-height: 32px; padding: .35rem .5rem 0 1rem; font-size: .6875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .paper-no { letter-spacing: .02em; }
 .paper .pagetext { font-family: inherit; font-size: .9375rem; line-height: 1.7; color: var(--text); max-width: none; padding: .25rem 2.5rem 2.25rem; }
 .paper .pagetext.muted { color: var(--muted); }
+/* Table pages: fixed-width letters keep the columns under each other; long rows wrap instead of scrolling sideways. */
+.pagetext.table, .paper .pagetext.table { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8125rem; line-height: 1.55; font-variant-numeric: tabular-nums; }
 .page-placeholder { background: linear-gradient(var(--panel), var(--panel)) 2.5rem 1rem / 60% .7rem no-repeat; }
 .ocr-tag { display: inline-flex; align-items: center; gap: .25rem; margin-right: auto; padding: .05rem .4rem; border-radius: 4px; background: #dbe6fe; color: #1d4ed8; font-size: .6875rem; font-weight: 600; letter-spacing: .02em; }
 
@@ -1493,6 +1503,7 @@ button.menubtn { padding: .45rem .55rem; }
 
 @media (max-width: 640px) {
   .paper .pagetext { padding: .25rem 1.1rem 1.5rem; font-size: .9375rem; }
+  .paper .pagetext.table { font-size: .6875rem; }
   .findbar .search { max-width: none; }
 }
 @media (prefers-reduced-motion: reduce) {

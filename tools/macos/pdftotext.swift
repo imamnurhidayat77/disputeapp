@@ -1,6 +1,7 @@
 // Stand-in for poppler's pdftotext on macOS versions Homebrew cannot build poppler for.
-// Supports the call the server makes: pdftotext -enc UTF-8 <file.pdf> -
-// Prints each page's text followed by a form feed, like pdftotext.
+// Supports the calls the server makes: pdftotext [-layout] -enc UTF-8 <file.pdf> -
+// Prints each page's text followed by a form feed, like pdftotext. With -layout, text on the same row
+// stays on one line and each piece is placed at the column of its position on the page (tables).
 //
 // PDFKit's page.string runs short lines together (a centred title, subtitle and date come out
 // as one line), so the text is rebuilt from the page's visual lines instead: a line that runs
@@ -42,6 +43,44 @@ func pageText(_ page: PDFPage) -> String {
   return out
 }
 
+// -layout: pieces whose vertical extents overlap form one row; each piece starts at the column of its x position.
+func layoutText(_ page: PDFPage) -> String {
+  guard let all = page.selection(for: page.bounds(for: .mediaBox)) else { return page.string ?? "" }
+  let pieces: [Line] = all.selectionsByLine().compactMap { s in
+    let t = (s.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return t.isEmpty ? nil : Line(text: t, box: s.bounds(for: page))
+  }
+  guard !pieces.isEmpty else { return "" }
+  let left = pieces.map { $0.box.minX }.min()!
+  let widths = pieces.map { $0.box.width / CGFloat(max($0.text.count, 1)) }.sorted()
+  let charW = max(widths[widths.count / 2], 1)
+  var rows: [[Line]] = []
+  for p in pieces.sorted(by: { $0.box.midY > $1.box.midY }) {
+    if let i = rows.firstIndex(where: { r in abs(r[0].box.midY - p.box.midY) < min(r[0].box.height, p.box.height) * 0.5 }) { rows[i].append(p) }
+    else { rows.append([p]) }
+  }
+  rows.sort { $0[0].box.midY > $1[0].box.midY }
+  let heights = rows.map { $0[0].box.height }.sorted()
+  let lineH = heights[heights.count / 2]
+  var out: [String] = []
+  var prevY: CGFloat? = nil
+  for r in rows {
+    let y = r[0].box.midY
+    if let py = prevY, py - y > lineH * 1.9 { out.append("") }
+    prevY = y
+    var line = ""
+    for p in r.sorted(by: { $0.box.minX < $1.box.minX }) {
+      let col = Int(((p.box.minX - left) / charW).rounded())
+      if line.isEmpty { line = String(repeating: " ", count: col) }
+      else { line += String(repeating: " ", count: max(col - line.count, 2)) }
+      line += p.text
+    }
+    out.append(line)
+  }
+  return out.joined(separator: "\n")
+}
+
+let layout = args.contains("-layout")
 var out = ""
-for i in 0..<doc.pageCount { if let p = doc.page(at: i) { out += pageText(p) }; out += "\n\u{0C}" }
+for i in 0..<doc.pageCount { if let p = doc.page(at: i) { out += layout ? layoutText(p) : pageText(p) }; out += "\n\u{0C}" }
 FileHandle.standardOutput.write(out.data(using: .utf8)!)

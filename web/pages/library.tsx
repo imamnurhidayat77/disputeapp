@@ -8,7 +8,7 @@ import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
 import { DocPages, FindBar, PageRail, SelectionPopover, findHits, pageElement, useNarrow } from "./viewer";
-import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash } from "../icons";
+import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash, ScanText } from "../icons";
 
 const LEAD: Record<string, string> = {
   correspondence: "Emails, letters and messages between the parties. Email attachments are imported with their message.",
@@ -41,6 +41,36 @@ function People({ list }: { list?: string | null }) {
       <span aria-hidden="true">{people[0]}{people.length > 1 && <span className="muted"> +{people.length - 1}</span>}</span>
       <span className="sr-only">{list}</span>
     </span>
+  );
+}
+
+const personName = (s: string) => s.replace(/\s*<[^>]*>\s*$/, "").trim() || s;
+const hopDate = (h: { day: string | null; sent: string }) => (h.day ? fmtDate(h.day) : h.sent);
+
+/**
+ * A forwarded email: the original's header (its sender, recipients, date and subject are the email's own fields),
+ * and the forwards around it as one line that opens into the chain. The Message header page below still shows the
+ * file's own outer header, unchanged.
+ */
+function ForwardedHeader({ f }: { f: { original: any; chain: any[] } }) {
+  const o = f.original, first = f.chain[0];
+  return (
+    <section className="fwd" aria-labelledby="fwd-title">
+      <h2 id="fwd-title" className="fwd-title">Original email</h2>
+      <dl className="dl meta fwd-orig">
+        <dt>From</dt><dd>{o.from || "—"}</dd>
+        <dt>To</dt><dd>{o.to || "—"}</dd>
+        {o.cc && <><dt>Cc</dt><dd>{o.cc}</dd></>}
+        <dt>Sent</dt><dd>{o.sent}</dd>
+        <dt>Subject</dt><dd>{o.subject || "—"}</dd>
+      </dl>
+      <details className="fwd-chain">
+        <summary>Forwarded by {personName(first.from)} on {hopDate(first)}{f.chain.length > 1 ? ` · ${f.chain.length - 1} earlier ${f.chain.length === 2 ? "forward" : "forwards"}` : ""}</summary>
+        <ol>
+          {f.chain.map((h, i) => <li key={i}><span className="strong">{h.from}</span> to {h.to || "—"}{h.cc ? <>, cc {h.cc}</> : null}<span className="muted"> · {h.sent} · {h.subject}</span></li>)}
+        </ol>
+      </details>
+    </section>
   );
 }
 
@@ -129,7 +159,7 @@ export function Library() {
                   <div className="muted small">{d.parent_id && !nested ? <>Attached to {d.parent_title || "an email"} · </> : ""}<span className="kind">{label(d.kind)}</span>{d.attachment_count > 0 && <> · <Paperclip size={12} aria-hidden="true" /> {d.attachment_count} {d.attachment_count === 1 ? "attachment" : "attachments"}</>}{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
                 </td>
                 <td className="nowrap">{fmtDate(d.doc_date) || <span className="muted">—</span>}</td>
-                <td className="small">{lib === "correspondence" ? <><People list={d.sender} />{!nested && <div className="muted"><People list={d.recipients} /></div>}</> : d.parties.join(", ") || <span className="muted">—</span>}</td>
+                <td className="small">{lib === "correspondence" ? <><People list={d.sender} />{!nested && <div className="muted"><People list={d.recipients} /></div>}{d.forwarded_by && <div className="muted fwd-by">Forwarded by {personName(d.forwarded_by)}</div>}</> : d.parties.join(", ") || <span className="muted">—</span>}</td>
                 <td className="small">{d.version_label}</td>
                 <td><span className={`badge ${d.review_status}`}>{label(d.review_status)}</span></td>
                 <td className="num">{d.evidence_count || <span className="muted">—</span>}</td>
@@ -488,6 +518,23 @@ export function DocumentView() {
     const body = <>All {doc.versions.length > 1 ? `${doc.versions.length} versions` : "versions"} and attachments go too{n ? <>, with the {n} evidence {n === 1 ? "item" : "items"} taken from it</> : null}. You can restore it from the Trash of this case.</>;
     if (await trash(`/documents/${doc.id}`, "this document", body)) { reloadCase(); nav(`/cases/${kase.id}/library/${doc.library}`); }
   };
+  const confirm = useConfirm();
+  const toast = useToast();
+  // Read again: scanned pages (OCR) and tables (each row on one line); pages with evidence or important passages keep their text.
+  const ocrAgain = async () => {
+    const ok = await confirm({
+      title: "Read this document again?",
+      body: <>Scanned pages are read again from the image, and tables are read again so each label stays on the row of its amounts. Ordinary text pages are not touched. Pages with evidence or important passages keep their text, so those stay where they are. Scanned pages take a few seconds each in the background.</>,
+      confirmLabel: "Read again",
+    });
+    if (!ok) return;
+    try {
+      const r = await api(`/documents/${doc.id}/ocr-again`, { method: "POST", body: {} });
+      const said = [r.tables ? `${r.tables} ${r.tables === 1 ? "table page" : "table pages"} read again` : "", r.queued ? `reading ${r.queued} scanned ${r.queued === 1 ? "page" : "pages"}, they fill in by themselves` : ""].filter(Boolean).join("; ");
+      toast(said.charAt(0).toUpperCase() + said.slice(1) + (r.kept ? `. ${r.kept} with evidence or important passages kept.` : "."));
+      reload();
+    } catch (e: any) { toast(e.message); }
+  };
   const [aiOpen, setAiOpen] = useState<"" | "details" | "rows">("");
   const aiRead = useAiOn();
   const viewer = useRef<HTMLDivElement>(null);
@@ -664,6 +711,7 @@ export function DocumentView() {
     ...(ai && doc.kind === "csv" && doc.transactions.length > 0 ? [{ label: "Sort the rows with AI", icon: <Sparkle size={15} />, onSelect: () => setAiOpen("rows") }] : []),
     ...(write ? [
       { label: doc.important ? "Remove the star" : "Star this document", icon: <Star size={15} filled={!!doc.important} />, onSelect: () => patch({ important: !doc.important }) },
+      ...(isPdf && !ocrPending ? [{ label: "Read again", icon: <ScanText size={15} />, onSelect: ocrAgain }] : []),
       doc.review_status === "in_review"
         ? { label: "Mark unreviewed", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "unreviewed" }) }
         : { label: "Mark in review", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "in_review" }) },
@@ -698,7 +746,8 @@ export function DocumentView() {
           </div>
         </div>
         {latest.id !== doc.id && <div className="notice small"><Alert size={14} /> You are viewing an older version. <Link to={`/cases/${kase.id}/documents/${latest.id}`}>Open the latest version ({latest.version_label})</Link></div>}
-        {/* From and To are in the Message header below, so they are not repeated here. */}
+        {/* From and To are in the Message header below, so they are not repeated here; a forward shows its original's. */}
+        {doc.forwarded && <ForwardedHeader f={doc.forwarded} />}
         {(doc.parent || doc.versions.length > 1 || doc.thread.length > 1 || doc.attachments.length > 0) && <dl className="dl meta">
           {doc.parent && <><dt>Attached to</dt><dd><Link to={`/cases/${kase.id}/documents/${doc.parent.id}`}>{doc.parent.title}</Link></dd></>}
           {doc.versions.length > 1 && <><dt>Versions</dt><dd className="chips">{doc.versions.map((v: any) => <Link key={v.id} to={`/cases/${kase.id}/documents/${v.id}`} className={`chip ${v.id === doc.id ? "on" : ""}`}>{v.version_label}</Link>)}</dd></>}

@@ -12,6 +12,7 @@ import { run, get, J, tx } from "./db.ts";
 import { saveBlob, deleteBlob } from "./storage.ts";
 import { unzip, looksLikeZip, ZIP_LIMITS } from "./unzip.ts";
 import { markForOcr, startOcr } from "./ocr.ts";
+import { forwardFields, outerHop } from "./forward.ts";
 
 export type Page = { n: number; label: string; text: string; meta?: any };
 export type Library = "correspondence" | "contracts" | "legal" | "reports" | "financial";
@@ -25,11 +26,55 @@ async function storeFile(caseId: number, name: string, buf: Buffer) {
   return key;
 }
 
-export function pdfPages(file: string): Page[] {
-  const out = execFileSync("pdftotext", ["-enc", "UTF-8", file, "-"], { maxBuffer: 64 * 1024 * 1024 }).toString("utf8");
+// A line that is only an amount, number or percentage ("1,273,536.00", "- 204,481.00", "70%").
+const NUMBER_LINE = /^[\s$(-]*\d[\d,.]*%?\)?[\s-]*$/;
+/** A page laid out as a table: plain extraction lists its labels and its amounts apart, in separate runs of lines. */
+export function tableLike(text: string) {
+  const lines = text.split("\n").filter((l) => l.trim());
+  const numbers = lines.filter((l) => NUMBER_LINE.test(l)).length;
+  return numbers >= 6 && numbers / lines.length >= 0.25;
+}
+
+/**
+ * The layout text really is a table: most amounts now sit on a row after their label, and no line runs far wider
+ * than a page (maps scatter house numbers across the sheet and come out as long runs of spaces).
+ */
+export function rowsJoined(plain: string, layout: string) {
+  const lines = layout.split("\n");
+  if (!layout.trim() || lines.some((l) => l.length > 160)) return false;
+  const joined = lines.filter((l) => /[A-Za-z][^\n]*? {2,}[-$(]?\s*\d[\d,.]*%?/.test(l)).length;
+  const numbers = plain.split("\n").filter((l) => NUMBER_LINE.test(l)).length;
+  return joined >= 4 && joined >= numbers * 0.3;
+}
+
+/** The text of every page of a PDF; with layout, each row of a table stays on one line (pdftotext -layout). */
+export function pdfText(file: string, layout = false): string[] {
+  const out = execFileSync("pdftotext", [...(layout ? ["-layout"] : []), "-enc", "UTF-8", file, "-"], { maxBuffer: 64 * 1024 * 1024 }).toString("utf8");
   const parts = out.split("\f");
   if (parts.length && parts[parts.length - 1].trim() === "") parts.pop();
-  return parts.map((t, i) => ({ n: i + 1, label: `Page ${i + 1}`, text: t.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trimEnd() }));
+  return parts.map((t) => t.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trimEnd());
+}
+
+/**
+ * Table pages take the layout text and are marked meta.layout = "table" (shown in a fixed-width font).
+ * Only those pages: on ordinary text the layout mode would interleave columns and pad lines with spaces.
+ */
+export function useTableLayout(pages: Page[], layout: string[] | null, skip: Set<number> = new Set()): number {
+  if (!layout || layout.length !== pages.length) return 0;
+  let n = 0;
+  pages.forEach((p, i) => {
+    if (skip.has(p.n) || p.meta?.ocr || p.meta?.layout === "table" || !tableLike(p.text) || !rowsJoined(p.text, layout[i])) return;
+    p.text = layout[i];
+    p.meta = { ...p.meta, layout: "table" };
+    n++;
+  });
+  return n;
+}
+
+export function pdfPages(file: string): Page[] {
+  const pages: Page[] = pdfText(file).map((text, i) => ({ n: i + 1, label: `Page ${i + 1}`, text }));
+  if (pages.some((p) => tableLike(p.text))) { try { useTableLayout(pages, pdfText(file, true)); } catch { /* plain text stays */ } }
+  return pages;
 }
 
 /** Find the clause number governing a character offset on a page (scans back across earlier pages). */
@@ -77,12 +122,13 @@ function insertDoc(c: Common, f: Record<string, any>) {
   const v = nextVersion(c.versionOf);
   const r = run(
     `INSERT INTO documents (case_id, library, title, kind, file_path, mime, sha256, version_group, version_no, version_label, parent_id,
-      doc_date, parties, sender, recipients, subject, message_id, thread_id, in_reply_to, pages, created_by, from_zip)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      doc_date, parties, sender, recipients, subject, message_id, thread_id, in_reply_to, pages, created_by, from_zip, forwarded)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     c.caseId, c.library, f.title, f.kind, f.file_path ?? null, f.mime ?? null, f.sha256 ?? null, v.group, v.no,
     c.versionLabel || (v.no > 1 ? `v${v.no}` : "v1"), f.parent_id ?? null, f.doc_date ?? c.docDate ?? null,
     JSON.stringify(f.parties ?? c.parties ?? []), f.sender ?? null, f.recipients ?? null, f.subject ?? null,
     f.message_id ?? null, f.thread_id ?? null, f.in_reply_to ?? null, JSON.stringify(f.pages ?? []), c.userId, f.from_zip ?? null,
+    f.kind === "email" ? f.forwarded ?? "" : null,
   );
   if (!v.group) run("UPDATE documents SET version_group=? WHERE id=?", r.id, r.id);
   return r.id;
@@ -243,20 +289,25 @@ type Prepared = {
 async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, library: Library, title?: string, unpackZips = false): Promise<Prepared> {
   const thread = m.references[0] || m.inReplyTo || m.messageId || null;
   const head = `From: ${m.from}\nTo: ${m.to}${m.cc ? `\nCc: ${m.cc}` : ""}\nDate: ${m.sent?.text ?? ""}\nSubject: ${m.subject ?? ""}`;
-  const day = m.sent?.day;
+  const bodyText = tidyBody(tidyLinks(m.text.replace(/\r/g, "")));
+  // A forward takes its sender, recipients, date and subject from the original email inside it.
+  const outer = { sender: m.from, recipients: [m.to, m.cc].filter(Boolean).join("; "), doc_date: m.sent?.day ?? null, subject: m.subject ?? "", parties: [...new Set(m.names)] };
+  const fwd = forwardFields(outerHop(head), bodyText, outer);
+  const sender = fwd.sender ?? m.from;
+  const day = fwd.doc_date ?? m.sent?.day;
   const children: Prepared[] = [];
   const unpacked: { name: string; files: number }[] = [];
   const budget = { used: 0 };   // all of one email's zips together stay within the zip limit
   for (const a of m.attachments) {
     // The title is the file name; the document page links back to its email ("Attached to").
     const child = await prepareFile(a.filename, a.content, a.contentType, library, a.filename, true);
-    Object.assign(child.doc, { thread_id: thread, sender: m.from, doc_date: child.doc.doc_date ?? day ?? null });
+    Object.assign(child.doc, { thread_id: thread, sender, doc_date: child.doc.doc_date ?? day ?? null });
     children.push(child);
     if (!unpackZips || !/\.zip$/i.test(a.filename) || !looksLikeZip(a.content)) continue;
     const files = await unpackOnImport(a.filename, a.content, library, ZIP_LIMITS.total - budget.used);
     if (!files) continue;
     for (const f of files) {
-      Object.assign(f.doc, { thread_id: thread, sender: m.from, doc_date: f.doc.doc_date ?? day ?? null });
+      Object.assign(f.doc, { thread_id: thread, sender, doc_date: f.doc.doc_date ?? day ?? null });
       f.zipOf = child;
     }
     budget.used += files.reduce((n, f) => n + f.buf.length, 0);
@@ -266,12 +317,11 @@ async function prepareEmail(name: string, buf: Buffer, mime: string, m: Mail, li
   return {
     name, buf, sha256: sha(buf), library, children, unpacked: unpacked.length ? unpacked : undefined,
     doc: {
-      mime, kind: "email", title: title || m.subject || name, doc_date: day, parties: [...new Set(m.names)],
-      sender: m.from, recipients: [m.to, m.cc].filter(Boolean).join("; "),
-      subject: m.subject, message_id: m.messageId, thread_id: thread, in_reply_to: m.inReplyTo,
+      mime, kind: "email", title: title || m.subject || name, ...outer, ...fwd, doc_date: day,
+      message_id: m.messageId, thread_id: thread, in_reply_to: m.inReplyTo,
       pages: [
         { n: 1, label: "Message header", text: head, meta: { part: "header", message_id: m.messageId } },
-        { n: 2, label: "Message body", text: tidyBody(tidyLinks(m.text.replace(/\r/g, ""))), meta: { part: "body", message_id: m.messageId } },
+        { n: 2, label: "Message body", text: bodyText, meta: { part: "body", message_id: m.messageId } },
       ],
     },
   };

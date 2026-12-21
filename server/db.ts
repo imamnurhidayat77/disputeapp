@@ -160,6 +160,9 @@ for (const t of ["cases", "documents", "evidence", "claims", "scenarios"])
 // Additive upgrade: a file unpacked from a zip attachment points at that zip, so it is not unpacked twice
 // and a zip found inside it is not opened.
 if (!(db.prepare("PRAGMA table_info(documents)").all() as any[]).some((c) => c.name === "from_zip")) db.exec("ALTER TABLE documents ADD COLUMN from_zip INTEGER");
+// Additive upgrade: a forwarded email's original header and its chain of forwards (server/forward.ts).
+// NULL: not checked yet; "": not a forward; otherwise JSON.
+if (!(db.prepare("PRAGMA table_info(documents)").all() as any[]).some((c) => c.name === "forwarded")) db.exec("ALTER TABLE documents ADD COLUMN forwarded TEXT");
 db.exec(`CREATE TABLE IF NOT EXISTS trash (
   id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL, kind TEXT NOT NULL, item_id INTEGER NOT NULL, label TEXT NOT NULL,
   extra TEXT NOT NULL DEFAULT '{}', deleted_by INTEGER, deleted_at TEXT NOT NULL DEFAULT (datetime('now'))

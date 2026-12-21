@@ -48,7 +48,8 @@ export function blocksOf(pages: Page[], isPdf: boolean): Block[] {
 export const blockId = (b: Block) => `pg-${b.kind === "page" ? b.page.n : b.pages[0].n}`;
 
 /** The text as shown: soft line breaks of a PDF become spaces (same length, so offsets still match). */
-export const shownText = (p: Page, isPdf: boolean) => (isPdf ? flowText(p.text) : p.text);
+// Table pages (meta.layout "table") keep every line as laid out: each row holds a label and its amounts.
+export const shownText = (p: Page, isPdf: boolean) => (isPdf && p.meta?.layout !== "table" ? flowText(p.text) : p.text);
 
 /** Every place the query occurs, page by page (case-insensitive, at most 1000). */
 export function findHits(pages: Page[], isPdf: boolean, q: string): Hit[] {
@@ -96,7 +97,8 @@ export function PageRail({ docId, pages, current, onJump }: { docId: number; pag
   useEffect(() => {
     const r = rail.current, el = r?.querySelector<HTMLElement>(`[data-n="${current}"]`);
     if (!r || !el) return;
-    const top = el.offsetTop - r.offsetTop;
+    // Measured on screen: offsetTop of a sticky panel counts the page's own scroll, which sent the panel to the top.
+    const top = el.getBoundingClientRect().top - r.getBoundingClientRect().top + r.scrollTop;
     if (top < r.scrollTop || top + el.offsetHeight > r.scrollTop + r.clientHeight) r.scrollTo({ top: top - r.clientHeight / 3 });
   }, [current]);
   return (
@@ -193,7 +195,10 @@ function GapRow({ doc, b }: { doc: any; b: Extract<Block, { kind: "gap" }> }) {
   const a = b.pages[0].n, z = b.pages[b.pages.length - 1].n;
   const which = a === z ? `Page ${a}` : `Pages ${a}–${z}`;
   const ocrNone = b.pages.every((p) => p.meta?.ocr === "none");
-  const what = b.pending ? "scanned image, OCR pending" : ocrNone ? "scanned image, no words found by OCR" : "no text (scanned image or blank)";
+  // "broken": the file has a text layer, but its letters come out as nonsense, so the page is read from its image.
+  const broken = b.pages.every((p) => p.meta?.layer === "broken");
+  const what = b.pending ? (broken ? "the text in the file is unreadable, reading it with OCR" : "scanned image, OCR pending")
+    : ocrNone ? (broken ? "the text in the file is unreadable and OCR found no words" : "scanned image, no words found by OCR") : "no text (scanned image or blank)";
   return (
     <div id={blockId(b)} className={`gaprow ${b.pending ? "pending" : ""}`} data-first={a} data-last={z} role={b.pending ? "status" : undefined}>
       <ScanText size={15} aria-hidden="true" />
@@ -250,7 +255,8 @@ export function PageText({ page, evidence, highlights = [], flow, hits = [], cur
 }) {
   // Split the text into segments at every boundary; the container's textContent stays exactly page.text long
   // (flowText only swaps soft line breaks for spaces, so every offset still matches the stored text).
-  const text = useMemo(() => (flow ? flowText(page.text) : page.text), [page, flow]);
+  const table = page.meta?.layout === "table";
+  const text = useMemo(() => (flow && !table ? flowText(page.text) : page.text), [page, flow, table]);
   const show = (s: number, e: number) => (page.meta?.part === "body" ? squeezeBlank(text.slice(s, e), s === 0) : text.slice(s, e));
   const parts = useMemo(() => {
     const cuts = new Set([0, page.text.length]);
@@ -266,7 +272,7 @@ export function PageText({ page, evidence, highlights = [], flow, hits = [], cur
       hit: hits.find((h) => h.start <= s && h.end >= pts[i + 1]) }));
   }, [page, evidence, highlights, hits]);
   return (
-    <div className="pagetext" data-page={page.n}>
+    <div className={table ? "pagetext table" : "pagetext"} data-page={page.n}>
       {parts.map((p) => {
         // Where an important passage starts, the panel's "show in document" lands here.
         const starts = p.hls.filter((h) => h.start === p.s).map((h) => h.id).join(" ") || undefined;

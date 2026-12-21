@@ -5,10 +5,11 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
-import { ingestFile, ingestFiles, clauseAt, docPages, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
+import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
-import { resumeOcr, startOcr } from "./ocr.ts";
+import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
 import { thumbFile } from "./thumbs.ts";
+import { applyForwards } from "./forward.ts";
 import { runScenario } from "./finance.ts";
 import { documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
@@ -367,6 +368,7 @@ app.get("/api/cases/:cid/documents", (req: Req, res) => {
   if (q.claim) { where.push("d.id IN (SELECT e.document_id FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id WHERE l.claim_id=? AND e.deleted_at IS NULL)"); p.push(q.claim); }
   if (q.latest !== "0") where.push("d.version_no = (SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group)");
   const rows = all(`SELECT d.id, d.library, d.title, d.kind, d.version_no, d.version_label, d.version_group, d.parent_id, d.doc_date, d.parties, d.sender, d.recipients, d.subject, d.thread_id,
+      CASE WHEN d.forwarded LIKE '{%' THEN json_extract(d.forwarded, '$.chain[0].from') END forwarded_by,
       d.important, d.review_status, d.created_at,
       (SELECT p.title FROM documents p WHERE p.id=d.parent_id AND p.deleted_at IS NULL) parent_title,
       (SELECT COUNT(*) FROM documents a WHERE a.parent_id=d.id AND a.deleted_at IS NULL) attachment_count,
@@ -482,6 +484,7 @@ app.get("/api/documents/:id", (req: Req, res) => {
   const highlights = all(`SELECT id, page, start, "end", extract FROM highlights WHERE document_id=? ORDER BY page, start`, d.id);
   res.json({
     ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence, highlights,
+    forwarded: d.forwarded ? J(d.forwarded, null) : null,
     versions: all("SELECT id, version_no, version_label, created_at FROM documents WHERE version_group=? ORDER BY version_no", d.version_group),
     thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? AND parent_id IS NULL AND deleted_at IS NULL ORDER BY doc_date, id", d.case_id, d.thread_id) : [],
     attachments: all("SELECT id, title, kind FROM documents WHERE parent_id=? AND deleted_at IS NULL", d.id),
@@ -502,6 +505,29 @@ app.get("/api/documents/:id/file", async (req: Req, res) => {
   res.setHeader("Content-Type", safe ? d.mime : "application/octet-stream");
   res.setHeader("Content-Disposition", `${safe ? "inline" : "attachment"}; filename="${displayName(d.file_path)}"`);
   await sendBlob(res, d.file_path);
+});
+// Read the scanned pages again with the current OCR. Pages with evidence or important passages keep their text.
+// Read again: scanned pages with OCR, table pages with their layout (each row on one line).
+app.post("/api/documents/:id/ocr-again", async (req: Req, res) => {
+  const c = caseOf.document(req.params.id); need(req, c, true);
+  const d = get("SELECT id, kind, file_path, pages FROM documents WHERE id=?", req.params.id);
+  if (d.kind !== "pdf") fail(400, "Only PDF documents can be read again.");
+  let layout: string[] | null = null;
+  if ((J(d.pages, []) as any[]).some((p) => !p.meta?.ocr && p.meta?.layout !== "table" && tableLike(p.text))) {
+    const file = d.file_path ? await localPath(d.file_path) : null;
+    if (!file) fail(404, "The stored file is missing.");
+    layout = pdfText(file!, true);
+  }
+  const ocr = ocrAvailable();
+  const r = tx(() => {
+    const out = queueReadAgain(d.id, layout, ocr);
+    if (out.queued || out.tables) audit(c, req.user.id, "document.ocr_again", { document: d.id, ...out });
+    return out;
+  });
+  if (!r.queued && !r.tables) fail(400, r.kept ? "Every page to read again has evidence or important passages, so none was changed."
+    : ocr ? "This document has no scanned pages or tables to read again." : "This document has no tables to read again, and text recognition (OCR) is not installed on this server.");
+  if (r.queued) startOcr();
+  res.json(r);
 });
 // The page panel's small page images (PDFs only). Rendered once, then cached; the browser keeps them a day.
 app.get("/api/documents/:id/thumbs/:n", async (req: Req, res) => {
@@ -1149,6 +1175,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   // Log and keep serving on a stray promise rejection; crash (and let the supervisor restart) on anything worse.
   process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
   try { tx(resumeOcr); } catch (e) { console.error("queueing OCR failed", e); }
+  try { tx(applyForwards); } catch (e) { console.error("reading forwarded emails failed", e); }
   const port = Number(process.env.PORT || 3001);
   app.listen(port, () => console.log(`Dispute platform API on http://localhost:${port} (AI: ${aiEnabled() ? MODEL : "offline template"})`));
 }
