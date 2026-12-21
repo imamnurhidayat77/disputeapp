@@ -1553,6 +1553,18 @@ button.ghost.area-toggle .count { font-size: .6875rem; color: inherit; }
 .area-wrap.picking { cursor: crosshair; touch-action: none; }
 .area-wrap:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .area-box { position: absolute; border-radius: 2px; pointer-events: none; }
+/* Text layer over a page image: invisible words, sized to their place on the image, that can be selected and searched. */
+.textlayer { position: absolute; inset: 0; container-type: size; font-size: 0; line-height: 1; user-select: text; -webkit-user-select: text; }
+.tl-word { position: absolute; color: transparent; white-space: pre; overflow: hidden; cursor: text; border-radius: 2px; font-family: Arial, Helvetica, sans-serif; }
+.tl-word::selection { background: rgba(37, 99, 235, .3); color: transparent; }
+.tl-word.ev { background: rgba(255, 192, 0, .3); }
+.tl-word.imp { background: rgba(37, 99, 235, .14); box-shadow: inset 0 -2px 0 #2563eb; }
+.tl-word.ai { background: rgba(124, 58, 237, .16); box-shadow: inset 0 -2px 0 #7c3aed; }
+.tl-word.find { background: rgba(255, 170, 0, .34); box-shadow: 0 0 0 1px rgba(200, 120, 0, .4); }
+.tl-word.find.cur { background: rgba(255, 179, 0, .32); box-shadow: 0 0 0 2px #e69500; }
+.tl-word.flash { animation: flash 1.6s var(--ease-out); }
+.tl-word:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+.pagetext mark.ai { background: #ede9fe; color: inherit; border-radius: 2px; padding: 1px 0; text-decoration: underline solid #7c3aed; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .area-box.ev { background: rgba(255, 192, 0, .16); outline: 2px solid #d99a00; }
 .area-box.hl { background: rgba(37, 99, 235, .07); outline: 2px dashed #2563eb; }
 .area-box.sel, .area-box.draft { outline: 2px solid var(--heading); box-shadow: 0 0 0 100vmax rgba(9, 9, 11, .16); }

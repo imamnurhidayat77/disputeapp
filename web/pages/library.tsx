@@ -7,7 +7,7 @@ import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask, u
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
-import { AREA_SEL, AreaPicker, DocPages, FindBar, PageRail, SelectionPopover, areaMarks, areaUrl, findHits, pageElement, useNarrow, type Region } from "./viewer";
+import { AREA_SEL, AreaPicker, DocPages, FindBar, PageRail, SelectionPopover, areaMarks, areaUrl, findHits, layerSpan, pageElement, useNarrow, type AiMark, type Region } from "./viewer";
 import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash, ScanText, Package, Mail, Chart, FileText, ChevronDown } from "../icons";
 
 const LEAD: Record<string, string> = {
@@ -740,6 +740,12 @@ function DocumentPage() {
 
   // A summary by AI, only when asked for: shown as a suggestion with links to pages, never saved.
   const [summary, setSummary] = useState<{ busy?: boolean; points?: any[]; err?: string } | null>(null);
+  // Passages the AI found for a claim; with the summary's quotes they are marked on the pages while shown.
+  const [found, setFound] = useState<any[]>([]);
+  const aiMarks = useMemo<AiMark[]>(() => [
+    ...(summary?.points ?? []).map((p, i) => ({ page: p.page, start: p.start, end: p.end, k: `s${i}` })),
+    ...found.map((p, i) => ({ page: p.page, start: p.start, end: p.end, k: `p${i}` })),
+  ], [summary, found]);
   const narrow = useNarrow();
   const summarise = async () => {
     setSummary({ busy: true });
@@ -748,10 +754,10 @@ function DocumentPage() {
     catch (e: any) { setSummary({ err: e.message }); }
   };
   const [selRange, setSelRange] = useState<Range | null>(null);
-  // How a PDF's pages show: Auto (text, except the pages below), all Text, or all Page image. Auto by default,
-  // remembered for each document on this browser.
+  // How a PDF's pages show: all Page image (the default: the original as it looks, with its words selectable and
+  // searchable on it), all Text, or Auto (text, except the pages below). Remembered for each document on this browser.
   const viewKey = `dp-doc-pages-${id}`;
-  const [view, setViewState] = useState<"auto" | "text" | "image">(() => { const v = localStorage.getItem(viewKey); return v === "text" || v === "image" ? v : "auto"; });
+  const [view, setViewState] = useState<"auto" | "text" | "image">(() => { const v = localStorage.getItem(viewKey); return v === "text" || v === "auto" ? v : "image"; });
   // A page the user switched with its own button (Show text / Select area) keeps that choice.
   const [own, setOwn] = useState<Record<number, boolean>>({});
   // Pages whose image is turned to stand upright (sideways or upside down as stored), as they are checked.
@@ -789,7 +795,10 @@ function DocumentPage() {
     const pageEl = (n: Node | null) => (n instanceof Element ? n : n?.parentElement)?.closest("[data-page]") as HTMLElement | null;
     const a = pageEl(r.startContainer), b = pageEl(r.endContainer);
     if (!a || a !== b) { setErr("Select text within a single page or message part."); return; }
-    const start = offsetWithin(a, r.startContainer, r.startOffset), end = offsetWithin(a, r.endContainer, r.endOffset);
+    // On a page image the selection covers words of its text layer, each tied to its place in the page text.
+    const span = a.dataset.layer !== undefined ? layerSpan(a, r) : { start: offsetWithin(a, r.startContainer, r.startOffset), end: offsetWithin(a, r.endContainer, r.endOffset) };
+    if (!span) return;
+    const { start, end } = span;
     const page = doc.pages.find((p: any) => p.n === Number(a.dataset.page));
     setErr("");
     setSel({ page: page.n, start, end, extract: page.text.slice(start, end), page_label: page.label });
@@ -905,7 +914,7 @@ function DocumentPage() {
     ] : []),
   ];
   const summaryCard = summary && <DocSummary state={summary} onClose={() => setSummary(null)}
-    pageLabel={(n) => doc.pages.find((x: any) => x.n === n)?.label ?? `Page ${n}`} onGo={(pt) => goTo(pt.page)} />;
+    pageLabel={(n) => doc.pages.find((x: any) => x.n === n)?.label ?? `Page ${n}`} onGo={(i) => goTo(summary.points![i].page, `[data-ai~="s${i}"]`)} />;
   return (
     <div className={`docview ${rail ? "has-rail" : ""}`}>
       {rail && <PageRail docId={doc.id} pages={doc.pages} current={current} onJump={(n) => goTo(n)} />}
@@ -972,12 +981,12 @@ function DocumentPage() {
           <FindBar query={query} onQuery={setQuery} hits={hits.length} cur={cur} onStep={step} inputRef={findInput}
             pages={rail ? doc.pages : undefined} onJump={(n) => goTo(n)}>
             {doc.kind === "pdf" && <span className="docview-mode"><Segmented label="Show pages as" value={view} onChange={setView}
-              options={[{ value: "auto", label: "Auto" }, { value: "text", label: "Text" }, { value: "image", label: "Page image" }]} />
+              options={[{ value: "image", label: "Page image" }, { value: "text", label: "Text" }, { value: "auto", label: "Auto" }]} />
               {view === "auto" && turned.size + doc.pages.filter((p: any) => p.meta?.layout === "table").length > 0 && <span className="small muted docview-note">Sideways pages, tables and marked areas show as images</span>}</span>}
           </FindBar>
           <div ref={viewer} onMouseUp={write ? onMouseUp : undefined}>
             <DocPages doc={doc} hits={hits} cur={cur} force={force} onPage={setCurrent} areaPages={areaPages} onAreaPage={toggleArea} onTurn={onTurn}
-              picking={write} selected={sel?.region ? { page: sel.page, region: sel.region } : null} onPick={onPick} />
+              picking={write} selected={sel?.region ? { page: sel.page, region: sel.region } : null} onPick={onPick} ai={aiMarks} />
           </div>
         </>}
         {sel && choosing && selRange && (
@@ -1018,7 +1027,7 @@ function DocumentPage() {
           </div>
         )}
         <ErrorBox msg={err} />
-        {write && !sel && doc.kind !== "image" && doc.kind !== "csv" && kase.claims.length > 0 && <FindPassages doc={doc} claims={kase.claims} caseId={kase.id}
+        {write && !sel && doc.kind !== "image" && doc.kind !== "csv" && kase.claims.length > 0 && <FindPassages doc={doc} claims={kase.claims} caseId={kase.id} onFound={setFound} onShow={(i, page) => goTo(page, `[data-ai~="p${i}"]`)}
           onUse={(p) => { setSel({ page: p.page, start: p.start, end: p.end, extract: p.extract, page_label: doc.pages.find((x: any) => x.n === p.page)?.label ?? `Page ${p.page}` }); setChoosing(false); setFromHl(null); setExplanation(p.why); setLinks([{ claim_id: p.claim_id, point: p.why, relation: p.relation as any }]); setClause(""); setSaved(""); }} />}
         {doc.highlights.length > 0 && <>
           <div className="h3 panehead">Important passages <span className="count">{doc.highlights.length}</span></div>
@@ -1047,7 +1056,7 @@ function DocumentPage() {
             <li><span><b>Explain</b> what the passage shows, in one sentence.</span></li>
             <li><span><b>Link</b> it to the claim it supports or contradicts, then save.</span></li>
             <li className="howto-note"><span>Not sure yet? Choose <b>Mark as important</b> to mark it in blue and decide later.</span></li>
-            {isPdf && <li className="howto-note"><span>A table, signature or picture? Choose <b>Select area</b> on the page and drag a box around it.</span></li>}
+            {isPdf && <li className="howto-note"><span>A table, signature or picture? On the page image, drag a box around it, starting from a blank part of the page.</span></li>}
             {kase.claims.length === 0 && <li className="howto-note"><span>No claim yet. <Link to={`/cases/${kase.id}/claims`}>Add a claim</Link> and the AI can point out the passages for you.</span></li>}
           </ol>
         ) : <div className="empty small">{write ? (doc.kind === "csv" ? "Use Extract row in the table to turn a transaction into evidence." : "Drag over the image to choose an area, or use the whole image.") : "Nothing has been extracted from this document yet."}</div>)}
@@ -1117,7 +1126,7 @@ export function Citation({ e }: { e: any }) {
 /** The AI's summary of one document: only when asked for, each point linked to the page it quotes. Nothing is saved. */
 function DocSummary({ state, onClose, onGo, pageLabel }: {
   state: { busy?: boolean; points?: any[]; err?: string }; onClose: () => void;
-  onGo: (pt: any) => void; pageLabel: (n: number) => string;
+  onGo: (i: number) => void; pageLabel: (n: number) => string;
 }) {
   return (
     <div className="card sumcard" id="doc-summary" aria-busy={state.busy || undefined}>
@@ -1133,7 +1142,7 @@ function DocSummary({ state, onClose, onGo, pageLabel }: {
               {state.points.map((pt, i) => (
                 <li key={i}>
                   <span>{pt.text}</span>
-                  <button type="button" className="link small" onClick={() => onGo(pt)} title={`"${pt.extract}"`}>{pageLabel(pt.page)}</button>
+                  <button type="button" className="link small" onClick={() => onGo(i)} title={`"${pt.extract}"`}>{pageLabel(pt.page)}</button>
                 </li>
               ))}
             </ol>
@@ -1144,16 +1153,20 @@ function DocSummary({ state, onClose, onGo, pageLabel }: {
   );
 }
 
-function FindPassages({ doc, claims, caseId, onUse }: { doc: any; claims: any[]; caseId: number; onUse: (p: any) => void }) {
+function FindPassages({ doc, claims, caseId, onUse, onFound, onShow }: {
+  doc: any; claims: any[]; caseId: number; onUse: (p: any) => void; onFound: (ps: any[]) => void; onShow: (i: number, page: number) => void;
+}) {
   const task = claimTask(caseId);
   const [claimId, setClaimId] = useState<number>(task?.claimId ?? claims[0].id);
   const [res, setRes] = useState<{ claim_id: number; engine: string; passages: any[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // The marks on the pages go with this list.
+  useEffect(() => () => onFound([]), []); // eslint-disable-line react-hooks/exhaustive-deps
   const taken = (p: any) => doc.evidence.some((e: any) => e.location.page === p.page && e.location.start < p.end && e.location.end > p.start);
   const find = async () => {
     setBusy(true); setErr("");
-    try { const r = await api(`/documents/${doc.id}/suggest`, { body: { claim_id: claimId } }); setRes({ ...r, claim_id: claimId }); }
+    try { const r = await api(`/documents/${doc.id}/suggest`, { body: { claim_id: claimId } }); setRes({ ...r, claim_id: claimId }); onFound(r.passages); }
     catch (x: any) { setErr(x.message); }
     setBusy(false);
   };
@@ -1163,7 +1176,7 @@ function FindPassages({ doc, claims, caseId, onUse }: { doc: any; claims: any[];
       <div className="h3 nomb">Find passages automatically</div>
       <p className="small muted nomt">The AI reads this document and points out the parts about a claim. You check each one before saving.</p>
       <label>For which claim?
-        <select value={claimId} onChange={(e) => { setClaimId(Number(e.target.value)); setRes(null); }}>{claims.map((c) => <option key={c.id} value={c.id}>{c.ref} · {c.title}</option>)}</select>
+        <select value={claimId} onChange={(e) => { setClaimId(Number(e.target.value)); setRes(null); onFound([]); }}>{claims.map((c) => <option key={c.id} value={c.id}>{c.ref} · {c.title}</option>)}</select>
       </label>
       <button disabled={busy} onClick={find}>{busy ? "Reading the document…" : "Find passages"}</button>
       <ErrorBox msg={err} />
@@ -1173,8 +1186,8 @@ function FindPassages({ doc, claims, caseId, onUse }: { doc: any; claims: any[];
             <li key={i}>
               <blockquote>{p.extract.length > 320 ? p.extract.slice(0, 320) + "…" : p.extract}</blockquote>
               <div className="small">{p.why}</div>
-              <div className="row between gap mt-s"><span className="small muted">Page {p.page} · <span className={`rel ${p.relation}`}>{label(p.relation)}</span></span>
-                {taken(p) ? <span className="small muted">Already saved</span> : <button className="secondary sm" onClick={() => { onUse({ ...p, claim_id: res.claim_id }); document.querySelector(`[data-page="${p.page}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }}>Use this</button>}
+              <div className="row between gap mt-s"><span className="small muted"><button type="button" className="link small" onClick={() => onShow(i, p.page)}>Page {p.page}</button> · <span className={`rel ${p.relation}`}>{label(p.relation)}</span></span>
+                {taken(p) ? <span className="small muted">Already saved</span> : <button className="secondary sm" onClick={() => { onUse({ ...p, claim_id: res.claim_id }); onShow(i, p.page); }}>Use this</button>}
               </div>
             </li>
           ))}

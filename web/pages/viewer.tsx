@@ -23,6 +23,8 @@ export function useNarrow(px = 1100) {
 
 export type Page = { n: number; label: string; text: string; meta?: any };
 export type Hit = { page: number; start: number; end: number };
+/** A passage the AI pointed to (a summary point or a found passage), shown on the page until the panel closes. */
+export type AiMark = { page: number; start: number; end: number; k: string };
 
 /** What a page holds, for the panel marker and the folded rows. */
 export function pageState(p: Page): "text" | "ocr" | "pending" | "empty" {
@@ -149,8 +151,8 @@ export function areaMarks(doc: any, n: number): AreaMark[] {
   ];
 }
 
-export function DocPages({ doc, hits, cur, force, onPage, areaPages, onAreaPage, onTurn, picking, selected, onPick }: {
-  doc: any; hits: Hit[]; cur: number; force: Set<number>; onPage: (n: number) => void;
+export function DocPages({ doc, hits, cur, force, onPage, areaPages, onAreaPage, onTurn, picking, selected, onPick, ai = [] }: {
+  doc: any; hits: Hit[]; cur: number; force: Set<number>; onPage: (n: number) => void; ai?: AiMark[];
   /** PDF pages shown as their image, where areas can be chosen (instead of as text). */
   areaPages: Set<number>; onAreaPage: (n: number) => void;
   /** Told the upright turn of each PDF page shown as text, once it comes near the screen. */
@@ -200,16 +202,20 @@ export function DocPages({ doc, hits, cur, force, onPage, areaPages, onAreaPage,
               {isPdf && <a className="iconbtn sm" href={fileUrl(`/documents/${doc.id}/file`) + `#page=${b.page.n}`} target="_blank" rel="noreferrer" aria-label={`Open page ${b.page.n} in the original`} title="Open this page in the original"><External size={13} /></a>}
             </header>
             {isPdf && areaPages.has(b.page.n) ? <>
-              {picking && <p className="area-hint small muted">Drag over the page to choose an area, such as a table, a signature or a picture.</p>}
               <PageImage docId={doc.id} n={b.page.n} alt={`Page ${b.page.n} of ${doc.title}`} marks={areaMarks(doc, b.page.n)} picking={picking}
-                selected={selected?.page === b.page.n ? selected.region : null} onPick={(r) => onPick(b.page.n, r)} />
+                selected={selected?.page === b.page.n ? selected.region : null} onPick={(r) => onPick(b.page.n, r)}
+                text={{ hits: hits.flatMap((h, i) => (h.page === b.page.n ? [{ ...h, i }] : [])), cur,
+                  evidence: doc.evidence.filter((e: any) => e.location.page === b.page.n && e.location.end > e.location.start).map((e: any) => ({ start: e.location.start, end: e.location.end, id: e.id, ref: e.ref })),
+                  highlights: doc.highlights.filter((h: any) => h.page === b.page.n && !h.region),
+                  ai: ai.filter((a) => a.page === b.page.n) }} />
             </> : <Lazy estimate={estimateHeight(b.page)} force={force.has(b.page.n)}>
               {() => <>{isPdf && onTurn && <TurnProbe docId={doc.id} n={b.page.n} onTurn={onTurn} />}{b.page.meta?.part === "body" && !b.page.text.trim()
                 ? <p className="pagetext muted">This email has no readable text. Use <a href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer">Open original</a>.</p>
                 : <PageText page={b.page} flow={isPdf}
                     evidence={doc.evidence.filter((e: any) => e.location.page === b.page.n && e.location.end > e.location.start)}
                     highlights={doc.highlights.filter((h: any) => h.page === b.page.n && !h.region)}
-                    hits={hits.flatMap((h, i) => (h.page === b.page.n ? [{ ...h, i }] : []))} cur={cur} />}</>}
+                    hits={hits.flatMap((h, i) => (h.page === b.page.n ? [{ ...h, i }] : []))} cur={cur}
+                    ai={ai.filter((a) => a.page === b.page.n)} />}</>}
             </Lazy>}
           </article>)}
     </div>
@@ -296,8 +302,8 @@ function squeezeBlank(s: string, atStart: boolean): React.ReactNode {
   return out;
 }
 
-export function PageText({ page, evidence, highlights = [], flow, hits = [], cur = -1 }: {
-  page: Page; evidence: any[]; highlights?: any[]; flow?: boolean; hits?: (Hit & { i: number })[]; cur?: number;
+export function PageText({ page, evidence, highlights = [], flow, hits = [], cur = -1, ai = [] }: {
+  page: Page; evidence: any[]; highlights?: any[]; flow?: boolean; hits?: (Hit & { i: number })[]; cur?: number; ai?: AiMark[];
 }) {
   // Split the text into segments at every boundary; the container's textContent stays exactly page.text long
   // (flowText only swaps soft line breaks for spaces, so every offset still matches the stored text).
@@ -309,14 +315,16 @@ export function PageText({ page, evidence, highlights = [], flow, hits = [], cur
     for (const e of evidence) { cuts.add(e.location.start); cuts.add(e.location.end); }
     for (const h of highlights) { cuts.add(h.start); cuts.add(h.end); }
     for (const h of hits) { cuts.add(h.start); cuts.add(h.end); }
+    for (const a of ai) { cuts.add(a.start); cuts.add(a.end); }
     const foot = footerStart(page);
     if (foot > 0) cuts.add(foot);
     const pts = [...cuts].sort((a, b) => a - b);
     return pts.slice(0, -1).map((s, i) => ({ s, e: pts[i + 1], foot: foot >= 0 && s >= foot,
       evs: evidence.filter((x) => x.location.start <= s && x.location.end >= pts[i + 1]),
       hls: highlights.filter((h) => h.start <= s && h.end >= pts[i + 1]),
-      hit: hits.find((h) => h.start <= s && h.end >= pts[i + 1]) }));
-  }, [page, evidence, highlights, hits]);
+      hit: hits.find((h) => h.start <= s && h.end >= pts[i + 1]),
+      ai: ai.filter((a) => a.start <= s && a.end >= pts[i + 1]) }));
+  }, [page, evidence, highlights, hits, ai]);
   return (
     <div className={table ? "pagetext table" : "pagetext"} data-page={page.n}>
       {parts.map((p) => {
@@ -328,6 +336,8 @@ export function PageText({ page, evidence, highlights = [], flow, hits = [], cur
         if (p.evs.length) return <mark key={p.s} id={p.s === p.evs[0].location.start ? `ev-${p.evs[0].id}` : undefined} className={[p.hls.length ? "imp-under" : "", find].filter(Boolean).join(" ") || undefined} data-hl={starts} data-hit={hitAttr} tabIndex={starts ? -1 : undefined} title={p.evs.map((e) => e.ref).join(", ") + (p.hls.length ? " · important" : "")}>{show(p.s, p.e)}</mark>;
         if (p.hls.length) return <mark key={p.s} className={["imp", find].filter(Boolean).join(" ")} data-hl={starts} data-hit={hitAttr} tabIndex={starts ? -1 : undefined} title="Important passage">{show(p.s, p.e)}</mark>;
         if (p.hit) return <mark key={p.s} className={find} data-hit={hitAttr}>{show(p.s, p.e)}</mark>;
+        const aiAt = p.ai.filter((a) => a.start === p.s).map((a) => a.k).join(" ") || undefined;
+        if (p.ai.length) return <mark key={p.s} className="ai" data-ai={aiAt} title="Pointed out by AI: check it">{show(p.s, p.e)}</mark>;
         return <span key={p.s} className={p.foot ? "mailfoot" : undefined}>{show(p.s, p.e)}</span>;
       })}
     </div>
@@ -412,10 +422,12 @@ function TurnProbe({ docId, n, onTurn }: { docId: number; n: number; onTurn: (n:
  * A PDF page as its image, turned upright the way the OCR orientation check found it, with its marked areas.
  * New areas are drawn (and later cut) on this upright image; older ones are moved onto it.
  */
-function PageImage({ docId, n, alt, marks, picking, selected, onPick }: {
+function PageImage({ docId, n, alt, marks, picking, selected, onPick, text }: {
   docId: number; n: number; alt: string; marks: AreaMark[]; picking: boolean; selected: Region | null; onPick: (r: Region) => void;
+  text: Omit<LayerProps, "n" | "words">;
 }) {
   const [turn, setTurn] = useState<number | null>(null);
+  const [words, setWords] = useState<Word[]>([]);
   const holder = useRef<HTMLDivElement>(null);
   // Asked for only when the page comes near the screen: with every page shown as an image, the server reads
   // the orientation of the pages being looked at first.
@@ -426,6 +438,7 @@ function PageImage({ docId, n, alt, marks, picking, selected, onPick }: {
       if (!es.some((e) => e.isIntersecting)) return;
       io.disconnect();
       turnOf(docId, n).then(setTurn);
+      wordsOf(docId, n).then(setWords);
     }, { rootMargin: "800px 0px" });
     io.observe(el);
     return () => io.disconnect();
@@ -434,7 +447,63 @@ function PageImage({ docId, n, alt, marks, picking, selected, onPick }: {
   const here = (r: Region) => turnRegion(r, r.turn || 0, turn);
   return <AreaPicker src={areaUrl(docId, n, { x: 0, y: 0, w: 1, h: 1, ...(turn ? { turn } : {}) })} alt={alt} picking={picking}
     marks={marks.map((m) => ({ ...m, region: here(m.region) }))} selected={selected ? here(selected) : null}
-    onPick={(r) => onPick(turn ? { ...r, turn } : r)} />;
+    onPick={(r) => onPick(turn ? { ...r, turn } : r)}>
+    {words.length > 0 && <TextLayer n={n} words={words} {...text} />}
+  </AreaPicker>;
+}
+
+type Word = { x: number; y: number; w: number; h: number; t: string; s: number; e: number };
+// The words of each page shown as an image (read from the upright image), asked for once per page.
+const wordCache = new Map<string, Promise<Word[]>>();
+function wordsOf(docId: number, n: number) {
+  const k = `${docId}:${n}`;
+  if (!wordCache.has(k)) wordCache.set(k, api(`/documents/${docId}/words?page=${n}`).then((r: any) => r.words || [], () => { wordCache.delete(k); return []; }));
+  return wordCache.get(k)!;
+}
+
+type Span = { start: number; end: number };
+type LayerProps = {
+  n: number; words: Word[]; hits: (Hit & { i: number })[]; cur: number;
+  evidence: (Span & { id: number; ref: string })[]; highlights: (Span & { id: number })[]; ai: AiMark[];
+};
+/**
+ * The page's words laid over its image, invisible but selectable and searchable, like the text layer of a PDF
+ * reader. Each word carries its place in the page text, so a selection here saves the same quote as on the text
+ * page, and search matches, evidence and AI quotes are painted over the words on the image.
+ */
+function TextLayer({ n, words, hits, cur, evidence, highlights, ai }: LayerProps) {
+  const first = new Set<string>();
+  // The first word of a passage carries its id, so "show in document" and Next/Previous land on it.
+  const once = (key: string) => (first.has(key) ? undefined : (first.add(key), true));
+  return (
+    <div className="textlayer" data-page={n} data-layer="">
+      {words.map((w, i) => {
+        const on = <T extends Span>(xs: T[]) => (w.s < 0 ? [] : xs.filter((a) => a.start < w.e && a.end > w.s));
+        const hit = on(hits)[0], evs = on(evidence), hls = on(highlights), ais = on(ai);
+        const cls = ["tl-word", evs.length ? "ev" : hls.length ? "imp" : ais.length ? "ai" : "", hit ? `find${hit.i === cur ? " cur" : ""}` : ""].filter(Boolean).join(" ");
+        const hl = hls.filter((h) => once(`h${h.id}`)).map((h) => h.id).join(" ") || undefined;
+        const aiK = ais.filter((a) => once(`a${a.k}`)).map((a) => a.k).join(" ") || undefined;
+        return <React.Fragment key={i}>
+          <span className={cls} data-s={w.s} data-e={w.e}
+            id={evs[0] && once(`e${evs[0].id}`) ? `ev-${evs[0].id}` : undefined}
+            data-hit={hit && once(`f${hit.i}`) ? hit.i : undefined} data-hl={hl} data-ai={aiK} tabIndex={hl ? -1 : undefined}
+            title={evs.length ? evs.map((e) => e.ref).join(", ") : ais.length ? "Pointed out by AI: check it" : undefined}
+            style={{ left: `${w.x * 100}%`, top: `${w.y * 100}%`, width: `${w.w * 100}%`, height: `${w.h * 100}%`, fontSize: `${w.h * 100}cqh` }}>{w.t}</span>{" "}
+        </React.Fragment>;
+      })}
+    </div>
+  );
+}
+
+/** Where a selection over a text layer starts and ends in the page text: from the first to the last word it touches. */
+export function layerSpan(layer: Element, r: Range): Span | null {
+  let start = Infinity, end = -1;
+  for (const el of layer.querySelectorAll<HTMLElement>(".tl-word")) {
+    const s = Number(el.dataset.s), e = Number(el.dataset.e);
+    if (s < 0 || !r.intersectsNode(el.firstChild ?? el)) continue;
+    start = Math.min(start, s); end = Math.max(end, e);
+  }
+  return end > start ? { start, end } : null;
 }
 /** The id of the chosen area's box, which the action popover sits next to. */
 export const AREA_SEL = "area-sel";
@@ -443,8 +512,8 @@ export const AREA_SEL = "area-sel";
  * A page image with its marked areas. While `picking`, a box dragged over it (or placed with the keyboard: Enter,
  * the arrow keys to move, Shift with the arrow keys to resize, Enter to choose) is passed to `onPick`.
  */
-export function AreaPicker({ src, alt, marks, picking, selected, onPick }: {
-  src: string; alt: string; marks: AreaMark[]; picking: boolean; selected?: Region | null; onPick: (r: Region) => void;
+export function AreaPicker({ src, alt, marks, picking, selected, onPick, children }: {
+  src: string; alt: string; marks: AreaMark[]; picking: boolean; selected?: Region | null; onPick: (r: Region) => void; children?: React.ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Region | null>(null);
@@ -460,6 +529,8 @@ export function AreaPicker({ src, alt, marks, picking, selected, onPick }: {
   };
   const down = (e: React.PointerEvent) => {
     if (!picking || e.button !== 0) return;
+    // A drag that starts on a word selects words (text layer); one from a blank part draws an area.
+    if ((e.target as Element).closest(".tl-word")) return;
     e.preventDefault();
     box.current!.setPointerCapture(e.pointerId);
     start.current = at(e);
@@ -497,6 +568,7 @@ export function AreaPicker({ src, alt, marks, picking, selected, onPick }: {
       aria-label={picking ? `${alt}. Drag to draw a box around an area, or press Enter to place one, the arrow keys to move it, Shift with the arrow keys to resize it, and Enter to choose it.` : undefined}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { start.current = null; setDraft(null); }} onKeyDown={key}>
       <img src={src} alt={picking ? "" : alt} draggable={false} />
+      {children}
       {marks.map((m) => (
         <span key={m.key} className={`area-box ${m.kind}`} style={pct(m.region)} id={m.ev ? `ev-${m.ev}` : undefined} data-hl={m.hl} tabIndex={-1} title={m.label}>
           {m.kind === "ev" && <span className="area-tag">{m.label}</span>}
