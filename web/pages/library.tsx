@@ -490,20 +490,18 @@ export function DocumentView() {
   };
   const confirm = useConfirm();
   const toast = useToast();
-  // Read again (OCR): only OCR pages without evidence or important passages are replaced.
+  // Read again: scanned pages (OCR) and tables (each row on one line); pages with evidence or important passages keep their text.
   const ocrAgain = async () => {
-    const used = new Set<number>([...doc.evidence.map((e: any) => e.location?.page), ...doc.highlights.map((h: any) => h.page)]);
-    const ocrPages = doc.pages.filter((p: any) => p.meta?.ocr === "done" || p.meta?.ocr === "none");
-    const kept = ocrPages.filter((p: any) => used.has(p.n)).length;
     const ok = await confirm({
-      title: "Read the scanned pages again?",
-      body: <>The text of {ocrPages.length - kept} scanned {ocrPages.length - kept === 1 ? "page" : "pages"} is read again from the original and replaced{kept ? <>. {kept} {kept === 1 ? "page has" : "pages have"} evidence or important passages and {kept === 1 ? "keeps its" : "keep their"} text, so those stay where they are</> : null}. Pages with typed text are not touched. It runs in the background and takes a few seconds a page.</>,
+      title: "Read this document again?",
+      body: <>Scanned pages are read again from the image, and tables are read again so each label stays on the row of its amounts. Ordinary text pages are not touched. Pages with evidence or important passages keep their text, so those stay where they are. Scanned pages take a few seconds each in the background.</>,
       confirmLabel: "Read again",
     });
     if (!ok) return;
     try {
       const r = await api(`/documents/${doc.id}/ocr-again`, { method: "POST", body: {} });
-      toast(`Reading ${r.queued} ${r.queued === 1 ? "page" : "pages"} again. They fill in by themselves.`);
+      const said = [r.tables ? `${r.tables} ${r.tables === 1 ? "table page" : "table pages"} read again` : "", r.queued ? `reading ${r.queued} scanned ${r.queued === 1 ? "page" : "pages"}, they fill in by themselves` : ""].filter(Boolean).join("; ");
+      toast(said.charAt(0).toUpperCase() + said.slice(1) + (r.kept ? `. ${r.kept} with evidence or important passages kept.` : "."));
       reload();
     } catch (e: any) { toast(e.message); }
   };
@@ -683,8 +681,7 @@ export function DocumentView() {
     ...(ai && doc.kind === "csv" && doc.transactions.length > 0 ? [{ label: "Sort the rows with AI", icon: <Sparkle size={15} />, onSelect: () => setAiOpen("rows") }] : []),
     ...(write ? [
       { label: doc.important ? "Remove the star" : "Star this document", icon: <Star size={15} filled={!!doc.important} />, onSelect: () => patch({ important: !doc.important }) },
-      ...(isPdf && doc.pages.some((p: any) => p.meta?.ocr === "done" || p.meta?.ocr === "none") && !ocrPending
-        ? [{ label: "Read again (OCR)", icon: <ScanText size={15} />, onSelect: ocrAgain }] : []),
+      ...(isPdf && !ocrPending ? [{ label: "Read again", icon: <ScanText size={15} />, onSelect: ocrAgain }] : []),
       doc.review_status === "in_review"
         ? { label: "Mark unreviewed", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "unreviewed" }) }
         : { label: "Mark in review", icon: <PenLine size={15} />, onSelect: () => patch({ review_status: "in_review" }) },

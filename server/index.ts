@@ -5,7 +5,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
-import { ingestFile, ingestFiles, clauseAt, docPages, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
+import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
 import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
 import { thumbFile } from "./thumbs.ts";
@@ -504,18 +504,26 @@ app.get("/api/documents/:id/file", async (req: Req, res) => {
   await sendBlob(res, d.file_path);
 });
 // Read the scanned pages again with the current OCR. Pages with evidence or important passages keep their text.
-app.post("/api/documents/:id/ocr-again", (req: Req, res) => {
+// Read again: scanned pages with OCR, table pages with their layout (each row on one line).
+app.post("/api/documents/:id/ocr-again", async (req: Req, res) => {
   const c = caseOf.document(req.params.id); need(req, c, true);
-  const d = get("SELECT id, kind FROM documents WHERE id=?", req.params.id);
-  if (d.kind !== "pdf") fail(400, "Only PDF documents have scanned pages to read again.");
-  if (!ocrAvailable()) fail(409, "Text recognition (OCR) is not installed on this server.");
+  const d = get("SELECT id, kind, file_path, pages FROM documents WHERE id=?", req.params.id);
+  if (d.kind !== "pdf") fail(400, "Only PDF documents can be read again.");
+  let layout: string[] | null = null;
+  if ((J(d.pages, []) as any[]).some((p) => !p.meta?.ocr && p.meta?.layout !== "table" && tableLike(p.text))) {
+    const file = d.file_path ? await localPath(d.file_path) : null;
+    if (!file) fail(404, "The stored file is missing.");
+    layout = pdfText(file!, true);
+  }
+  const ocr = ocrAvailable();
   const r = tx(() => {
-    const out = queueReadAgain(d.id);
-    if (out.queued) audit(c, req.user.id, "document.ocr_again", { document: d.id, ...out });
+    const out = queueReadAgain(d.id, layout, ocr);
+    if (out.queued || out.tables) audit(c, req.user.id, "document.ocr_again", { document: d.id, ...out });
     return out;
   });
-  if (!r.queued) fail(400, r.kept ? "Every scanned page has evidence or important passages, so none was read again." : "This document has no scanned pages.");
-  startOcr();
+  if (!r.queued && !r.tables) fail(400, r.kept ? "Every page to read again has evidence or important passages, so none was changed."
+    : ocr ? "This document has no scanned pages or tables to read again." : "This document has no tables to read again, and text recognition (OCR) is not installed on this server.");
+  if (r.queued) startOcr();
   res.json(r);
 });
 // The page panel's small page images (PDFs only). Rendered once, then cached; the browser keeps them a day.

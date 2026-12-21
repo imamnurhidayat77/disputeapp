@@ -34,22 +34,46 @@ export function tableLike(text: string) {
   return numbers >= 6 && numbers / lines.length >= 0.25;
 }
 
-export function pdfPages(file: string): Page[] {
-  const read = (layout: boolean) => {
-    const out = execFileSync("pdftotext", [...(layout ? ["-layout"] : []), "-enc", "UTF-8", file, "-"], { maxBuffer: 64 * 1024 * 1024 }).toString("utf8");
-    const parts = out.split("\f");
-    if (parts.length && parts[parts.length - 1].trim() === "") parts.pop();
-    return parts.map((t) => t.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trimEnd());
-  };
-  const plain = read(false);
-  // Tables: the layout mode keeps each label on the row of its amounts. Only for those pages: on ordinary text it
-  // would interleave columns and pad lines with spaces.
-  let layout: string[] | null = null;
-  if (plain.some(tableLike)) { try { layout = read(true); } catch { layout = null; } }
-  return plain.map((t, i) => {
-    const text = layout && layout.length === plain.length && tableLike(t) && layout[i].trim() ? layout[i] : t;
-    return { n: i + 1, label: `Page ${i + 1}`, text };
+/**
+ * The layout text really is a table: most amounts now sit on a row after their label, and no line runs far wider
+ * than a page (maps scatter house numbers across the sheet and come out as long runs of spaces).
+ */
+function rowsJoined(plain: string, layout: string) {
+  const lines = layout.split("\n");
+  if (!layout.trim() || lines.some((l) => l.length > 160)) return false;
+  const joined = lines.filter((l) => /[A-Za-z][^\n]*? {2,}[-$(]?\s*\d[\d,.]*%?/.test(l)).length;
+  const numbers = plain.split("\n").filter((l) => NUMBER_LINE.test(l)).length;
+  return joined >= 4 && joined >= numbers * 0.3;
+}
+
+/** The text of every page of a PDF; with layout, each row of a table stays on one line (pdftotext -layout). */
+export function pdfText(file: string, layout = false): string[] {
+  const out = execFileSync("pdftotext", [...(layout ? ["-layout"] : []), "-enc", "UTF-8", file, "-"], { maxBuffer: 64 * 1024 * 1024 }).toString("utf8");
+  const parts = out.split("\f");
+  if (parts.length && parts[parts.length - 1].trim() === "") parts.pop();
+  return parts.map((t) => t.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trimEnd());
+}
+
+/**
+ * Table pages take the layout text and are marked meta.layout = "table" (shown in a fixed-width font).
+ * Only those pages: on ordinary text the layout mode would interleave columns and pad lines with spaces.
+ */
+export function useTableLayout(pages: Page[], layout: string[] | null, skip: Set<number> = new Set()): number {
+  if (!layout || layout.length !== pages.length) return 0;
+  let n = 0;
+  pages.forEach((p, i) => {
+    if (skip.has(p.n) || p.meta?.ocr || p.meta?.layout === "table" || !tableLike(p.text) || !rowsJoined(p.text, layout[i])) return;
+    p.text = layout[i];
+    p.meta = { ...p.meta, layout: "table" };
+    n++;
   });
+  return n;
+}
+
+export function pdfPages(file: string): Page[] {
+  const pages: Page[] = pdfText(file).map((text, i) => ({ n: i + 1, label: `Page ${i + 1}`, text }));
+  if (pages.some((p) => tableLike(p.text))) { try { useTableLayout(pages, pdfText(file, true)); } catch { /* plain text stays */ } }
+  return pages;
 }
 
 /** Find the clause number governing a character offset on a page (scans back across earlier pages). */

@@ -48,7 +48,8 @@ export function blocksOf(pages: Page[], isPdf: boolean): Block[] {
 export const blockId = (b: Block) => `pg-${b.kind === "page" ? b.page.n : b.pages[0].n}`;
 
 /** The text as shown: soft line breaks of a PDF become spaces (same length, so offsets still match). */
-export const shownText = (p: Page, isPdf: boolean) => (isPdf ? flowText(p.text) : p.text);
+// Table pages (meta.layout "table") keep every line as laid out: each row holds a label and its amounts.
+export const shownText = (p: Page, isPdf: boolean) => (isPdf && p.meta?.layout !== "table" ? flowText(p.text) : p.text);
 
 /** Every place the query occurs, page by page (case-insensitive, at most 1000). */
 export function findHits(pages: Page[], isPdf: boolean, q: string): Hit[] {
@@ -254,7 +255,8 @@ export function PageText({ page, evidence, highlights = [], flow, hits = [], cur
 }) {
   // Split the text into segments at every boundary; the container's textContent stays exactly page.text long
   // (flowText only swaps soft line breaks for spaces, so every offset still matches the stored text).
-  const text = useMemo(() => (flow ? flowText(page.text) : page.text), [page, flow]);
+  const table = page.meta?.layout === "table";
+  const text = useMemo(() => (flow && !table ? flowText(page.text) : page.text), [page, flow, table]);
   const show = (s: number, e: number) => (page.meta?.part === "body" ? squeezeBlank(text.slice(s, e), s === 0) : text.slice(s, e));
   const parts = useMemo(() => {
     const cuts = new Set([0, page.text.length]);
@@ -270,7 +272,7 @@ export function PageText({ page, evidence, highlights = [], flow, hits = [], cur
       hit: hits.find((h) => h.start <= s && h.end >= pts[i + 1]) }));
   }, [page, evidence, highlights, hits]);
   return (
-    <div className="pagetext" data-page={page.n}>
+    <div className={table ? "pagetext table" : "pagetext"} data-page={page.n}>
       {parts.map((p) => {
         // Where an important passage starts, the panel's "show in document" lands here.
         const starts = p.hls.filter((h) => h.start === p.s).map((h) => h.id).join(" ") || undefined;

@@ -11,7 +11,7 @@ import path from "node:path";
 import "./pdftools.ts";
 import { all, get, run, J, audit } from "./db.ts";
 import { localPath } from "./storage.ts";
-import type { Page } from "./ingest.ts";
+import { tableLike, useTableLayout, type Page } from "./ingest.ts";
 import { uprightPgm } from "./rotate.ts";
 
 const exec = promisify(execFile);
@@ -187,18 +187,25 @@ export function resumeOcr() {
  * passages (their offsets point into the current text, and an approved claim or a pack may rely on them).
  * Evidence in the Trash counts too, so restoring it later still lands on the right words.
  */
-export function queueReadAgain(docId: number): { queued: number; kept: number } {
+/**
+ * Read again: scanned pages are queued for OCR (when OCR is installed) and table pages take their layout text
+ * (`layout`, from pdftotext -layout). Pages with evidence or important passages keep their text.
+ */
+export function queueReadAgain(docId: number, layout: string[] | null, ocr: boolean): { queued: number; tables: number; kept: number } {
   const d = get<{ pages: string }>("SELECT pages FROM documents WHERE id = ?", docId)!;
   const pages = J(d.pages, []) as Page[];
   const used = pagesInUse(docId);
   let queued = 0, kept = 0;
   for (const p of pages) {
     const ocrPage = p.meta?.ocr === "done" || p.meta?.ocr === "none", broken = !p.meta?.ocr && brokenText(p.text);
-    if (!ocrPage && !broken) continue;
+    if (!ocr || (!ocrPage && !broken)) continue;
     if (used.has(p.n)) { kept++; continue; }
     if (broken) queue(p, 0); else p.meta = { ...p.meta, ocr: "pending" };
     queued++;
   }
-  if (queued) run("UPDATE documents SET pages = ? WHERE id = ?", JSON.stringify(pages), docId);
-  return { queued, kept };
+  const tableCandidates = layout ? pages.filter((p) => !p.meta?.ocr && p.meta?.layout !== "table" && tableLike(p.text)) : [];
+  kept += tableCandidates.filter((p) => used.has(p.n)).length;
+  const tables = useTableLayout(pages, layout, used);
+  if (queued || tables) run("UPDATE documents SET pages = ? WHERE id = ?", JSON.stringify(pages), docId);
+  return { queued, tables, kept };
 }
