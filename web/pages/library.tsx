@@ -8,7 +8,7 @@ import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
 import { AREA_SEL, AreaPicker, DocPages, FindBar, PageRail, SelectionPopover, areaMarks, areaUrl, findHits, pageElement, useNarrow, type Region } from "./viewer";
-import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash, ScanText, Package, Mail, Chart, FileText } from "../icons";
+import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash, ScanText, Package, Mail, Chart, FileText, ChevronDown } from "../icons";
 
 const LEAD: Record<string, string> = {
   correspondence: "Emails, letters and messages between the parties. Email attachments are imported with their message.",
@@ -24,12 +24,27 @@ const ACCEPT: Record<string, string> = {
 // Attachments imported before titles became the bare file name carry " (attachment to: <subject>)".
 // The page shows the link to the email instead, so the suffix is hidden here; the stored title is not changed.
 const shortTitle = (d: { title: string; parent_id?: number | null }) => (d.parent_id ? d.title.replace(/ \(attachment to: [^]*\)$/, "") : d.title);
-/** Each attachment right after its email (when the email is in the list), so the two read as one item. */
-function withAttachmentsAfterEmails<T extends { id: number; parent_id?: number | null }>(rows: T[]): T[] {
+type Row = { id: number; parent_id?: number | null; from_zip?: number | null };
+/**
+ * The list as shown: each email, then (when `open(email)`) its attachments folded under it, with files unpacked
+ * from a zip under their zip. An attachment whose email is not in the list stands on its own.
+ */
+function foldAttachments<T extends Row>(rows: T[], open: (email: T, kids: T[]) => boolean): { d: T; depth: number; email?: T }[] {
   const ids = new Set(rows.map((r) => r.id));
-  const kids = (id: number) => rows.filter((r) => r.parent_id === id);
-  return rows.filter((r) => !r.parent_id || !ids.has(r.parent_id)).flatMap((r) => [r, ...kids(r.id)]);
+  const out: { d: T; depth: number; email?: T }[] = [];
+  for (const r of rows.filter((x) => !x.parent_id || !ids.has(x.parent_id))) {
+    out.push({ d: r, depth: 0 });
+    const kids = rows.filter((x) => x.parent_id === r.id);
+    if (!kids.length || !open(r, kids)) continue;
+    const kidIds = new Set(kids.map((k) => k.id));
+    for (const k of kids.filter((x) => !x.from_zip || !kidIds.has(x.from_zip))) {
+      out.push({ d: k, depth: 1, email: r });
+      for (const z of kids.filter((x) => x.from_zip === k.id)) out.push({ d: z, depth: 2, email: r });
+    }
+  }
+  return out;
 }
+const zipDoc = (d: { title: string }) => /\.zip$/i.test(d.title);
 
 /** "Name <a@b>, C <c@d>" → the first name (or address), "+N" for the rest; the full list is in the tooltip and for screen readers. */
 function People({ list }: { list?: string | null }) {
@@ -138,11 +153,13 @@ export function Library() {
   const [moreOpen, setMoreOpen] = useState(false);
   const extra = ["from", "to", "party", "status", "claim", "important"].filter((k) => f[k]).length;
   const missing = (docs || []).filter(missingDetails);
-  const rows = withAttachmentsAfterEmails(docs || []);
+  // Attachments fold under their email; they open by themselves when a search or filter found them, or one has evidence.
+  const [openEmails, setOpenEmails] = useState<Record<number, boolean>>({});
+  const shown = foldAttachments(docs || [], (e, kids) => openEmails[e.id] ?? (filtered || kids.some((k) => k.evidence_count > 0)));
+  const rows = shown.map((x) => x.d);
   // Point at an email or file of its own first; an attachment only when nothing else is left.
   // Only a document with text to select can become evidence; an email or a file of its own comes before an attachment.
   const noEvidence = rows.find((d) => d.has_text && !d.evidence_count && !d.parent_id) ?? rows.find((d) => d.has_text && !d.evidence_count);
-  const listed = new Set(rows.map((d) => d.id));
   return (
     <div className="pad">
       <PageHead icon={areaTile(lib!)} title={LIBS[lib]} lead={LEAD[lib]}>
@@ -184,20 +201,27 @@ export function Library() {
           {write ? <>Add files from your computer. Accepted: {ACCEPT[lib].replaceAll(",", ", ")}.</> : "Documents imported by your team will appear here."}
         </EmptyState>
       ) : (
-        <table className="tbl">
+        <table className="tbl doclist">
           <thead><tr><th>Document</th><th>Date</th><th>{lib === "correspondence" ? "From / to" : "Parties"}</th><th>Version</th><th>Review</th><th className="num">Evidence</th><th>Claims</th></tr></thead>
           <tbody>
-            {docs && rows.map((d) => { const nested = !!d.parent_id && listed.has(d.parent_id); return (
-              <tr key={d.id} className={`clickrow${nested ? " attrow" : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest("a")) nav(`/cases/${kase.id}/documents/${d.id}`); }}>
+            {docs && shown.map(({ d, depth, email }) => {
+              const nested = depth > 0, open = openEmails[d.id] ?? shown.some((x) => x.email?.id === d.id);
+              // An attachment repeats nothing its email already says: its date, sender and version show only when they differ.
+              const same = (k: "doc_date" | "sender" | "version_label") => !!email && (email as any)[k] === d[k];
+              return (
+              <tr key={d.id} className={`clickrow${nested ? ` attrow depth${depth}` : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest("a, button")) nav(`/cases/${kase.id}/documents/${d.id}`); }}>
                 <td>
                   {d.important ? <Star filled className="star inline-star" aria-label="Important" /> : null}
-                  {nested && <Paperclip size={14} className="attclip" aria-label="Attachment" />}
+                  {nested && <span className="attclip" aria-label={depth === 2 ? "File from the zip" : "Attachment"}>{depth === 2 ? <span className="zipline" /> : <Paperclip size={14} />}</span>}
                   <Link className="strong" to={`/cases/${kase.id}/documents/${d.id}`}>{shortTitle(d)}</Link>
-                  <div className="muted small">{d.parent_id && !nested ? <>Attached to {d.parent_title || "an email"} · </> : ""}<span className="kind">{label(d.kind)}</span>{d.attachment_count > 0 && <> · <Paperclip size={12} aria-hidden="true" /> {d.attachment_count} {d.attachment_count === 1 ? "attachment" : "attachments"}</>}{missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
+                  <div className="muted small">{d.parent_id && !nested ? <>Attached to {d.parent_title || "an email"} · </> : ""}<span className="kind">{zipDoc(d) ? "ZIP" : label(d.kind)}</span>
+                    {d.attachment_count > 0 && <> · <button type="button" className="link small att-toggle" aria-expanded={open} onClick={() => setOpenEmails({ ...openEmails, [d.id]: !open })}>
+                      <Paperclip size={12} aria-hidden="true" />{d.attachment_count} {d.attachment_count === 1 ? "attachment" : "attachments"}<ChevronDown size={12} className="chev" aria-hidden="true" /></button></>}
+                    {missingDetails(d) && <span className="missing-tag">Details missing</span>}</div>
                 </td>
-                <td className="nowrap">{fmtDate(d.doc_date) || <span className="muted">—</span>}</td>
-                <td className="small">{lib === "correspondence" ? <><People list={d.sender} />{!nested && <div className="muted"><People list={d.recipients} /></div>}{d.forwarded_by && <div className="muted fwd-by">Forwarded by {personName(d.forwarded_by)}</div>}</> : d.parties.join(", ") || <span className="muted">—</span>}</td>
-                <td className="small">{d.version_label}</td>
+                <td className="nowrap">{same("doc_date") ? null : fmtDate(d.doc_date) || <span className="muted">—</span>}</td>
+                <td className="small">{lib === "correspondence" ? <>{!same("sender") && !(nested && !d.sender) && <People list={d.sender} />}{!nested && <div className="muted"><People list={d.recipients} /></div>}{d.forwarded_by && <div className="muted fwd-by">Forwarded by {personName(d.forwarded_by)}</div>}</> : d.parties.join(", ") || <span className="muted">—</span>}</td>
+                <td className="small">{same("version_label") ? null : d.version_label}</td>
                 <td><span className={`badge ${d.review_status}`}>{label(d.review_status)}</span></td>
                 <td className="num">{d.evidence_count || <span className="muted">—</span>}</td>
                 <td className="small nowrap">{d.claim_refs ? String(d.claim_refs).split(",").join(", ") : <span className="muted">—</span>}</td>

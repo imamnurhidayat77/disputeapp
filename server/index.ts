@@ -368,7 +368,7 @@ app.get("/api/cases/:cid/documents", (req: Req, res) => {
   if (q.q) { where.push("(d.title LIKE ? OR d.pages LIKE ? OR d.subject LIKE ?)"); p.push(`%${q.q}%`, `%${q.q}%`, `%${q.q}%`); }
   if (q.claim) { where.push("d.id IN (SELECT e.document_id FROM evidence e JOIN evidence_links l ON l.evidence_id=e.id WHERE l.claim_id=? AND e.deleted_at IS NULL)"); p.push(q.claim); }
   if (q.latest !== "0") where.push("d.version_no = (SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group)");
-  const rows = all(`SELECT d.id, d.library, d.title, d.kind, d.version_no, d.version_label, d.version_group, d.parent_id, d.doc_date, d.parties, d.sender, d.recipients, d.subject, d.thread_id,
+  const rows = all(`SELECT d.id, d.library, d.title, d.kind, d.version_no, d.version_label, d.version_group, d.parent_id, d.from_zip, d.doc_date, d.parties, d.sender, d.recipients, d.subject, d.thread_id,
       CASE WHEN d.forwarded LIKE '{%' THEN json_extract(d.forwarded, '$.chain[0].from') END forwarded_by,
       d.important, d.review_status, d.created_at,
       (SELECT p.title FROM documents p WHERE p.id=d.parent_id AND p.deleted_at IS NULL) parent_title,

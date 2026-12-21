@@ -1565,3 +1565,17 @@ img.area-crop.sm { max-height: 112px; margin-bottom: .35rem; }
 figure.ev-area { margin: .5rem 0; }
 figure.ev-area figcaption { display: flex; align-items: flex-start; gap: .4rem; margin-top: .4rem; color: var(--muted); line-height: 1.45; }
 figure.ev-area .ocr-tag { margin: 0; flex: none; }
+
+/* Library list: attachments fold under their email; files from a zip sit one step further in, under their zip. */
+button.link.att-toggle { display: inline-flex; align-items: center; gap: .25rem; min-height: 24px; padding: 0 .1rem; color: var(--text); text-decoration: none; font-size: inherit; }
+button.link.att-toggle:hover { color: var(--heading); text-decoration: underline; }
+button.link.att-toggle .chev { transition: transform 160ms var(--ease-out); }
+button.link.att-toggle[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.tbl tr.attrow.depth2 > td:first-child { padding-left: 3.9rem; }
+.tbl tr.attrow.depth2 .attclip { left: 2.55rem; }
+.tbl tr.attrow .attclip { display: inline-flex; }
+@media (prefers-reduced-motion: reduce) { button.link.att-toggle .chev { transition: none; } }
+/* Long file names wrap here, so the list never pushes the page sideways. */
+.tbl.doclist td:first-child { white-space: normal; min-width: 14rem; }
+.tbl.doclist td:first-child a.strong { overflow-wrap: anywhere; }
+.zipline { display: block; width: 9px; height: 9px; margin-top: 1px; border-left: 1.5px solid var(--line-strong); border-bottom: 1.5px solid var(--line-strong); border-bottom-left-radius: 3px; }
