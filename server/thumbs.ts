@@ -19,12 +19,13 @@ const DPI = "24";
 
 // Several thumbnails are asked for at once while scrolling: render two at a time so the server stays responsive.
 let active = 0;
-const waiting: (() => void)[] = [];
-// A page being looked at (urgent) goes ahead of the thumbnails waiting in the page panel.
+const waiting: (() => void)[] = [], first: (() => void)[] = [];
+// A page being looked at (urgent) goes ahead of the thumbnails and background checks waiting; urgent pages are
+// served in the order they were asked for, so the page opened first is drawn first.
 async function slot<T>(fn: () => Promise<T>, urgent = false): Promise<T> {
-  if (active >= 2) await new Promise<void>((r) => (urgent ? waiting.unshift(r) : waiting.push(r)));
+  if (active >= 2) await new Promise<void>((r) => (urgent ? first : waiting).push(r));
   active++;
-  try { return await fn(); } finally { active--; waiting.shift()?.(); }
+  try { return await fn(); } finally { active--; (first.shift() ?? waiting.shift())?.(); }
 }
 
 // Areas are cut from a page drawn at 200 dpi: sharp in the pack and readable for OCR.
@@ -83,6 +84,19 @@ export async function pageTurn(docId: number, key: string, kind: string, n: numb
   }, urgent);
 }
 
+const warming = new Set<number>();
+/**
+ * Checks the orientation of every page of a PDF in the background, one page at a time (so a page someone opens
+ * still gets the other slot), when the document is opened: pages scrolled to later are then ready at once.
+ */
+export function warmTurns(docId: number, key: string, pages: number) {
+  if (warming.has(docId) || !ocrAvailable()) return;
+  warming.add(docId);
+  (async () => {
+    for (let n = 1; n <= pages; n++) await pageTurn(docId, key, "pdf", n);
+  })().catch((e) => console.error("page check failed", docId, e?.message)).finally(() => warming.delete(docId));
+}
+
 /** The small PNG of page n of a stored PDF, turned upright, rendered once. Null when the stored file is missing. */
 export async function thumbFile(docId: number, key: string, n: number): Promise<string | null> {
   const turn = await pageTurn(docId, key, "pdf", n);
@@ -109,6 +123,11 @@ export async function thumbFile(docId: number, key: string, n: number): Promise<
 export async function areaFile(docId: number, key: string, kind: string, n: number, r: Region): Promise<string | null> {
   const turn = r.turn || 0;
   const dir = path.join(DIR, String(docId)), id = [r.x, r.y, r.w, r.h].map((v) => Math.round(v * 10000)).join("-");
+  // The whole page is the page image someone is looking at: served as drawn, ahead of thumbnails.
+  if (r.x === 0 && r.y === 0 && r.w === 1 && r.h === 1) {
+    const file = await localPath(key);
+    return file ? slot(() => uprightPage(dir, file, kind, n, turn), true) : null;
+  }
   const out = path.join(dir, `area-${n}-${id}${turn ? `-t${turn}` : ""}.png`);
   if (fs.existsSync(out)) return out;
   const file = await localPath(key);

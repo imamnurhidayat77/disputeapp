@@ -428,29 +428,50 @@ function PageImage({ docId, n, alt, marks, picking, selected, onPick, text }: {
 }) {
   const [turn, setTurn] = useState<number | null>(null);
   const [words, setWords] = useState<Word[]>([]);
+  const [near, setNear] = useState(false);
+  // The page keeps its height while it loads (the shape of the last page seen in this document, then its own),
+  // so the pages below do not jump.
+  const [ratio, setRatio] = useState(() => shapes.get(docId) ?? 1 / 1.414);
+  const shape = (img: HTMLImageElement) => { if (img.naturalWidth) { const r = img.naturalWidth / img.naturalHeight; shapes.set(docId, r); setRatio(r); } };
   const holder = useRef<HTMLDivElement>(null);
   // Asked for only when the page comes near the screen: with every page shown as an image, the server reads
   // the orientation of the pages being looked at first.
+  // A page on screen is asked for at once; a page just above or below a little later, so that after a jump the
+  // pages being looked at are drawn before the ones passed on the way.
   useEffect(() => {
     const el = holder.current;
     if (!el) return;
-    const io = new IntersectionObserver((es) => {
-      if (!es.some((e) => e.isIntersecting)) return;
-      io.disconnect();
-      turnOf(docId, n).then(setTurn);
-      wordsOf(docId, n).then(setWords);
-    }, { rootMargin: "800px 0px" });
-    io.observe(el);
-    return () => io.disconnect();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () => { clearTimeout(timer); seen.disconnect(); near.disconnect(); turnOf(docId, n).then(setTurn); };
+    // Only a page on screen shows its thumbnail while it loads: fewer requests in flight ahead of the page image.
+    const seen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { setNear(true); load(); } });
+    const near = new IntersectionObserver((es) => {
+      const on = es.some((e) => e.isIntersecting);
+      clearTimeout(timer);
+      if (on) timer = setTimeout(load, 700);
+    }, { rootMargin: "1200px 0px" });
+    seen.observe(el); near.observe(el);
+    return () => { clearTimeout(timer); seen.disconnect(); near.disconnect(); };
   }, [docId, n]);
-  if (turn === null) return <div ref={holder} className="area-wrap loading" aria-busy="true" aria-label={`Loading ${alt}`} />;
+  // The words are asked for once the page image is on screen, so they never hold up the image itself.
+  const [shown, setShown] = useState(false);
+  useEffect(() => { if (shown) wordsOf(docId, n).then(setWords); }, [docId, n, shown]);
+  // The small upright thumbnail shows first, stretched to the page, until the full page image has loaded.
+  const thumb = fileUrl(`/documents/${docId}/thumbs/${n}?upright=1`);
+  if (turn === null) return <div ref={holder} className="area-wrap loading" style={{ aspectRatio: ratio }} aria-busy="true" aria-label={`Loading ${alt}`}>
+    {near && <img className="page-lqip" src={thumb} alt="" onLoad={(e) => shape(e.currentTarget)} />}
+  </div>;
   const here = (r: Region) => turnRegion(r, r.turn || 0, turn);
   return <AreaPicker src={areaUrl(docId, n, { x: 0, y: 0, w: 1, h: 1, ...(turn ? { turn } : {}) })} alt={alt} picking={picking}
+    ratio={ratio} backdrop={thumb} onShape={(img) => { shape(img); setShown(true); }}
     marks={marks.map((m) => ({ ...m, region: here(m.region) }))} selected={selected ? here(selected) : null}
     onPick={(r) => onPick(turn ? { ...r, turn } : r)}>
     {words.length > 0 && <TextLayer n={n} words={words} {...text} />}
   </AreaPicker>;
 }
+
+// The shape (width / height) of the last page image seen in each document.
+const shapes = new Map<number, number>();
 
 type Word = { x: number; y: number; w: number; h: number; t: string; s: number; e: number };
 // The words of each page shown as an image (read from the upright image), asked for once per page.
@@ -512,9 +533,12 @@ export const AREA_SEL = "area-sel";
  * A page image with its marked areas. While `picking`, a box dragged over it (or placed with the keyboard: Enter,
  * the arrow keys to move, Shift with the arrow keys to resize, Enter to choose) is passed to `onPick`.
  */
-export function AreaPicker({ src, alt, marks, picking, selected, onPick, children }: {
+export function AreaPicker({ src, alt, marks, picking, selected, onPick, children, ratio, backdrop, onShape }: {
   src: string; alt: string; marks: AreaMark[]; picking: boolean; selected?: Region | null; onPick: (r: Region) => void; children?: React.ReactNode;
+  /** While the image loads: the box keeps this shape and shows `backdrop` (a small copy) in it. */
+  ratio?: number; backdrop?: string; onShape?: (img: HTMLImageElement) => void;
 }) {
+  const [loaded, setLoaded] = useState(!backdrop);
   const box = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Region | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
@@ -563,11 +587,13 @@ export function AreaPicker({ src, alt, marks, picking, selected, onPick, childre
     });
   };
   return (
-    <div ref={box} className={`area-wrap ${picking ? "picking" : ""}`} tabIndex={picking ? 0 : undefined}
+    <div ref={box} className={`area-wrap ${picking ? "picking" : ""}`} style={!loaded && ratio ? { aspectRatio: ratio } : undefined} aria-busy={!loaded || undefined} tabIndex={picking ? 0 : undefined}
       role={picking ? "application" : undefined}
       aria-label={picking ? `${alt}. Drag to draw a box around an area, or press Enter to place one, the arrow keys to move it, Shift with the arrow keys to resize it, and Enter to choose it.` : undefined}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { start.current = null; setDraft(null); }} onKeyDown={key}>
-      <img src={src} alt={picking ? "" : alt} draggable={false} />
+      {backdrop && !loaded && <img className="page-lqip" src={backdrop} alt="" />}
+      <img src={src} alt={picking ? "" : alt} draggable={false} className={backdrop ? `page-full${loaded ? " in" : ""}` : undefined}
+        onLoad={(e) => { onShape?.(e.currentTarget); setLoaded(true); }} />
       {children}
       {marks.map((m) => (
         <span key={m.key} className={`area-box ${m.kind}`} style={pct(m.region)} id={m.ev ? `ev-${m.ev}` : undefined} data-hl={m.hl} tabIndex={-1} title={m.label}>
