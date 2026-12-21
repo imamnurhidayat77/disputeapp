@@ -2,7 +2,8 @@
 FROM node:22-bookworm-slim
 ARG LITESTREAM_VERSION=0.5.21
 ARG LITESTREAM_SHA256=c6bf22d41d4d33a1b7bdcab72babba74f412d20b3404ac4079dd32902c914cb6
-RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils ca-certificates curl \
+# tesseract reads scanned PDF pages (OCR); its "osd" data detects sideways and upside-down scans.
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd ca-certificates curl \
   && curl -fsSL -o /tmp/litestream.tgz "https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/litestream-${LITESTREAM_VERSION}-linux-x86_64.tar.gz" \
   && echo "${LITESTREAM_SHA256}  /tmp/litestream.tgz" | sha256sum -c - \
   && tar -xzf /tmp/litestream.tgz -C /usr/local/bin litestream \

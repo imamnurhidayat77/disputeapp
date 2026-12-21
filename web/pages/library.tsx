@@ -8,7 +8,7 @@ import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
 import { flowText } from "../flowText";
-import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip } from "../icons";
+import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, ScanText } from "../icons";
 
 const LEAD: Record<string, string> = {
   correspondence: "Emails, letters and messages between the parties. Email attachments are imported with their message.",
@@ -463,6 +463,13 @@ export function DocumentView() {
   const focusEv = Number(sp.get("ev") || 0);
   const { kase, reload: reloadCase } = useCase();
   const [doc, reload] = useLoad<any>(() => api(`/documents/${id}`), [id]);
+  // Scanned pages are read (OCR) in the background after import: check again until they are done.
+  const ocrPending = !!doc?.pages?.some((p: any) => p.meta?.ocr === "pending");
+  useEffect(() => {
+    if (!ocrPending) return;
+    const t = window.setInterval(reload, 8000);
+    return () => window.clearInterval(t);
+  }, [ocrPending, reload]);
   const [sel, setSel] = useState<Sel | null>(null);
   const [explanation, setExplanation] = useState("");
   const [clause, setClause] = useState("");
@@ -649,8 +656,13 @@ export function DocumentView() {
             {doc.pages.map((p: any) => (
               <div key={p.n} className="page">
                 <div className="pagehead"><span>{p.label}</span>{doc.kind === "pdf" && <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original <External size={12} /></a>}</div>
+                {p.meta?.ocr === "done" && <p className="ocr-note"><ScanText size={13} /> Text read from a scanned image (OCR). Check names, dates and amounts against the original.</p>}
                 {p.meta?.part === "body" && !p.text.trim()
                   ? <p className="pagetext muted">This email has no readable text. Use <a href={fileUrl(`/documents/${doc.id}/file`)} target="_blank" rel="noreferrer">Open original</a>.</p>
+                  : doc.kind === "pdf" && !p.text.trim()
+                  ? <p className="pagetext muted" role={p.meta?.ocr === "pending" ? "status" : undefined}>{p.meta?.ocr === "pending"
+                      ? "This page is a scanned image. Its text is being read (OCR); it appears here in a minute or two."
+                      : <>No text on this page: it is probably a scanned image{p.meta?.ocr === "none" ? " with no words the OCR could read" : ""}. Use <a href={fileUrl(`/documents/${doc.id}/file`) + `#page=${p.n}`} target="_blank" rel="noreferrer">Open this page in the original</a> to read it.</>}</p>
                   : <PageText page={p} flow={doc.kind === "pdf"} evidence={doc.evidence.filter((e: any) => e.location.page === p.n && e.location.end > e.location.start)} highlights={doc.highlights.filter((h: any) => h.page === p.n)} />}
               </div>
             ))}

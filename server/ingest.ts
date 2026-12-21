@@ -11,6 +11,7 @@ import MsgReaderModule from "@kenjiuno/msgreader";
 import { run, get, all, J, tx, audit } from "./db.ts";
 import { saveBlob, deleteBlob } from "./storage.ts";
 import { unzip, looksLikeZip, ZIP_LIMITS } from "./unzip.ts";
+import { markForOcr, startOcr } from "./ocr.ts";
 
 export type Page = { n: number; label: string; text: string; meta?: any };
 export type Library = "correspondence" | "contracts" | "legal" | "reports" | "financial";
@@ -331,7 +332,7 @@ async function prepareFile(name: string, buf: Buffer, mime: string, library: Lib
       const file = path.join(dir, "in.pdf");
       fs.writeFileSync(file, buf);
       let pages: Page[];
-      try { pages = pdfPages(file); } catch { throw new HttpError(400, `${name} is not a PDF that can be read. Save it again as PDF and try again.`); }
+      try { pages = markForOcr(pdfPages(file)); } catch { throw new HttpError(400, `${name} is not a PDF that can be read. Save it again as PDF and try again.`); }
       return { ...base, doc: { mime: "application/pdf", kind: "pdf", title: title || name, pages } };
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
@@ -422,6 +423,7 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
       };
       return ready.map((p) => write(p, c, attachTo?.id ?? null));
     });
+    startOcr();   // scanned pages are read in the background
     return { ids, skipped, unpacked: ready.flatMap((p) => p.unpacked ?? []) };
   } catch (e) {
     for (const k of stored) await deleteBlob(k).catch(() => {});

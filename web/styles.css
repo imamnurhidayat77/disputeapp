@@ -1407,3 +1407,6 @@ button.hl-jump:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; 
 .progress.busy span { animation: progress-pulse 1.4s ease-in-out infinite; }
 @keyframes progress-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .progress.busy span { animation: none; } }
+/* A page whose text came from OCR: say so above the text, quietly (it can misread names, dates and amounts). */
+.ocr-note { display: flex; align-items: center; gap: .4rem; margin: 0; padding: .5rem 1.25rem 0; font-size: .75rem; color: var(--muted); }
+.ocr-note svg { flex: none; }

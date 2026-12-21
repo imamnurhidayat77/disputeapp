@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, ingestFiles, tidyStoredEmailBodies, clauseAt, docPages, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
+import { resumeOcr, startOcr } from "./ocr.ts";
 import { runScenario } from "./finance.ts";
 import { documentDetails, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
@@ -844,7 +845,9 @@ app.post("/api/trash/:id/restore", (req: Req, res) => {
   if (!t) fail(404, "That item is no longer in the Trash.");
   if (t.kind === "case") { if (roleIn(t.case_id, req.user.id) !== "owner") fail(403, "Only a case owner can restore a case."); }
   else need(req, t.case_id, true);
-  res.json(restore(idOf(req), req.user.id));
+  const r = restore(idOf(req), req.user.id);
+  startOcr();   // a restored PDF may still have scanned pages waiting to be read
+  res.json(r);
 });
 // Delete forever is for case owners only: it removes stored files and cannot be undone.
 app.delete("/api/trash/:id", async (req: Req, res) => {
@@ -1125,6 +1128,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   // Log and keep serving on a stray promise rejection; crash (and let the supervisor restart) on anything worse.
   process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
   try { tx(tidyStoredEmailBodies); } catch (e) { console.error("tidying stored email bodies failed", e); }
+  try { tx(resumeOcr); } catch (e) { console.error("queueing OCR failed", e); }
   const port = Number(process.env.PORT || 3001);
   app.listen(port, () => console.log(`Dispute platform API on http://localhost:${port} (AI: ${aiEnabled() ? MODEL : "offline template"})`));
 }
