@@ -7,6 +7,7 @@ import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask, u
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { useAiOn, DocDetailsAi, CategoriesAi, LibraryDetailsAi, missingDetails } from "../assist";
 import { cat } from "./financial";
+import { flowText } from "../flowText";
 import { AREA_SEL, AreaPicker, DocPages, FindBar, PageRail, SelectionPopover, areaMarks, areaUrl, findHits, layerSpan, pageElement, useNarrow, type AiMark, type Region } from "./viewer";
 import { Star, X, External, Upload, ArrowLeft, Plus, Alert, Paperclip, Check, Sparkle, PenLine, Trash, ScanText, Package, Mail, Chart, FileText, ChevronDown } from "../icons";
 
@@ -1083,6 +1084,16 @@ function DocumentPage() {
   );
 }
 
+/** A quote with its lines as in the document. A long one starts short, so the next card stays in reach. */
+function Quote({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 420 || text.split("\n").length > 10;
+  return <>
+    <blockquote className={`quote${long && !open ? " short" : ""}`}>{flowText(text)}</blockquote>
+    {long && <button type="button" className="link small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show the whole quote"}</button>}
+  </>;
+}
+
 export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () => void; compact?: boolean }) {
   const { kase, reload: reloadCase } = useCase();
   const [adding, setAdding] = useState<LinkDraft[]>([]);
@@ -1102,7 +1113,7 @@ export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () =>
             <img className="area-crop" src={areaUrl(e.document_id, e.location.page, e.location.region)} alt={`${e.ref}: image cut from ${e.source?.title ?? "the document"}${e.source?.kind === "pdf" ? `, page ${e.location.page}` : ""}`} loading="lazy" />
             {e.location.ocr && <figcaption className="small"><span className="ocr-tag" title="Text read by machine from the image: check it against the image"><ScanText size={12} />OCR</span><span className="clamp3">{e.location.ocr}</span></figcaption>}
           </figure>
-        : <blockquote>{e.extract}</blockquote>)}
+        : <Quote text={e.extract} />)}
       {e.explanation && <div className="small shows">{e.explanation}</div>}
       {e.source?.newer_version_available && <div className="warn-text small"><Alert size={13} /> The source has a newer version. This item still cites {e.source.version_label || e.source.ref}.</div>}
       {e.links.length > 0 && <div className="links">
