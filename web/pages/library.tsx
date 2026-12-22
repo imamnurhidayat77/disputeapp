@@ -1,6 +1,6 @@
 import { areaTile } from "../areas";
 import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, PageSkeleton, SkeletonRows, SkeletonLines, Menu, Segmented, type MenuItem } from "../ui";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, apiUpload, fileUrl, money, LIBS, fmtDate, label } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, claimTask, useTrash } from "../shared";
@@ -1087,10 +1087,15 @@ function DocumentPage() {
 /** A quote with its lines as in the document. A long one starts short, so the next card stays in reach. */
 function Quote({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
-  const long = text.length > 420 || text.split("\n").length > 10;
+  const [long, setLong] = useState(false);
+  const box = useRef<HTMLQuoteElement>(null);
+  // Shortened only when it really is taller than about 11 lines at this width, so a quote that fits never fades out.
+  useLayoutEffect(() => { const el = box.current!; setLong(el.scrollHeight > parseFloat(getComputedStyle(el).fontSize) * 16); }, [text]);
+  // A word broken at the end of a line keeps its hyphen but not the gap ("concen-trate").
+  const shown = flowText(text).replace(/([a-z])-\s([a-z])/g, "$1-$2");
   return <>
-    <blockquote className={`quote${long && !open ? " short" : ""}`}>{flowText(text)}</blockquote>
-    {long && <button type="button" className="link small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show the whole quote"}</button>}
+    <blockquote ref={box} className={`quote${long && !open ? " short" : ""}`}>{shown}</blockquote>
+    {long && <button type="button" className="link small quote-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show the whole quote"}</button>}
   </>;
 }
 
