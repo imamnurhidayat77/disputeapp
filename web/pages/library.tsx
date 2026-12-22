@@ -1085,21 +1085,27 @@ function DocumentPage() {
 }
 
 /** A quote with its lines as in the document. A long one starts short, so the next card stays in reach. */
-function Quote({ text }: { text: string }) {
+function Quote({ text, lines = 9 }: { text: string; lines?: number }) {
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
   const box = useRef<HTMLQuoteElement>(null);
-  // Shortened only when it really is taller than about 11 lines at this width, so a quote that fits never fades out.
-  useLayoutEffect(() => { const el = box.current!; setLong(el.scrollHeight > parseFloat(getComputedStyle(el).fontSize) * 16); }, [text]);
+  // Shortened only when it really is taller at this width, so a quote that fits never fades out.
+  useLayoutEffect(() => { const el = box.current!; setLong(el.scrollHeight > parseFloat(getComputedStyle(el).fontSize) * 1.5 * (lines + 1.7)); }, [text, lines]);
   // A word broken at the end of a line keeps its hyphen but not the gap ("concen-trate").
-  const shown = flowText(text).replace(/([a-z])-\s([a-z])/g, "$1-$2");
+  const full = flowText(text).replace(/([a-z])-\s([a-z])/g, "$1-$2");
+  // The short form skips blank lines, so an email's header does not use up all of it.
+  const shown = open ? full : full.replace(/\n\s*\n/g, "\n");
   return <>
-    <blockquote ref={box} className={`quote${long && !open ? " short" : ""}`}>{shown}</blockquote>
+    <blockquote ref={box} className={`quote${long && !open ? " short" : ""}`} style={long && !open ? { maxHeight: `${lines * 1.5}em` } : undefined}>{shown}</blockquote>
     {long && <button type="button" className="link small quote-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show the whole quote"}</button>}
   </>;
 }
 
-export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () => void; compact?: boolean }) {
+export function EvidenceCard({ e, onChange, compact, row }: {
+  e: any; onChange: () => void; compact?: boolean;
+  /** One row of the evidence register: source, quote and claims side by side. */
+  row?: boolean;
+}) {
   const { kase, reload: reloadCase } = useCase();
   const [adding, setAdding] = useState<LinkDraft[]>([]);
   const { busy, err, run } = useAction();
@@ -1110,41 +1116,54 @@ export function EvidenceCard({ e, onChange, compact }: { e: any; onChange: () =>
   const ready = adding.filter((x) => x.claim_id);
   const trash = useTrash();
   const del = async () => { if (await trash(`/evidence/${e.id}`, `evidence ${e.ref}`, `${e.ref} and its links to claims leave the register and the claims. You can restore it from the Trash of this case.`)) { onChange(); reloadCase(); } };
+  const quote = (e.location.region && e.document_id
+    ? <figure className="ev-area">
+        <img className="area-crop" src={areaUrl(e.document_id, e.location.page, e.location.region)} alt={`${e.ref}: image cut from ${e.source?.title ?? "the document"}${e.source?.kind === "pdf" ? `, page ${e.location.page}` : ""}`} loading="lazy" />
+        {e.location.ocr && <figcaption className="small"><span className="ocr-tag" title="Text read by machine from the image: check it against the image"><ScanText size={12} />OCR</span><span className="clamp3">{e.location.ocr}</span></figcaption>}
+      </figure>
+    : <Quote text={e.extract} lines={row ? 5 : undefined} />);
+  const outdated = e.source?.newer_version_available && <div className="warn-text small"><Alert size={13} /> The source has a newer version. This item still cites {e.source.version_label || e.source.ref}.</div>;
+  const links = e.links.length > 0 && <div className="links">
+    {e.links.map((l: any) => (
+      <div key={l.id} className="lnk">
+        <Link to={`/cases/${kase.id}/claims/${l.claim_id}`} className="strong">{l.claim_ref}</Link>
+        {write ? <select aria-label={`Relation to ${l.claim_ref}`} className={`rel ${l.relation}`} value={l.relation} onChange={(x) => setRel(l.id, x.target.value)}><option value="supports">Supports</option><option value="contradicts">Contradicts</option><option value="context">Context</option></select> : <span className={`rel ${l.relation}`}>{label(l.relation)}</span>}
+        <span className="grow" />
+        {write && <button className="iconbtn sm" onClick={() => delLink(l)} title="Remove link" aria-label={`Remove link to ${l.claim_ref}`}><X size={14} /></button>}
+      </div>
+    )).flatMap((row: any, i: number) => {
+      // The link's note is shown only when it says something the explanation above does not.
+      const l = e.links[i], note = (l.point || "").trim();
+      return note && note !== (e.explanation || "").trim() ? [row, <div key={`n${l.id}`} className="lnk-note small">{note}</div>] : [row];
+    })}
+  </div>;
+  const linkForm = adding.length > 0 && (
+    <div className="addlinks">
+      <LinkEditor claims={kase.claims} links={adding} onChange={setAdding} />
+      <div className="row gap mt">
+        <button disabled={busy || !ready.length} onClick={() => run(async () => { for (const l of ready) await api(`/evidence/${e.id}/links`, { body: l }); setAdding([]); onChange(); })}>{busy ? "Saving…" : "Save links"}</button>
+        <button className="secondary" onClick={() => setAdding([])}>Cancel</button>
+      </div>
+    </div>
+  );
+  const addLink = write && !adding.length && kase.claims.length > 0 && <button className="link small addbtn" onClick={() => setAdding([{ claim_id: 0, point: "", relation: "supports" }])}><Plus size={13} />Link to a claim</button>;
+  if (row) return (
+    <li className="evrow" id={`card-ev-${e.id}`}>
+      <div className="evrow-src"><Citation e={e} />{e.kind !== "passage" && <span className="kind">{label(e.kind)}</span>}</div>
+      <div className="evrow-main">{e.explanation && <p className="evrow-shows">{e.explanation}</p>}{quote}{outdated}<ErrorBox msg={err} />{linkForm}</div>
+      {kase.claims.length > 0 && <div className="evrow-claims">{links || <span className="muted small">Not linked to a claim</span>}{addLink}</div>}
+      {write && <div className="evrow-menu"><Menu label={`Actions for ${e.ref}`} items={[{ label: "Delete", icon: <Trash size={15} />, danger: true, onSelect: del }]} /></div>}
+    </li>
+  );
   return (
     <div className="card ev" id={compact ? undefined : `card-ev-${e.id}`}>
       <div className="row between gap"><Citation e={e} /><span className="kind">{label(e.kind)}</span></div>
-      {!compact && (e.location.region && e.document_id
-        ? <figure className="ev-area">
-            <img className="area-crop" src={areaUrl(e.document_id, e.location.page, e.location.region)} alt={`${e.ref}: image cut from ${e.source?.title ?? "the document"}${e.source?.kind === "pdf" ? `, page ${e.location.page}` : ""}`} loading="lazy" />
-            {e.location.ocr && <figcaption className="small"><span className="ocr-tag" title="Text read by machine from the image: check it against the image"><ScanText size={12} />OCR</span><span className="clamp3">{e.location.ocr}</span></figcaption>}
-          </figure>
-        : <Quote text={e.extract} />)}
+      {!compact && quote}
       {e.explanation && <div className="small shows">{e.explanation}</div>}
-      {e.source?.newer_version_available && <div className="warn-text small"><Alert size={13} /> The source has a newer version. This item still cites {e.source.version_label || e.source.ref}.</div>}
-      {e.links.length > 0 && <div className="links">
-        {e.links.map((l: any) => (
-          <div key={l.id} className="lnk">
-            <Link to={`/cases/${kase.id}/claims/${l.claim_id}`} className="strong">{l.claim_ref}</Link>
-            {write ? <select aria-label={`Relation to ${l.claim_ref}`} className={`rel ${l.relation}`} value={l.relation} onChange={(x) => setRel(l.id, x.target.value)}><option value="supports">Supports</option><option value="contradicts">Contradicts</option><option value="context">Context</option></select> : <span className={`rel ${l.relation}`}>{label(l.relation)}</span>}
-            <span className="grow" />
-            {write && <button className="iconbtn sm" onClick={() => delLink(l)} title="Remove link" aria-label={`Remove link to ${l.claim_ref}`}><X size={14} /></button>}
-          </div>
-        )).flatMap((row: any, i: number) => {
-          // The link's note is shown only when it says something the explanation above does not.
-          const l = e.links[i], note = (l.point || "").trim();
-          return note && note !== (e.explanation || "").trim() ? [row, <div key={`n${l.id}`} className="lnk-note small">{note}</div>] : [row];
-        })}
-      </div>}
+      {outdated}
+      {links}
       <ErrorBox msg={err} />
-      {write && (adding.length ? (
-        <div className="addlinks">
-          <LinkEditor claims={kase.claims} links={adding} onChange={setAdding} />
-          <div className="row gap mt">
-            <button disabled={busy || !ready.length} onClick={() => run(async () => { for (const l of ready) await api(`/evidence/${e.id}/links`, { body: l }); setAdding([]); onChange(); })}>{busy ? "Saving…" : "Save links"}</button>
-            <button className="secondary" onClick={() => setAdding([])}>Cancel</button>
-          </div>
-        </div>
-      ) : <div className="row between ev-foot">{kase.claims.length > 0 ? <button className="link small addbtn" onClick={() => setAdding([{ claim_id: 0, point: "", relation: "supports" }])}><Plus size={13} />Link to a claim</button> : <span />}<button className="link small danger" aria-label={`Delete evidence ${e.ref}`} onClick={del}>Delete</button></div>)}
+      {write && (linkForm || <div className="row between ev-foot">{addLink || <span />}<button className="link small danger" aria-label={`Delete evidence ${e.ref}`} onClick={del}>Delete</button></div>)}
     </div>
   );
 }

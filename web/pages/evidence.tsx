@@ -58,10 +58,11 @@ export function EvidenceRegister() {
       </div>
       <ErrorBox msg={loadErr || ""} />
       {rows && (rows.length > 0 || filtered) && <div className="resultcount">{rows.length} {rows.length === 1 ? "item" : "items"}{filtered ? " match the filters" : ""}</div>}
-      {!rows && !loadErr && <SkeletonCards count={6} />}
-      <div className="evgrid">
-        {rows?.map((e) => <EvidenceCard key={e.id} e={e} onChange={reload} />)}
-      </div>
+      {!rows && !loadErr && <SkeletonCards count={3} className="sk-stack" />}
+      {!!rows?.length && <div className={`evlist${kase.claims.length ? "" : " noclaims"}`}>
+        <div className="evlist-head" aria-hidden="true"><span>Source</span><span>What it shows</span>{kase.claims.length > 0 && <span>Claims</span>}</div>
+        <ul>{rows.map((e) => <EvidenceCard key={e.id} e={e} onChange={reload} row />)}</ul>
+      </div>}
       {rows && !rows.length && (filtered
         ? <div className="empty">No evidence matches these filters. <button className="link" onClick={() => setF({})}>Clear filters</button></div>
         : <div className="empty"><b>No evidence yet.</b><div>Open a document in one of the <Link to={`/cases/${kase.id}/library/correspondence`}>libraries</Link> and select a passage, or extract a result from a <Link to={`/cases/${kase.id}/scenarios`}>financial report</Link>.</div></div>)}
