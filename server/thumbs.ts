@@ -278,7 +278,7 @@ export type PlacedWord = WordBox & { s: number; e: number };
  */
 export async function pageWords(docId: number, key: string, n: number, text: string, scanned: boolean): Promise<{ turn: number; words: PlacedWord[] }> {
   const turn = await pageTurn(docId, key, "pdf", n, true);
-  const dir = path.join(DIR, String(docId)), out = path.join(dir, `${n}-t${turn}.words2.json`);
+  const dir = path.join(DIR, String(docId)), out = path.join(dir, `${n}-t${turn}.words3.json`);
   const cached = () => (fs.existsSync(out) ? { turn, words: JSON.parse(fs.readFileSync(out, "utf8")) as PlacedWord[] } : null);
   const hit = cached();
   if (hit) return hit;
@@ -328,11 +328,11 @@ async function layerWords(dir: string, file: string, n: number, turn: number, te
   return words.filter((w) => w.s >= 0).length >= words.length * 0.6 ? words : null;
 }
 
-/** Words read by OCR (tesseract, TSV) from the upright page image. Call inside a slot. */
+/** Words read by OCR (tesseract, TSV) from the upright page image, thresholded as in ocr.ts so shaded tables are read too. Call inside a slot. */
 async function ocrWords(dir: string, file: string, n: number, turn: number): Promise<WordBox[]> {
   const img = await uprightPage(dir, file, "pdf", n, turn);
   const { w: W, h: H } = pngSize(fs.readFileSync(img));
-  const { stdout } = await exec("tesseract", [img, "-", "--psm", "4", "-l", "eng", "tsv"], { timeout: 180_000, maxBuffer: 32 * 1024 * 1024 });
+  const { stdout } = await exec("tesseract", [img, "-", "--psm", "4", "-l", "eng", "-c", "thresholding_method=2", "tsv"], { timeout: 180_000, maxBuffer: 32 * 1024 * 1024 });
   const words: WordBox[] = [];
   for (const line of stdout.split("\n").slice(1)) {
     const c = line.split("\t");
@@ -351,20 +351,30 @@ const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]
 /**
  * Ties each OCR word to the same word in the page's stored text (start and end offsets), in reading order, so a
  * search hit, a quote or a selection on the image maps to the text the evidence is saved from. A word that is not
- * found close ahead (misread, or not in the text) stays untied (s = -1).
+ * found close ahead is tied by its place when as many words as stored ones stand between two tied words (an "I" read
+ * as "|", a dash); otherwise it stays untied (s = -1).
  */
 export function alignWords(words: WordBox[], text: string): PlacedWord[] {
   const tokens = [...text.matchAll(/\S+/g)].map((m) => ({ s: m.index!, e: m.index! + m[0].length, k: norm(m[0]) }));
   let j = 0;
-  return words.map((w) => {
+  const at = words.map((w) => {
     const k = norm(w.t);
-    if (!k) return { ...w, s: -1, e: -1 };
+    if (!k) return -1;
     for (let i = j; i < Math.min(tokens.length, j + 40); i++) {
       const t = tokens[i];
-      if (t.k && (t.k === k || (k.length >= 4 && t.k.length >= 4 && (t.k.startsWith(k) || k.startsWith(t.k))))) { j = i + 1; return { ...w, s: t.s, e: t.e }; }
+      if (t.k && (t.k === k || (k.length >= 4 && t.k.length >= 4 && (t.k.startsWith(k) || k.startsWith(t.k))))) { j = i + 1; return i; }
     }
-    return { ...w, s: -1, e: -1 };
+    return -1;
   });
+  for (let i = 0; i < at.length; i++) {
+    if (at[i] >= 0) continue;
+    let end = i;
+    while (end < at.length && at[end] < 0) end++;
+    const from = i ? at[i - 1] + 1 : 0, to = end < at.length ? at[end] : tokens.length;
+    if (to - from === end - i) for (let k = i; k < end; k++) at[k] = from + k - i;
+    i = end;
+  }
+  return words.map((w, i) => (at[i] < 0 ? { ...w, s: -1, e: -1 } : { ...w, s: tokens[at[i]].s, e: tokens[at[i]].e }));
 }
 
 /** Text read (OCR) from an area: only a caption for the user to check, never the evidence itself. "" when none. */

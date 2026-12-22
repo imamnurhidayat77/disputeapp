@@ -566,12 +566,30 @@ type LayerProps = {
  * reader. Each word carries its place in the page text, so a selection here saves the same quote as on the text
  * page, and search matches, evidence and AI quotes are painted over the words on the image.
  */
+type Bar = { cls: string; x: number; y: number; r: number; b: number };
+/** One continuous bar per marked line: neighbouring words of the same kind join; a wide blank (a table column) stays open. */
+function markBars(words: Word[], kind: (w: Word) => string): Bar[] {
+  const bars: Bar[] = [];
+  let last: Bar | null = null;
+  for (const w of words) {
+    const cls = kind(w);
+    if (!cls) { last = null; continue; }
+    const mid = w.y + w.h / 2, gap = last ? w.x - last.r : 0;
+    if (last && last.cls === cls && mid > last.y && mid < last.b && gap > -0.01 && gap < 0.025) {
+      last.r = Math.max(last.r, w.x + w.w); last.y = Math.min(last.y, w.y); last.b = Math.max(last.b, w.y + w.h);
+    } else bars.push(last = { cls, x: w.x, y: w.y, r: w.x + w.w, b: w.y + w.h });
+  }
+  return bars;
+}
 function TextLayer({ n, words, hits, cur, evidence, highlights, ai }: LayerProps) {
   const first = new Set<string>();
   // The first word of a passage carries its id, so "show in document" and Next/Previous land on it.
   const once = (key: string) => (first.has(key) ? undefined : (first.add(key), true));
+  const touches = (w: Word, xs: Span[]) => w.s >= 0 && xs.some((a) => a.start < w.e && a.end > w.s);
+  const bars = useMemo(() => markBars(words, (w) => (touches(w, evidence) ? "ev" : touches(w, highlights) ? "imp" : touches(w, ai) ? "ai" : "")), [words, evidence, highlights, ai]);
   return (
     <div className="textlayer" data-page={n} data-layer="">
+      {bars.map((b, i) => <span key={`b${i}`} className={`tl-bar ${b.cls}`} aria-hidden="true" style={pct({ x: b.x, y: b.y, w: b.r - b.x, h: b.b - b.y })} />)}
       {words.map((w, i) => {
         const on = <T extends Span>(xs: T[]) => (w.s < 0 ? [] : xs.filter((a) => a.start < w.e && a.end > w.s));
         const hit = on(hits)[0], evs = on(evidence), hls = on(highlights), ais = on(ai);
