@@ -1,0 +1,29 @@
+# Runs on every pull request and on main: the same checks AGENTS.md asks for before a release.
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Full demo on scratch data
+        run: npm run seed && npm run demo:walkthrough
+        env:
+          DATA_DIR: /tmp/demo-data
+          AI_OFFLINE: "1"
