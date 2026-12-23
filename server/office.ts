@@ -3,6 +3,7 @@
 import type { Page } from "./ingest.ts";
 import { HttpError } from "./errors.ts";
 import { zipParts } from "./unzip.ts";
+import { wordNumbers, type NumberOf } from "./wordnumbers.ts";
 
 const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 const plain = (s: string) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (m, hex, dec, name) => {
@@ -12,32 +13,51 @@ const plain = (s: string) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (m,
 const attrOf = (tag: string, name: string) => { const m = tag.match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`)); return m ? plain(m[1]) : undefined; };
 const notRead = (name: string, what: string) => new HttpError(400, `${name} is not ${what} that can be read. If it has a password, remove it, or save the file as PDF and try again.`);
 
-/** The words of one Word part: paragraphs on their own lines, table rows on one line, deleted tracked changes left out. */
-function wordText(xml: string): string {
+/** The words of one Word part: paragraphs on their own lines behind their number, table rows on one line, deleted tracked changes left out. */
+function wordText(xml: string, numberOf: NumberOf): string {
   // A text box is stored twice (the second copy is for old programs), and moved text where it was and where it went.
   const once = xml.replace(/<mc:Fallback\b[\s\S]*?<\/mc:Fallback>/g, "").replace(/<w:moveFrom\b[\s\S]*?<\/w:moveFrom>/g, "");
   let out = "", cells = 0;
-  for (const m of once.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<(\/?w:(?:p|tab|br|cr|noBreakHyphen|tc))(?=[\s/>])[^>]*>/g)) {
-    if (m[1] !== undefined) out += plain(m[1]);
+  // The settings (pPr) of the paragraph being read; `gone` is one whose end was deleted, which has a number only if it still has words.
+  type Par = { style?: string; numId?: string; ilvl?: string; gone?: boolean };
+  let par = null as Par | null, gone = null as Par | null, old = false;
+  const number = (p: Par) => { const n = numberOf(p.style, p.numId, p.ilvl); if (n) out += `${n} `; };
+  for (const m of once.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<(\/?w:(?:p|tab|br|cr|noBreakHyphen|tc|pPr|pPrChange|pStyle|numId|ilvl|del))(?=[\s/>])[^>]*>/g)) {
+    if (m[2]?.endsWith("w:pPrChange")) old = m[2][0] !== "/";   // the settings before a tracked change
+    else if (old) continue;
+    else if (m[2] === "w:pPr") par = m[0].endsWith("/>") ? null : {};
+    else if (par) {
+      if (m[2] === "w:pStyle") par.style = attrOf(m[0], "w:val");
+      else if (m[2] === "w:numId") par.numId = attrOf(m[0], "w:val");
+      else if (m[2] === "w:ilvl") par.ilvl = attrOf(m[0], "w:val");
+      else if (m[2] === "w:del") par.gone = true;
+      else if (m[2] === "/w:pPr") { if (par.gone) gone = par; else number(par); par = null; }
+    }
+    else if (m[1] !== undefined) { if (gone) { number(gone); gone = null; } out += plain(m[1]); }
     else if (m[2] === "w:tab") out += "\t";
     else if (m[2] === "w:br" || m[2] === "w:cr") out += "\n";
     else if (m[2] === "w:noBreakHyphen") out += "-";
     else if (m[2] === "w:tc") cells++;
-    else if (m[2] === "/w:p") out += cells ? " " : "\n";
+    else if (m[2] === "/w:p") { gone = null; out += cells ? " " : "\n"; }
     else if (m[2] === "/w:tc") { cells--; out = `${out.trimEnd()} | `; }
   }
   return out;
 }
 
 export async function docxPages(name: string, buf: Buffer): Promise<Page[]> {
-  const parts = await zipParts(buf, /^word\/(document|footnotes|endnotes)\.xml$/).catch(() => null);
+  const parts = await zipParts(buf, /^word\/(document|footnotes|endnotes|styles|numbering)\.xml$/).catch(() => null);
   const body = parts?.get("word/document.xml");
   if (!body) throw notRead(name, "a Word document");
   // End of a table row: the last separator becomes the line break.
-  const text = (xml?: string) => wordText((xml ?? "").replace(/<\/w:tr>/g, "</w:tr><w:br/>")).replace(/ \| *\n/g, "\n").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  let numbered = false;
+  const text = (xml?: string) => {
+    const next = wordNumbers(parts!.get("word/numbering.xml"), parts!.get("word/styles.xml"));
+    return wordText((xml ?? "").replace(/<\/w:tr>/g, "</w:tr><w:br/>"), (...p) => { const n = next(...p); numbered ||= !!n; return n; }).replace(/ \| *\n/g, "\n").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  };
+  const main = text(body);
   const pages = [
-    // Word works out automatic clause numbers when it shows the file; they are not in its text.
-    { label: "Text (automatic numbering is not shown)", text: text(body) },
+    // Word works out automatic numbers when it shows the file, and so do we: the label says that they are not stored as text.
+    { label: numbered ? "Text (automatic numbers worked out from the file)" : "Text", text: main },
     { label: "Footnotes", text: text(parts!.get("word/footnotes.xml")) },
     { label: "Endnotes", text: text(parts!.get("word/endnotes.xml")) },
   ];

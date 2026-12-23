@@ -45,6 +45,6 @@ Development: `npm run dev:api` and `npm run dev:web` (Vite on :5173, proxying `/
 
 - Sign-in is email + password (scrypt hashes, httpOnly session cookie, 14-day sessions, sign-in rate limit, same-origin check on writes). There is no SSO, email invitations or self-service password reset yet: an administrator resets passwords.
 - Files are stored on local disk (or R2 on Cloudflare, see `deploy/cloudflare/README.md`) and data in SQLite. One server instance only: SQLite has a single writer.
-- Text is read from PDF (scanned pages with OCR), emails (.eml and Outlook .msg), Word (.docx), Excel (.xlsx), plain text and CSV, and from a .zip of them. Word's automatic clause numbers are not part of its text, so they are not shown. Older .doc and .xls files are kept with their email but not read. Financial scenarios calculate from CSV only.
+- Text is read from PDF (scanned pages with OCR), emails (.eml and Outlook .msg), Word (.docx), Excel (.xlsx), plain text and CSV, and from a .zip of them. Word's automatic clause numbers are worked out from the file's numbering rules (`server/wordnumbers.ts`), because they are not part of its text. Older .doc and .xls files are kept with their email but not read. Financial scenarios calculate from CSV only.
 - The financial engine sums categories with multipliers, deductions, adjustments and simple interest. Richer contract formulas would be added per dispute type.
 - The demo output in `demo/` was made with the offline template, without AI. A case owner can switch AI off for a case under Access & permissions.
