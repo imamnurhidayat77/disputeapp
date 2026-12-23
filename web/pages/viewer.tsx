@@ -2,6 +2,7 @@
 // as they come into view, runs of scanned or empty pages folded into one line, and the text itself.
 // Nothing here changes the stored text: every offset on screen still matches it, so selections, evidence
 // and important passages line up.
+import { readI } from "../../shared/readI";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, fileUrl } from "../api";
@@ -51,7 +52,7 @@ export const blockId = (b: Block) => `pg-${b.kind === "page" ? b.page.n : b.page
 
 /** The text as shown: soft line breaks of a PDF become spaces (same length, so offsets still match). */
 // Table pages (meta.layout "table") keep every line as laid out: each row holds a label and its amounts.
-export const shownText = (p: Page, isPdf: boolean) => (isPdf && p.meta?.layout !== "table" ? flowText(p.text) : p.text);
+export const shownText = (p: Page, isPdf: boolean) => readI(isPdf && p.meta?.layout !== "table" ? flowText(p.text) : p.text);
 
 /** Every place the query occurs, page by page (case-insensitive, at most 1000). */
 export function findHits(pages: Page[], isPdf: boolean, q: string): Hit[] {
@@ -328,7 +329,7 @@ export function PageText({ page, evidence, highlights = [], flow, hits = [], cur
   // Split the text into segments at every boundary; the container's textContent stays exactly page.text long
   // (flowText only swaps soft line breaks for spaces, so every offset still matches the stored text).
   const table = page.meta?.layout === "table";
-  const text = useMemo(() => (flow && !table ? flowText(page.text) : page.text), [page, flow, table]);
+  const text = useMemo(() => readI(flow && !table ? flowText(page.text) : page.text), [page, flow, table]);
   const show = (s: number, e: number) => (page.meta?.part === "body" ? squeezeBlank(text.slice(s, e), s === 0) : text.slice(s, e));
   const parts = useMemo(() => {
     const cuts = new Set([0, page.text.length]);
