@@ -1,4 +1,4 @@
-// Trash: deleting a case, document, evidence item, claim or scenario sets deleted_at and records a trash row, so it can be
+// Trash: deleting a case, document, evidence item, claim, scenario, note or chronology event sets deleted_at and records a trash row, so it can be
 // restored. Anything an approved claim version or an issued dispute pack relies on cannot be deleted: the record they
 // cite must stay intact (corrections go through a new version instead).
 import { all, get, run, tx, audit, J } from "./db.ts";
@@ -6,7 +6,7 @@ import { fail } from "./errors.ts";
 import { deleteBlob } from "./storage.ts";
 import { dropThumbs } from "./thumbs.ts";
 
-export type TrashKind = "case" | "document" | "evidence" | "claim" | "scenario";
+export type TrashKind = "case" | "document" | "evidence" | "claim" | "scenario" | "note" | "event";
 const inList = (ids: number[]) => ids.map(() => "?").join(",") || "NULL";
 
 /** What approved claim versions and issued packs of a case rely on: id -> the first thing that uses it, for the refusal message. */
@@ -93,6 +93,13 @@ export function trashScenario(caseId: number, id: number, userId: number) {
   return { evidence: ev.length };
 }
 
+/** Notes and chronology events: nothing else points at them for good, so they can always go to the Trash. */
+export function trashSimple(kind: "note" | "event", caseId: number, id: number, userId: number) {
+  const table = `${kind}s`, x = get(`SELECT title FROM ${table} WHERE id=? AND case_id=? AND deleted_at IS NULL`, id, caseId);
+  if (!x) fail(404, "Not found");
+  tx(() => { markDeleted(table, [id]); record(caseId, kind, id, x.title, { [table]: [id] }, userId); });
+}
+
 export function trashCase(caseId: number, userId: number) {
   const k = get("SELECT id, title FROM cases WHERE id=? AND deleted_at IS NULL", caseId);
   if (!k) fail(404, "Case not found.");
@@ -120,7 +127,7 @@ export function restore(trashId: number, userId: number) {
   }
   tx(() => {
     const undo = (table: string, ids: number[] = []) => ids.length && run(`UPDATE ${table} SET deleted_at=NULL WHERE id IN (${inList(ids)})`, ...ids);
-    undo("cases", x.cases); undo("documents", x.documents); undo("evidence", x.evidence); undo("claims", x.claims); undo("scenarios", x.scenarios);
+    undo("cases", x.cases); undo("documents", x.documents); undo("evidence", x.evidence); undo("claims", x.claims); undo("scenarios", x.scenarios); undo("notes", x.notes); undo("events", x.events);
     run("DELETE FROM trash WHERE id=?", trashId);
     audit(t.case_id, userId, `${t.kind}.restore`, { id: t.item_id, label: t.label });
   });
@@ -143,6 +150,9 @@ export async function purge(trashId: number, userId: number) {
     // Important passages and the AI's event list quote the document text, so they go with it.
     if (docIds.length) run(`DELETE FROM highlights WHERE document_id IN (${inList(docIds)})`, ...docIds);
     if (docIds.length) run(`DELETE FROM event_reads WHERE document_id IN (${inList(docIds)})`, ...docIds);
+    // A note's text and an event's quote are nowhere else: deleting them forever removes the row.
+    if (t.kind === "note") run("DELETE FROM notes WHERE id=?", t.item_id);
+    if (t.kind === "event") run("DELETE FROM events WHERE id=?", t.item_id);
     run("DELETE FROM trash WHERE id=?", trashId);
     audit(t.case_id, userId, `${t.kind}.purge`, { id: t.item_id, label: t.label, files: docs.filter((d) => d.file_path).length });
   });

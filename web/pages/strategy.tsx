@@ -1,9 +1,9 @@
 import { areaTile } from "../areas";
-import { useConfirm, SkeletonLines, SkeletonCards } from "../ui";
+import { SkeletonLines, SkeletonCards } from "../ui";
 import React, { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, fmtDateTime } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, useTrash, useUnsaved } from "../shared";
 import { useAiOn, NotesAi } from "../assist";
 import { Plus, ArrowLeft } from "../icons";
 
@@ -12,7 +12,7 @@ const TYPES: Record<string, string> = { argument: "Argument", counterargument: "
 const blank = { title: "", body: "", note_type: "argument", status: "working", whole_dispute: false, claim_ids: [] as number[], evidence_ids: [] as number[] };
 
 export function Strategy() {
-  const confirm = useConfirm();
+  const trash = useTrash();
   const { kase, reload: reloadCase } = useCase();
   const [f, setF] = useState({ status: "", claim: "" });
   const qs = new URLSearchParams(Object.fromEntries(Object.entries(f).filter(([, v]) => v))).toString();
@@ -52,7 +52,7 @@ export function Strategy() {
                 {Object.entries(STATUS).filter(([k]) => k !== n.status).map(([k, v]) => (
                   <button key={k} className="link" onClick={() => setStatus(n, k)}>{k === "working" ? "Move back to working" : `Mark ${v.toLowerCase()}`}</button>
                 ))}
-                <button className="link danger push" onClick={async () => { if (await confirm({ title: "Delete this note?", body: `"${n.title}" and all its versions will be deleted. This cannot be undone.`, confirmLabel: "Delete note", tone: "danger" })) run(async () => { await api(`/notes/${n.id}`, { method: "DELETE" }); reload(); reloadCase(); }); }}>Delete</button>
+                <button className="link danger push" onClick={async () => { if (await trash(`/notes/${n.id}`, "this note", `“${n.title}” is no longer used for drafting. You can restore it from the Trash of this case.`)) { reload(); reloadCase(); } }}>Delete</button>
               </div>
             )}
           </div>
@@ -89,13 +89,15 @@ export function NotePage() {
 function NoteForm({ note, evidence, onDone }: { note: any; evidence: any[]; onDone: (changed: boolean) => void }) {
   const { kase } = useCase();
   const [n, setN] = useState(note);
+  const [start] = useState(n);   // every edit makes a new object
+  const saved = useUnsaved(n !== start);
   const { busy, err, run } = useAction();
   const toggle = (k: "claim_ids" | "evidence_ids", id: number) => setN({ ...n, [k]: n[k].includes(id) ? n[k].filter((x: number) => x !== id) : [...n[k], id] });
   return (
     <form className="card formcard" onSubmit={async (e) => {
       e.preventDefault();
       const body = { title: n.title, body: n.body, note_type: n.note_type, status: n.status, whole_dispute: !!n.whole_dispute, claim_ids: n.claim_ids, evidence_ids: n.evidence_ids };
-      if (await run(() => (n.id ? api(`/notes/${n.id}`, { method: "PATCH", body }) : api(`/cases/${kase.id}/notes`, { body })))) onDone(true);
+      if (await run(() => (n.id ? api(`/notes/${n.id}`, { method: "PATCH", body: { ...body, seen: note.version_no } }) : api(`/cases/${kase.id}/notes`, { body })))) { saved(); onDone(true); }
     }}>
       <ErrorBox msg={err} />
       <label className="block">Title<input required autoFocus value={n.title} onChange={(e) => setN({ ...n, title: e.target.value })} /></label>

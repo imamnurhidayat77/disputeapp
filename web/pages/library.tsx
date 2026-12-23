@@ -1,6 +1,6 @@
 import { readI } from "../../shared/readI";
 import { areaTile } from "../areas";
-import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, PageSkeleton, SkeletonRows, SkeletonLines, Menu, Segmented, type MenuItem } from "../ui";
+import { EmptyState, Field, Textarea, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, PageSkeleton, SkeletonRows, SkeletonLines, Menu, Segmented, type MenuItem } from "../ui";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, apiUpload, fileUrl, money, LIBS, fmtDate, label } from "../api";
@@ -17,10 +17,10 @@ const LEAD: Record<string, string> = {
   contracts: "Agreements, schedules and amendments. Import an amendment as a new version of the original.",
   legal: "Legislation, regulations, decisions, rules and guidance.",
   reports: "Expert and site reports, meeting records and photos.",
-  financial: "Invoices, statements and spreadsheets of amounts (CSV). The rows of a CSV file are what Financial scenarios add up.",
+  financial: "Invoices, statements and spreadsheets of amounts. Financial scenarios add up the rows of a CSV file, so save an Excel ledger as CSV to calculate with it.",
 };
 const ACCEPT: Record<string, string> = {
-  correspondence: ".eml,.msg,.pdf,.txt,.zip", contracts: ".pdf,.txt,.zip", legal: ".pdf,.txt,.zip", reports: ".pdf,.txt,.png,.jpg,.jpeg,.zip", financial: ".csv,.pdf,.txt,.zip",
+  correspondence: ".eml,.msg,.pdf,.docx,.txt,.zip", contracts: ".pdf,.docx,.txt,.zip", legal: ".pdf,.docx,.txt,.zip", reports: ".pdf,.docx,.xlsx,.txt,.png,.jpg,.jpeg,.zip", financial: ".csv,.xlsx,.pdf,.docx,.txt,.zip",
 };
 
 // Attachments imported before titles became the bare file name carry " (attachment to: <subject>)".
@@ -138,10 +138,12 @@ export function Library() {
   const [overLib, dragOnLib] = useDragOver();
   // ?import=1 (from the case overview) opens the import dialog straight away.
   useEffect(() => { if (url.get("import") === "1") { setImporting(true); setUrl({}, { replace: true }); } }, [url]);
-  const qs = new URLSearchParams({ library: lib, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }).toString();
+  // "All libraries" searches the whole case; the rows then say which library each document is in.
+  const where: Record<string, string> = f.all ? {} : { library: lib };
+  const qs = new URLSearchParams({ ...where, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }).toString();
   const [docs, reload, loadErr] = useLoad<any[]>(() => api(`/cases/${kase.id}/documents?${qs}`), [kase.id, qs, version]);
   // A date filter drops documents that have no date: count them so the page can say so.
-  const undatedQs = new URLSearchParams({ library: lib, nodate: "1", ...Object.fromEntries(Object.entries(f).filter(([k, v]) => v && k !== "from" && k !== "to")) }).toString();
+  const undatedQs = new URLSearchParams({ ...where, nodate: "1", ...Object.fromEntries(Object.entries(f).filter(([k, v]) => v && k !== "from" && k !== "to")) }).toString();
   const [undated] = useLoad<any[]>(() => (f.from || f.to ? api(`/cases/${kase.id}/documents?${undatedQs}`) : Promise.resolve([])), [kase.id, undatedQs, !!(f.from || f.to)]);
   const hiddenUndated = f.from || f.to ? undated?.length || 0 : 0;
   const nav = useNavigate();
@@ -169,7 +171,8 @@ export function Library() {
       </PageHead>
       {importing && <ImportForm lib={lib} docs={docs || []} initial={dropped} onClose={() => { setImporting(false); setDropped([]); }} onDone={() => { reload(); reloadCase(); }} />}
       <div className="filters">
-        <SearchInput className="grow" placeholder="Search title and text" label="Search documents" value={f.q || ""} onChange={(q) => setF({ ...f, q })} />
+        <SearchInput className="grow" placeholder="Search title and text" label="Search documents" value={f.q || ""} onChange={(q) => setF({ ...f, q, all: q ? f.all : "" })} />
+        {f.q && <label className="inl chkbox"><input type="checkbox" checked={f.all === "1"} onChange={set("all")} /> All libraries</label>}
         <button type="button" className="secondary" aria-expanded={moreOpen || extra > 0} onClick={() => setMoreOpen(!moreOpen)}>More filters{extra > 0 && <span className="count-pill">{extra}</span>}</button>
         {write && ai && missing.length > 0 && <button type="button" className="secondary" onClick={() => setAiFill(true)}>Fill in missing details with AI</button>}
         {filtered && <button className="link" onClick={() => setF({})}>Clear filters</button>}
@@ -265,10 +268,10 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
   return (
     <>
     <Modal size="lg" title={`Import into ${LIBS[lib]}`} busy={!!busy} onClose={onClose}
-      description={<>Accepted: {ACCEPT[lib].replaceAll(",", ", ")}. A .zip is opened and each file in it is imported.{lib === "financial" && " CSV columns: date, reference, description, category, amount."} Up to 50 MB per file.</>}
+      description={<>Accepted: {ACCEPT[lib].replaceAll(",", ", ")}. A .zip is opened and each file in it is imported.{lib === "financial" && " CSV files need the columns date and amount (or debit and credit); reference, description and category are optional. Dates are read day first."} Up to 50 MB per file.</>}
       onSubmit={async (e) => {
         const form = new FormData(e.currentTarget); form.append("library", lib);
-        let r: ImportResult = { ids: [], skipped: [] };
+        let r: ImportResult = { ids: [], skipped: [], ledgers: [] };
         const ok = await run(async () => {
           r = await imp.send(kase.id, files.map((f) => ({ f })), form, (left) => { setFiles(left.map((x) => x.f)); onDone(); });
         });
@@ -428,7 +431,7 @@ function ZipPasswordModal({ msg, wrong, onAnswer }: { msg: string; wrong: boolea
 export function guessLibrary(f: File): string {
   const n = f.name.toLowerCase(), ext = n.split(".").pop() || "";
   if (ext === "eml" || ext === "msg") return "correspondence";
-  if (ext === "csv") return "financial";
+  if (ext === "csv" || ext === "xlsx") return "financial";
   if (["png", "jpg", "jpeg"].includes(ext)) return "reports";
   if (/contract|agreement|schedule|amend|deed|subcontract|terms/.test(n)) return "contracts";
   if (/invoice|statement|ledger|payment|receipt|claim_?\d/.test(n)) return "financial";
@@ -444,7 +447,7 @@ function useDragOver() {
 }
 
 // Kept in step with IMPORTABLE in server/index.ts and the upload limit there.
-export const OK_EXT = /\.(eml|msg|pdf|txt|csv|png|jpe?g|zip)$/i;
+export const OK_EXT = /\.(eml|msg|pdf|docx|xlsx|txt|csv|png|jpe?g|zip)$/i;
 const MAX_MB = 50;
 const extRe = (accept: string) => new RegExp(`(${accept.split(",").map((e) => "\\" + e).join("|")})$`, "i");
 /** Why a file cannot be imported, in words for the user, or null when it can. */
@@ -454,13 +457,14 @@ function fileProblem(f: File, lib?: string): string | null {
   if (f.size > MAX_MB * 1024 * 1024) return `Larger than ${MAX_MB} MB. Split it or save a smaller copy.`;
   return null;
 }
-type ImportResult = { ids: number[]; skipped: { name: string; reason: string }[] };
-/** What an import did, in one sentence: what came in, and any email left out because the case already has it. */
+type ImportResult = { ids: number[]; skipped: { name: string; reason: string }[]; ledgers: { name: string; rows: number; total: number }[] };
+/** What an import did, in one sentence: what came in, and any file left out because the case already has it. */
 function importNote(r: ImportResult) {
   const docs = (n: number) => `${n} ${n === 1 ? "document" : "documents"}`;
   const left = r.skipped.map((x) => `${x.name} is ${x.reason}`).join("; ");
   if (!r.ids.length) return `Nothing new imported: ${left}.`;
-  return `Imported ${docs(r.ids.length)}.${left ? ` Skipped: ${left}.` : ""}`;
+  const rows = r.ledgers.map((x) => ` ${x.name}: ${x.rows} ${x.rows === 1 ? "row" : "rows"} adding up to ${money(x.total)}; check this against your file.`).join("");
+  return `Imported ${docs(r.ids.length)}.${rows}${left ? ` Skipped: ${left}.` : ""}`;
 }
 const plural = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 // The proxy in front of the server refuses a request over 100 MB, so an import goes up in batches under this.
@@ -489,7 +493,7 @@ function useImport() {
   const send = async <T extends { f: File; lib?: string }>(caseId: number, items: T[], fields: FormData, onPartial: (left: T[]) => void): Promise<ImportResult> => {
     const groups = batchFiles(items);
     const total = items.reduce((n, x) => n + x.f.size, 0) || 1;
-    const out: ImportResult = { ids: [], skipped: [] };
+    const out: ImportResult = { ids: [], skipped: [], ledgers: [] };
     let done = 0;
     try {
       for (const [i, g] of groups.entries()) {
@@ -501,7 +505,7 @@ function useImport() {
         show(0);
         try {
           const r = await zip.send((pw) => { if (pw !== undefined) fd.set("password", pw); show(0); return apiUpload<ImportResult>(`/cases/${caseId}/documents`, fd, show); });
-          out.ids.push(...r.ids); out.skipped.push(...r.skipped);
+          out.ids.push(...r.ids); out.skipped.push(...r.skipped); out.ledgers.push(...r.ledgers);
         } catch (e: any) {
           if (!i) throw e;
           onPartial(groups.slice(i).flat());
@@ -546,7 +550,7 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
   const bad = files.filter((x) => fileProblem(x.f));
   const pick = (list: FileList | null) => setFiles([...(list || [])].map((f) => ({ f, lib: guessLibrary(f) })));
   const submit = async () => {
-    let r: ImportResult = { ids: [], skipped: [] };
+    let r: ImportResult = { ids: [], skipped: [], ledgers: [] };
     if (!(await run(async () => { r = await imp.send(kase.id, files, new FormData(), (left) => { setFiles(left); onDone(); }); }))) return;
     const ids = r.ids;
     toast(importNote(r));
@@ -570,7 +574,7 @@ export function AddDocuments({ onClose, onDone, initial }: { onClose: () => void
         <Upload size={20} />
         <span className="dz-main">{files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} selected` : "Choose files or drop them here"}</span>
         <span className="dz-sub">{files.length ? "Click to choose again" : "Any mix of files at once."}</span>
-        <input type="file" multiple accept=".eml,.msg,.pdf,.txt,.csv,.png,.jpg,.jpeg,.zip" onChange={(e) => pick(e.target.files)} />
+        <input type="file" multiple accept=".eml,.msg,.pdf,.docx,.xlsx,.txt,.csv,.png,.jpg,.jpeg,.zip" onChange={(e) => pick(e.target.files)} />
       </label>
       {files.length > 0 && <ul className="droplist">
         {files.map((x, i) => (
@@ -659,6 +663,10 @@ function DocumentPage() {
   const confirm = useConfirm();
   const toast = useToast();
   // Read again: scanned pages (OCR) and tables (each row on one line); pages with evidence or important passages keep their text.
+  const readText = async () => {
+    try { await api(`/documents/${doc.id}/ocr-again`, { method: "POST", body: {} }); toast("The text of this file can now be searched and quoted."); reload(); }
+    catch (e: any) { toast(e.message, "bad"); }
+  };
   const ocrAgain = async () => {
     const ok = await confirm({
       title: "Read this document again?",
@@ -744,10 +752,14 @@ function DocumentPage() {
   const [summary, setSummary] = useState<{ busy?: boolean; points?: any[]; err?: string } | null>(null);
   // Passages the AI found for a claim; with the summary's quotes they are marked on the pages while shown.
   const [found, setFound] = useState<any[]>([]);
+  // ?page=3&at=120-240 (an answer's source, a chronology event): open at that page with the quoted words marked.
+  const at = sp.get("at")?.match(/^(\d+)-(\d+)$/), atPage = Number(sp.get("page")) || 0;
   const aiMarks = useMemo<AiMark[]>(() => [
     ...(summary?.points ?? []).map((p, i) => ({ page: p.page, start: p.start, end: p.end, k: `s${i}` })),
     ...found.map((p, i) => ({ page: p.page, start: p.start, end: p.end, k: `p${i}` })),
-  ], [summary, found]);
+    ...(at && atPage ? [{ page: atPage, start: Number(at[1]), end: Number(at[2]), k: "src" }] : []),
+  ], [summary, found, sp]);
+  useEffect(() => { if (doc && atPage && !focusEv) goTo(atPage, at ? '[data-ai~="src"]' : undefined); }, [doc?.id, atPage, sp.get("at")]); // eslint-disable-line react-hooks/exhaustive-deps
   const narrow = useNarrow();
   const summarise = async () => {
     setSummary({ busy: true });
@@ -922,6 +934,7 @@ function DocumentPage() {
     ...(ai && doc.kind === "csv" && doc.transactions.length > 0 ? [{ label: "Sort the rows with AI", icon: <Sparkle size={15} />, onSelect: () => setAiOpen("rows") }] : []),
     ...(write ? [
       { label: doc.important ? "Remove the star" : "Star this document", icon: <Star size={15} filled={!!doc.important} />, onSelect: () => patch({ important: !doc.important }) },
+      ...(doc.original_only ? [{ label: "Read the text of this file", icon: <ScanText size={15} />, onSelect: readText }] : []),
       ...(isPdf && !ocrPending ? [{ label: "Read again", icon: <ScanText size={15} />, onSelect: ocrAgain }] : []),
       ...(!(doc.parent && /\.zip$/i.test(doc.title)) ? [{ label: "Show in library", icon: <FileText size={15} />, onSelect: () => setShowIn(true) }] : []),
       doc.review_status === "in_review"
@@ -1116,13 +1129,16 @@ export function EvidenceCard({ e, onChange, compact, row }: {
   const setRel = (id: number, relation: string) => run(async () => { await api(`/links/${id}`, { method: "PATCH", body: { relation } }); onChange(); });
   const ready = adding.filter((x) => x.claim_id);
   const trash = useTrash();
+  const [editing, setEditing] = useState(false);
+  const editor = editing && <EvidenceEdit e={e} onClose={() => setEditing(false)} onDone={() => { setEditing(false); onChange(); reloadCase(); }} />;
   const del = async () => { if (await trash(`/evidence/${e.id}`, `evidence ${e.ref}`, `${e.ref} and its links to claims leave the register and the claims. You can restore it from the Trash of this case.`)) { onChange(); reloadCase(); } };
   const quote = (e.location.region && e.document_id
     ? <figure className="ev-area">
         <img className="area-crop" src={areaUrl(e.document_id, e.location.page, e.location.region)} alt={`${e.ref}: image cut from ${e.source?.title ?? "the document"}${e.source?.kind === "pdf" ? `, page ${e.location.page}` : ""}`} loading="lazy" />
-        {e.location.ocr && <figcaption className="small"><span className="ocr-tag" title="Text read by machine from the image: check it against the image"><ScanText size={12} />OCR</span><span className="clamp3">{e.location.ocr}</span></figcaption>}
+        {e.location.ocr && <figcaption className="small"><span className="ocr-tag" title={e.extract_fix != null ? "Text read by machine from the image and corrected by hand" : "Text read by machine from the image: check it against the image"}><ScanText size={12} />{e.extract_fix != null ? "OCR, corrected" : "OCR"}</span><span className="clamp3">{e.location.ocr}</span></figcaption>}
       </figure>
-    : <Quote text={e.extract} lines={row ? 5 : undefined} />);
+    : <><Quote text={e.extract} lines={row ? 5 : undefined} />
+        {e.extract_fix != null && <details className="small"><summary>Corrected by hand. Show what the machine read</summary><blockquote className="quote">{readI(e.ocr_original)}</blockquote></details>}</>);
   const outdated = e.source?.newer_version_available && <div className="warn-text small"><Alert size={13} /> The source has a newer version. This item still cites {e.source.version_label || e.source.ref}.</div>;
   const links = e.links.length > 0 && <div className="links">
     {e.links.map((l: any) => (
@@ -1153,7 +1169,8 @@ export function EvidenceCard({ e, onChange, compact, row }: {
       <div className="evrow-src"><Citation e={e} />{e.kind !== "passage" && <span className="kind">{label(e.kind)}</span>}</div>
       <div className="evrow-main">{e.explanation && <p className="evrow-shows">{e.explanation}</p>}{quote}{outdated}<ErrorBox msg={err} />{linkForm}</div>
       {kase.claims.length > 0 && <div className="evrow-claims">{links || <span className="muted small">Not linked to a claim</span>}{addLink}</div>}
-      {write && <div className="evrow-menu"><Menu label={`Actions for ${e.ref}`} items={[{ label: "Delete", icon: <Trash size={15} />, danger: true, onSelect: del }]} /></div>}
+      {write && <div className="evrow-menu"><Menu label={`Actions for ${e.ref}`} items={[{ label: "Edit", icon: <PenLine size={15} />, onSelect: () => setEditing(true) }, { label: "Delete", icon: <Trash size={15} />, danger: true, onSelect: del }]} /></div>}
+      {editor}
     </li>
   );
   return (
@@ -1164,8 +1181,29 @@ export function EvidenceCard({ e, onChange, compact, row }: {
       {outdated}
       {links}
       <ErrorBox msg={err} />
-      {write && (linkForm || <div className="row between ev-foot">{addLink || <span />}<button className="link small danger" aria-label={`Delete evidence ${e.ref}`} onClick={del}>Delete</button></div>)}
+      {write && (linkForm || <div className="row between ev-foot">{addLink || <span />}<span className="row gap"><button className="link small" aria-label={`Edit evidence ${e.ref}`} onClick={() => setEditing(true)}>Edit</button><button className="link small danger" aria-label={`Delete evidence ${e.ref}`} onClick={del}>Delete</button></span></div>)}
+      {editor}
     </div>
+  );
+}
+
+/** Edit what an evidence item shows, and correct its text when a machine read it from an image. The quote itself is never edited otherwise. */
+function EvidenceEdit({ e, onClose, onDone }: { e: any; onClose: () => void; onDone: () => void }) {
+  const read = e.location.region ? e.location.ocr ?? "" : e.extract;
+  const [shows, setShows] = useState<string>(e.explanation ?? "");
+  const [words, setWords] = useState<string>(read);
+  const { busy, err, run } = useAction();
+  const save = async () => {
+    if (await run(() => api(`/evidence/${e.id}`, { method: "PATCH", body: { explanation: shows.trim(), ...(e.from_ocr && words !== read ? { extract_fix: words } : {}) } }))) onDone();
+  };
+  return (
+    <Modal title={`Edit ${e.ref}`} description="An approved claim that uses this evidence has to be read and approved again before the next dispute pack." busy={busy} onClose={onClose} onSubmit={save}
+      footer={<><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy}>Save changes</Button></>}>
+      <ErrorBox msg={err} />
+      <Field label="What this evidence shows" optional><Textarea rows={3} value={shows} onChange={(x) => setShows(x.target.value)} /></Field>
+      {e.from_ocr && <Field label="Text read from the image" hint="Correct only what the machine misread, so it says what the page says. What it first read is kept, and the pack says the text was corrected.">
+        <Textarea rows={6} value={words} onChange={(x) => setWords(x.target.value)} /></Field>}
+    </Modal>
   );
 }
 
@@ -1217,6 +1255,7 @@ function FindPassages({ doc, claims, caseId, onUse, onFound, onShow }: {
   const [err, setErr] = useState("");
   // The marks on the pages go with this list.
   useEffect(() => () => onFound([]), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const ai = useAiOn();
   const taken = (p: any) => doc.evidence.some((e: any) => e.location.page === p.page && e.location.start < p.end && e.location.end > p.start);
   const find = async () => {
     setBusy(true); setErr("");
@@ -1228,7 +1267,7 @@ function FindPassages({ doc, claims, caseId, onUse, onFound, onShow }: {
   return (
     <div className="card finder">
       <div className="h3 nomb">Find passages automatically</div>
-      <p className="small muted nomt">The AI reads this document and points out the parts about a claim. You check each one before saving.</p>
+      <p className="small muted nomt">{ai ? "The AI reads this document and points out the parts about a claim." : "Points out the parts of this document that share words with a claim, without AI."} You check each one before saving.</p>
       <label>For which claim?
         <select value={claimId} onChange={(e) => { setClaimId(Number(e.target.value)); setRes(null); onFound([]); }}>{claims.map((c) => <option key={c.id} value={c.id}>{c.ref} · {c.title}</option>)}</select>
       </label>
@@ -1247,7 +1286,7 @@ function FindPassages({ doc, claims, caseId, onUse, onFound, onShow }: {
           ))}
         </ol>
       ) : <div className="small muted mt">Nothing in this document seems to be about {ref}. Try another document, or select a passage yourself.</div>)}
-      {res && res.engine === "offline-template" && res.passages.length > 0 && <div className="small muted mt">Found by matching words, because AI is not set up. Check each one carefully.</div>}
+      {res && res.engine === "offline-template" && res.passages.length > 0 && <div className="small muted mt">Found by matching words, because AI is not in use for this case. Check each one carefully.</div>}
     </div>
   );
 }

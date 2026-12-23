@@ -36,9 +36,16 @@ services:
       RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${LITESTREAM_SECRET_ACCESS_KEY}
       # The token reaches this bucket only and may not create or list buckets.
       RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+      # Optional: an address to call after each good backup, so a monitor can email you when the calls stop.
+      BACKUP_PING_URL: ${BACKUP_PING_URL:-}
     volumes:
       - data:/data:ro
       - ./files-backup.sh:/files-backup.sh:ro
+    # "unhealthy" in docker compose ps means no good backup for over two hours.
+    healthcheck:
+      test: ["CMD-SHELL", "test -n \"$$(find /tmp/files-backup.ok -mmin -130 2>/dev/null)\""]
+      interval: 10m
+      start_period: 30m
     depends_on:
       - app
 

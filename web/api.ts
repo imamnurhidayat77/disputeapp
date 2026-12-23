@@ -15,7 +15,7 @@ export async function api<T = any>(url: string, opts: { method?: string; body?: 
 // An upload that sends nothing for this long has stalled; the reading after it may take longer
 // (the proxy in front of the server gives up after about 100 seconds anyway).
 const STALL_MS = 60_000, READ_MS = 5 * 60_000;
-export const TOO_SLOW = "The server took too long to read the files. They may still have been imported: refresh the library before you try again (emails already in the case are skipped).";
+export const TOO_SLOW = "The server took too long to read the files. They may still have been imported: refresh the library before you try again (files already in the case are skipped).";
 
 /** The message for a failed upload whose answer is not ours (a proxy page or no answer at all). */
 function uploadError(status: number): string {

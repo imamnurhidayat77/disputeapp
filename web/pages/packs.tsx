@@ -5,15 +5,16 @@ import { Link } from "react-router-dom";
 import { api, fileUrl, money, label, fmtDateTime } from "../api";
 import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
 import { useAiOn, PackCheck, ExecSummary } from "../assist";
-import { Download, FileText, Check } from "../icons";
+import { Download, FileText, Check, Alert } from "../icons";
 
 const ORDER = ["Cover and executive summary", "Claim schedule", "Detailed claims (four sections each)", "Evidence index and exhibits", "Traceability appendix"];
 
 export function Packs() {
   const confirm = useConfirm();
-  const { kase, reload: reloadCase } = useCase();
+  const { kase, reload: reloadCase, version } = useCase();
   const [packs, reload] = useLoad<any[]>(() => api(`/cases/${kase.id}/packs`), [kase.id]);
   const [claims] = useLoad<any[]>(() => api(`/cases/${kase.id}/claims`), [kase.id]);
+  const [check] = useLoad<{ blockers: Note[]; warnings: Note[] }>(() => api(`/cases/${kase.id}/pack-check`), [kase.id, version]);
   const { busy, err, run } = useAction();
   const approved = claims?.filter((c) => c.status === "approved") || [];
   const pending = claims?.filter((c) => c.status !== "approved") || [];
@@ -22,7 +23,7 @@ export function Packs() {
   const notCounted = totalGaps(approved, claims || []);
   const ai = useAiOn();
   const issue = async () => {
-    if (!(await confirm({ title: `Issue dispute pack version ${next}?`, body: `It will include ${approved.length} approved ${approved.length === 1 ? "claim" : "claims"}. A Word file for review and a PDF for issue are generated and kept as a dated version.`, confirmLabel: `Issue version ${next}` }))) return;
+    if (!(await confirm({ title: `Issue dispute pack version ${next}?`, body: `It will include ${approved.length} approved ${approved.length === 1 ? "claim" : "claims"}. A Word file for review and a PDF for issue are generated and kept as a dated version.${check?.warnings.length ? ` ${check.warnings.length} source ${check.warnings.length === 1 ? "change is" : "changes are"} listed on this page: the pack uses the versions you approved.` : ""}`, confirmLabel: `Issue version ${next}` }))) return;
     run(async () => { await api(`/cases/${kase.id}/packs`, { method: "POST" }); reload(); reloadCase(); });
   };
   return (
@@ -41,7 +42,12 @@ export function Packs() {
           {claims && !approved.length && <div className="empty small">No approved claims yet. Approve at least one claim in <Link to={`/cases/${kase.id}/claims`}>Claims</Link> to issue a pack.</div>}
           {ai && approved.length > 0 && <PackCheck caseId={kase.id} claims={claims!} />}
           {pending.length > 0 && <div className="notice small">Not included because they are not approved: {pending.map((c, i) => <React.Fragment key={c.id}>{i ? ", " : ""}<Link to={`/cases/${kase.id}/claims/${c.id}`}>{c.ref}</Link></React.Fragment>)}</div>}
-          {canWrite(kase.role) && <button className="mt" disabled={busy || !approved.length} onClick={issue}>{busy ? "Generating Word and PDF…" : `Issue pack version ${next}`}</button>}
+          {approved.length > 0 && check && check.blockers.length > 0 && <div className="notice small"><b><Alert size={15} /> Fix {check.blockers.length === 1 ? "this" : "these"} before you issue the pack</b>
+            <NoteList notes={check.blockers} caseId={kase.id} /></div>}
+          {approved.length > 0 && check && check.warnings.length > 0 && <details className="disclosure small mt"><summary>Changed since approval ({check.warnings.length})</summary>
+            <p className="muted">You can still issue: the pack uses the versions you approved. Approve a claim again if it should use the newer material.</p>
+            <NoteList notes={check.warnings} caseId={kase.id} /></details>}
+          {canWrite(kase.role) && <button className="mt" disabled={busy || !approved.length || !check || check.blockers.length > 0} onClick={issue}>{busy ? "Generating Word and PDF…" : `Issue pack version ${next}`}</button>}
           <ErrorBox msg={err} />
         </div>
         <div className="card">
@@ -69,6 +75,11 @@ export function Packs() {
     </div>
   );
 }
+
+type Note = { claim_id: number | null; ref: string; message: string };
+const NoteList = ({ notes, caseId }: { notes: Note[]; caseId: number }) => (
+  <ul>{notes.map((n, i) => <li key={i}>{n.claim_id ? <Link to={`/cases/${caseId}/claims/${n.claim_id}`}>{n.ref}</Link> : <b>{n.ref}</b>}: {n.message}</li>)}</ul>
+);
 
 /** Why approved claims are left out of the total, one line per real cause. */
 function totalGaps(approved: any[], all: any[]): string[] {

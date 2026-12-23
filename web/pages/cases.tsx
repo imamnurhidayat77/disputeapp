@@ -1,5 +1,5 @@
 import { areaTile } from "../areas";
-import { useConfirm, SearchInput, DataTable, Modal, Button, Field, Input, Textarea, Select, Avatar, useToast, SkeletonLines } from "../ui";
+import { useConfirm, SearchInput, Switch, DateInput, DataTable, Modal, Button, Field, Input, Textarea, Select, Avatar, useToast, SkeletonLines } from "../ui";
 import { api, money, fmtDate, fmtDateTime, LIBS } from "../api";
 import React, { useContext, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -9,12 +9,12 @@ import { AddDocuments } from "./library";
 import { PrepareCase } from "../prepare";
 import { TodoList } from "../todo";
 import { Tour, tourSeen } from "../tour";
-import { Plus, Pencil, Check, Upload, Sparkle } from "../icons";
+import { Plus, Pencil, Check, Upload, Sparkle, X } from "../icons";
 
 export const ACTION: Record<string, string> = {
   "case.create": "created the case", "case.update": "edited case details", "member.set": "changed case access", "document.import": "imported a document", "document.unpack": "unpacked a zip attachment", "document.ocr": "read the scanned pages of a PDF (OCR)", "document.ocr_again": "read the scanned pages or tables of a PDF again", "document.ocr_broken_layer": "found PDF pages with unreadable text and queued them for OCR", "document.forward_original": "took the sender and date of a forwarded email from the original email", "document.forward_parties": "removed people who only forwarded an email from its parties",
-  "document.update": "updated a document", "evidence.create": "extracted evidence", "highlight.create": "marked a passage as important", "highlight.delete": "removed an important passage", "report.run": "ran a financial scenario", "ai.summarise": "summarised a claim", "ai.find_passages": "searched a document for evidence", "ai.suggest_claims": "asked the AI to suggest claims", "ai.document_details": "asked the AI for document details", "ai.suggest_notes": "asked the AI for strategy ideas", "ai.suggest_categories": "asked the AI to sort ledger rows", "transactions.categorise": "changed ledger row types", "ai.suggest_events": "asked the AI for chronology events", "event.create": "added chronology events", "event.delete": "removed a chronology event", "ai.pack_check": "asked the AI to check the pack", "ai.ask": "asked the AI a question", "ai.suggest_arguments": "asked the AI for arguments", "ai.exec_summary": "asked the AI for an executive summary",
-  "ai.draft": "drafted a claim", "claim.approve": "approved a claim", "pack.issue": "issued a dispute pack", "note.create": "added a strategy note", "note.delete": "deleted a strategy note",
+  "document.update": "updated a document", "document.read_text": "read the text of an Office file", "evidence.create": "extracted evidence", "evidence.update": "edited evidence", "evidence.link": "linked evidence to a claim", "evidence.link_update": "changed an evidence link", "evidence.unlink": "removed an evidence link", "claim.confirm": "confirmed the inputs of a claim", "ai.switch_on": "switched AI on for this case", "ai.switch_off": "switched AI off for this case", "highlight.create": "marked a passage as important", "highlight.delete": "removed an important passage", "report.run": "ran a financial scenario", "ai.summarise": "summarised a claim", "ai.find_passages": "searched a document for evidence", "ai.suggest_claims": "asked the AI to suggest claims", "ai.document_details": "asked the AI for document details", "ai.suggest_notes": "asked the AI for strategy ideas", "ai.suggest_categories": "asked the AI to sort ledger rows", "transactions.categorise": "changed ledger row types", "ai.suggest_events": "asked the AI for chronology events", "event.create": "added chronology events", "event.delete": "moved a chronology event to the Trash", "event.restore": "restored a chronology event", "note.restore": "restored a strategy note", "ai.pack_check": "asked the AI to check the pack", "ai.ask": "asked the AI a question", "ai.suggest_arguments": "asked the AI for arguments", "ai.exec_summary": "asked the AI for an executive summary",
+  "ai.draft": "drafted a claim", "claim.approve": "approved a claim", "pack.issue": "issued a dispute pack", "note.create": "added a strategy note", "note.delete": "moved a strategy note to the Trash",
   "scenario.create": "created a financial scenario", "claim.create": "created a claim", "claim.update": "edited a claim", "note.update": "edited a strategy note", "scenario.update": "edited a financial scenario",
 };
 // The same action repeated, said once with its count ("extracted 7 evidence items").
@@ -27,18 +27,26 @@ export const when = (s: string | null) => (s ? new Date(s.replace(" ", "T") + "Z
 const ROLE_HINT: Record<string, string> = {
   editor: "Can import, review, extract evidence and draft claims.", viewer: "Can read everything but change nothing.", owner: "Full access, including managing who is on the case.",
 };
-const blankCase = { title: "", reference: "", claimant: "", respondent: "", description: "", outcome_sought: "" };
+type Party = { name: string; role: string };
+const blankCase = { title: "", reference: "", parties: [{ name: "", role: "Claimant" }, { name: "", role: "Respondent" }] as Party[], description: "", outcome_sought: "" };
 
 /** Title, reference, parties, description and outcome: used for both new and edited cases. */
 function CaseFields({ f, set }: { f: typeof blankCase; set: (f: typeof blankCase) => void }) {
-  const on = (k: keyof typeof blankCase) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => set({ ...f, [k]: e.target.value });
+  const on = (k: Exclude<keyof typeof blankCase, "parties">) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => set({ ...f, [k]: e.target.value });
+  const party = (i: number, patch: Partial<Party>) => set({ ...f, parties: f.parties.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   return (
     <>
       <Field label="Case title" required><Input required value={f.title} onChange={on("title")} placeholder="e.g. Totara Civil Ltd v Rimu Bay Developments Ltd" /></Field>
       <div className="grid2">
-        <Field label="Claimant" optional><Input value={f.claimant} onChange={on("claimant")} /></Field>
-        <Field label="Respondent" optional><Input value={f.respondent} onChange={on("respondent")} /></Field>
+        {f.parties.slice(0, 2).map((p, i) => <Field key={i} label={p.role} optional><Input value={p.name} onChange={(e) => party(i, { name: e.target.value })} /></Field>)}
       </div>
+      {f.parties.slice(2).map((p, j) => { const i = j + 2; return (
+        <div key={i} className="partyrow">
+          <Field label="Other party"><Input value={p.name} onChange={(e) => party(i, { name: e.target.value })} /></Field>
+          <Field label="Role in the dispute"><Input value={p.role} placeholder="e.g. Second respondent, Insurer" onChange={(e) => party(i, { role: e.target.value })} /></Field>
+          <button type="button" className="iconbtn" aria-label={`Remove ${p.name || "this party"}`} onClick={() => set({ ...f, parties: f.parties.filter((_, x) => x !== i) })}><X size={15} /></button>
+        </div>); })}
+      <button type="button" className="link small addbtn" onClick={() => set({ ...f, parties: [...f.parties, { name: "", role: "" }] })}><Plus size={13} />Add another party</button>
       <Field label="Reference" optional hint="Your file number or the tribunal's reference."><Input value={f.reference} onChange={on("reference")} /></Field>
       <Field label="What the dispute is about" optional><Textarea rows={2} value={f.description} onChange={on("description")} /></Field>
       <Field label="Outcome sought" optional><Textarea rows={2} value={f.outcome_sought} onChange={on("outcome_sought")} /></Field>
@@ -47,7 +55,7 @@ function CaseFields({ f, set }: { f: typeof blankCase; set: (f: typeof blankCase
 }
 const toBody = (f: typeof blankCase) => ({
   title: f.title, reference: f.reference || null, description: f.description || null, outcome_sought: f.outcome_sought || null,
-  parties: [f.claimant && { name: f.claimant, role: "Claimant" }, f.respondent && { name: f.respondent, role: "Respondent" }].filter(Boolean),
+  parties: f.parties.filter((p) => p.name.trim()).map((p) => ({ name: p.name.trim(), role: p.role.trim() || "Other party" })),
 });
 
 export function CaseList() {
@@ -210,9 +218,11 @@ export function CaseHome() {
     return out;
   }, []);
   const empty = docs === 0 && st.claims === 0;
-  const party = (role: string) => kase.parties.find((p: any) => p.role.toLowerCase().startsWith(role))?.name || "";
   const startEdit = () => {
-    setF({ title: kase.title, reference: kase.reference || "", claimant: party("claimant"), respondent: party("respondent"), description: kase.description || "", outcome_sought: kase.outcome_sought || "" });
+    // Claimant and respondent first; every other party is kept as it is.
+    const side = (role: string) => kase.parties.find((p: Party) => p.role.toLowerCase().startsWith(role.toLowerCase())) ?? { name: "", role };
+    const main: Party[] = [side("Claimant"), side("Respondent")];
+    setF({ title: kase.title, reference: kase.reference || "", parties: [...main, ...kase.parties.filter((p: Party) => !main.includes(p))], description: kase.description || "", outcome_sought: kase.outcome_sought || "" });
     setErr(""); setEditing(true);
   };
   return (
@@ -292,6 +302,7 @@ export function Members() {
   const set = async (user_id: number, role: string | null) => {
     try { await api(`/cases/${kase.id}/members`, { method: "PUT", body: { user_id, role } }); setErr(""); reload(); } catch (e: any) { setErr(e.message); }
   };
+  const setAi = async (on: boolean) => { try { await api(`/cases/${kase.id}/ai`, { method: "PUT", body: { on } }); setErr(""); reload(); } catch (e: any) { setErr(e.message); } };
   const [users] = useLoad<any[]>(() => api("/users"), []);
   const [pick, setPick] = useState({ user_id: "", role: "editor" });
   const [adding, setAdding] = useState(false);
@@ -302,6 +313,12 @@ export function Members() {
         {kase.role === "owner" && <Button icon={<Plus size={15} />} onClick={() => setAdding(true)}>Add person</Button>}
       </PageHead>
       {err && <div className="error">{err}</div>}
+      {me.ai.enabled && <section className="card aiswitch" aria-label="AI for this case">
+        <Switch checked={!kase.ai_off} disabled={kase.role !== "owner"} onChange={setAi} label={<b>Use AI for this case</b>} />
+        <p className="small muted nomt nomb">{kase.ai_off
+          ? "Off: no text from this case is sent to the AI. Its buttons are hidden, or match words and fill in a template on this system instead."
+          : "On: when someone uses an AI button, the documents and notes it needs are sent to Claude, the AI service by Anthropic. Switch it off if the documents of this case must not leave this system."}{kase.role !== "owner" && " Only a case owner can change this."}</p>
+      </section>}
       <table className="tbl">
         <thead><tr><th>Member</th><th>Role</th><th /></tr></thead>
         <tbody>
@@ -400,8 +417,29 @@ const TL: Record<string, { tone: string; text: (e: any) => React.ReactNode; to?:
   report: { tone: "scenarios", text: (e) => <>Financial report {e.ref}</>, sub: (e) => (e.result != null ? `Result ${money(e.result)}` : "Scenario run") },
   approval: { tone: "claims", text: (e) => <>{e.ref} approved (version {e.version_no})</>, to: (e, cid) => `/cases/${cid}/claims/${e.claim_id}`, sub: () => "Claim" },
   pack: { tone: "packs", text: (e) => <>Dispute pack v{e.version_no} issued</>, to: (_e, cid) => `/cases/${cid}/packs`, sub: () => "Pack" },
-  event: { tone: "evidence", text: (e) => e.title, to: (e, cid) => (e.document_id ? `/cases/${cid}/documents/${e.document_id}` : ""), sub: () => "Event" },
+  event: { tone: "evidence", text: (e) => e.title, to: (e, cid) => (e.document_id ? `/cases/${cid}/documents/${e.document_id}${e.page ? `?page=${e.page}` : ""}` : ""), sub: () => "Event" },
 };
+
+/** An event a person adds by hand, such as a meeting or phone call that no document records. */
+function AddEvent({ caseId, onClose, onDone }: { caseId: number; onClose: () => void; onDone: () => void }) {
+  const [date, setDate] = useState("");
+  const [title, setTitle] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!date) { setErr("Choose the date it happened."); return; }
+    setBusy(true); setErr("");
+    try { await api(`/cases/${caseId}/events`, { body: { events: [{ date, title }] } }); onDone(); } catch (x: any) { setErr(x.message); setBusy(false); }
+  };
+  return (
+    <Modal size="sm" title="Add an event" description="For something no document shows, such as a phone call or a site meeting." busy={busy} onClose={onClose} onSubmit={save}
+      footer={<><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button><Button loading={busy}>Add event</Button></>}>
+      {err && <div className="error" role="alert">{err}</div>}
+      <Field label="Date" required><DateInput value={date} onChange={setDate} /></Field>
+      <Field label="What happened" required><Input required maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Site meeting: the engineer agreed to the extra work" /></Field>
+    </Modal>
+  );
+}
 
 /** Chronology: dated documents, then the team's milestones. */
 function Timeline({ kase }: { kase: any }) {
@@ -409,13 +447,16 @@ function Timeline({ kase }: { kase: any }) {
   const [items, reload] = useLoad<any[]>(() => api(`/cases/${kase.id}/timeline`), [kase.id, version]);
   const [all, setAll] = useState(false);
   const [finding, setFinding] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const trash = useTrash();
   const ai = useAiOn() && canWrite(kase.role) && ["contracts", "correspondence", "reports", "legal"].some((l) => kase.counts[l]);
   const list = items || [];
   const shown = all ? list : list.slice(-8);
   let year = "";
   return (
     <div className="card">
-      <div className="sectionhead"><div className="h3 nomb">Chronology</div><span className="row gap">{ai && <button className="secondary sm" onClick={() => setFinding(true)}>Find events with AI</button>}{list.length > 8 && <button className="link" onClick={() => setAll(!all)}>{all ? "Show recent" : `Show all ${list.length}`}</button>}</span></div>
+      <div className="sectionhead"><div className="h3 nomb">Chronology</div><span className="row gap wrap">{canWrite(kase.role) && <button className="secondary sm" onClick={() => setAdding(true)}>Add event</button>}{ai && <button className="secondary sm" onClick={() => setFinding(true)}>Find events with AI</button>}{list.length > 8 && <button className="link" onClick={() => setAll(!all)}>{all ? "Show recent" : `Show all ${list.length}`}</button>}</span></div>
+      {adding && <AddEvent caseId={kase.id} onClose={() => setAdding(false)} onDone={() => { setAdding(false); reload(); }} />}
       {finding && <EventsAi caseId={kase.id} onClose={() => setFinding(false)} onDone={() => { setFinding(false); reload(); }} />}
       {!items ? <SkeletonLines lines={4} /> : !list.length ? <div className="muted small">Dated documents and milestones appear here as you import and work on the case.</div> : (
         <ol className="timeline">
@@ -427,7 +468,7 @@ function Timeline({ kase }: { kase: any }) {
               <li key={`${e.type}${e.id ?? e.claim_id}-${e.version_no ?? ""}-${i}`}>
                 {areaTile(e.type === "document" ? e.library : t.tone, "sm")}
                 <span style={{ minWidth: 0 }}>{to ? <Link className="tl-title" to={to}>{t.text(e)}</Link> : <span className="tl-title">{t.text(e)}</span>}<div className="tl-sub">{t.sub(e)}</div></span>
-                <span className="tl-date">{fmtDate(e.date)}{e.type === "event" && canWrite(kase.role) && <button className="link small" aria-label={`Remove “${e.title}” from the chronology`} onClick={async () => { await api(`/events/${e.id}`, { method: "DELETE" }); reload(); }}>Remove</button>}</span>
+                <span className="tl-date">{fmtDate(e.date)}{e.type === "event" && canWrite(kase.role) && <button className="link small" aria-label={`Remove “${e.title}” from the chronology`} onClick={async () => { if (await trash(`/events/${e.id}`, "this event", `“${e.title}” leaves the chronology. You can restore it from the Trash of this case.`)) reload(); }}>Remove</button>}</span>
               </li>,
             );
             return out;

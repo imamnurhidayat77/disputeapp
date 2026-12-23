@@ -30,7 +30,7 @@ export function idsInCase(table: keyof typeof TABLES, ids: unknown, caseId: numb
   if (list.some((n) => !Number.isInteger(n) || n <= 0) || list.length > 1000) fail(400, `${field} is not a valid list of ids.`);
   if (!list.length) return [];
   // Items in the Trash cannot be linked to (reports go with their scenario).
-  const live = table === "notes" ? "" : table === "reports" ? " AND scenario_id IN (SELECT id FROM scenarios WHERE deleted_at IS NULL)" : " AND deleted_at IS NULL";
+  const live = table === "reports" ? " AND scenario_id IN (SELECT id FROM scenarios WHERE deleted_at IS NULL)" : " AND deleted_at IS NULL";
   const found = all(`SELECT id FROM ${TABLES[table]} WHERE case_id=?${live} AND id IN (${list.map(() => "?").join(",")})`, caseId, ...list).length;
   if (found !== new Set(list).size) fail(400, `${field} refers to something that is not in this case.`);
   return list;

@@ -14,6 +14,8 @@ import { unzip, looksLikeZip, ZIP_LIMITS } from "./unzip.ts";
 import { markForOcr, startOcr } from "./ocr.ts";
 import { warmTurns } from "./thumbs.ts";
 import { forwardFields, outerHop } from "./forward.ts";
+import { readLedger, type LedgerRow } from "./ledger.ts";
+import { officePages } from "./office.ts";
 
 export type Page = { n: number; label: string; text: string; meta?: any };
 export type Library = "correspondence" | "contracts" | "legal" | "reports" | "financial";
@@ -90,7 +92,7 @@ export function clauseAt(pages: Page[], pageIdx: number, offset: number): string
   return null;
 }
 
-export function parseCsv(text: string): string[][] {
+export function parseCsv(text: string, keepBlank = false): string[][] {
   const rows: string[][] = [];
   let row: string[] = [], cur = "", q = false;
   for (let i = 0; i < text.length; i++) {
@@ -105,7 +107,7 @@ export function parseCsv(text: string): string[][] {
     else if (c !== "\r") cur += c;
   }
   if (cur || row.length) { row.push(cur); rows.push(row); }
-  return rows.filter((r) => r.some((x) => x.trim() !== ""));
+  return keepBlank ? rows : rows.filter((r) => r.some((x) => x.trim() !== ""));
 }
 
 type Common = { caseId: number; library: Library; userId: number; title?: string; versionOf?: number | null; versionLabel?: string; docDate?: string; parties?: string[] };
@@ -178,6 +180,10 @@ type Mail = {
  */
 export function htmlText(html: string): string {
   const keepCase = { options: { uppercase: false } };
+  // Thousands of tags inside one another take the converter half a minute, and nobody writes that: keep the words only.
+  let depth = 0, deepest = 0;
+  for (const m of html.matchAll(/<(\/?)(?!(?:br|img|hr|meta|link|input|col|wbr|area|base|p|li|td|tr|th|dt|dd|o:p)\b)[a-z][\w:-]*/gi)) deepest = Math.max(deepest, (depth += m[1] ? -1 : 1));
+  if (deepest > 2000) return html.replace(/<(style|script)\b[^]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/[ \t]+/g, " ").trim();
   try {
     return convert(html, {
       wordwrap: false,
@@ -284,7 +290,7 @@ function fromMsg(buf: Buffer, name: string): Mail {
 type Prepared = {
   name: string; buf: Buffer; sha256: string; library: Library;
   doc: Record<string, any>;            // documents row, without file, case, version or parent
-  rows?: string[][];                   // ledger rows of a CSV, as [date, reference, description, category, amount]
+  rows?: LedgerRow[];                  // ledger rows of a CSV
   children: Prepared[];                // email attachments
   zipOf?: Prepared;                    // the zip attachment this file was unpacked from
   unpacked?: { name: string; files: number }[]; // zip attachments unpacked on import
@@ -369,18 +375,20 @@ async function prepareFile(name: string, buf: Buffer, mime: string, library: Lib
   }
   if (ext === ".csv" || mime === "text/csv") {
     const all = parseCsv(buf.toString("utf8"));
-    const [head = [], ...data] = all;
-    const h = head.map((x) => x.trim().toLowerCase());
-    const col = (n: string) => h.indexOf(n);
-    const rows = col("date") >= 0 && col("amount") >= 0
-      ? data.map((r) => [r[col("date")], r[col("reference")] ?? "", r[col("description")] ?? "", (r[col("category")] ?? "uncategorised").trim(), r[col("amount")]])
-      : undefined;
-    return { ...base, rows, doc: { mime: "text/csv", kind: "csv", title: title || name, pages: [{ n: 1, label: "Table", text: all.map((r) => r.join(" | ")).join("\n"), meta: { header: head } }] } };
+    let ledger: ReturnType<typeof readLedger> = { head: all[0] ?? [], rows: [] };
+    // An email attachment may be any CSV: it is kept as a document even when it is not a ledger.
+    try { ledger = readLedger(name, parseCsv(buf.toString("utf8"), true)); } catch (e) { if (!attachment) throw e; }
+    return { ...base, rows: ledger.rows, doc: { mime: "text/csv", kind: "csv", title: title || name, pages: [{ n: 1, label: "Table", text: all.map((r) => r.join(" | ")).join("\n"), meta: { header: ledger.head } }] } };
   }
   if (/^image\//.test(mime) || [".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(ext)) {
     return { ...base, doc: { mime, kind: "image", title: title || name, pages: [{ n: 1, label: "Image", text: "" }] } };
   }
-  // Uploads are limited to readable types; an email attachment may be anything (Word, Excel, zip).
+  if (ext === ".docx" || ext === ".xlsx") {
+    // An attachment that cannot be read (a password, damage) is still kept with its email, as the original only.
+    const pages = await officePages(name, buf).catch((e) => { if (attachment) return null; throw e; });
+    if (pages) return { ...base, doc: { mime: mimeFor(name), kind: "text", title: title || name, pages } };
+  }
+  // Uploads are limited to readable types; an email attachment may be anything (an older Word file, a zip).
   // Keep such a file, linked to its email, but do not show its bytes as text.
   const readable = [".txt", ".md", ".log"].includes(ext) || /^text\//.test(mime) || (!attachment && !ext);
   const text = readable ? buf.toString("utf8").replace(/\r/g, "") : "This file type cannot be shown here. Use Open original to read it.";
@@ -391,12 +399,13 @@ export type Upload = { name: string; buf: Buffer; mime: string; library: Library
 
 /** The file types each library takes (the same lists as the import picker). */
 export const LIBRARY_TYPES: Record<Library, string[]> = {
-  correspondence: [".eml", ".msg", ".pdf", ".txt"], contracts: [".pdf", ".txt"], legal: [".pdf", ".txt"],
-  reports: [".pdf", ".txt", ".png", ".jpg", ".jpeg"], financial: [".csv", ".pdf", ".txt"],
+  correspondence: [".eml", ".msg", ".pdf", ".docx", ".txt"], contracts: [".pdf", ".docx", ".txt"], legal: [".pdf", ".docx", ".txt"],
+  reports: [".pdf", ".docx", ".xlsx", ".txt", ".png", ".jpg", ".jpeg"], financial: [".csv", ".xlsx", ".pdf", ".docx", ".txt"],
 };
 const MIME: Record<string, string> = {
   ".eml": "message/rfc822", ".msg": "application/vnd.ms-outlook", ".pdf": "application/pdf", ".txt": "text/plain",
   ".csv": "text/csv", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".zip": "application/zip",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
 /** The type of a file taken out of a zip, from its name (a zip has no content types). */
 export const mimeFor = (name: string) => MIME[path.extname(name).toLowerCase()] ?? "application/octet-stream";
@@ -406,9 +415,9 @@ export type Skipped = { name: string; reason: string };
 
 /**
  * Imports a batch of files as one step: every file is read and checked first, and nothing is
- * stored unless all of them can be. An email already in the case (same SHA-256) is skipped.
+ * stored unless all of them can be. A file already in the case (same SHA-256) is skipped, unless it comes in as a new version.
  */
-export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: AttachTo): Promise<{ ids: number[]; skipped: Skipped[]; unpacked: { name: string; files: number }[] }> {
+export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: AttachTo): Promise<{ ids: number[]; skipped: Skipped[]; unpacked: { name: string; files: number }[]; ledgers: { name: string; rows: number; total: number }[] }> {
   const ready: Prepared[] = [];
   const skipped: Skipped[] = [];
   const seen = new Set<string>();
@@ -421,11 +430,11 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
       : await prepareFile(u.name, u.buf, u.mime, u.library, uploads.length === 1 ? c.title : undefined, false, !u.fromZip);
     if (u.zipName) p.doc.zip_name = u.zipName;
     if (attachTo) Object.assign(p.doc, { thread_id: attachTo.thread_id, sender: attachTo.sender, doc_date: p.doc.doc_date ?? attachTo.doc_date, from_zip: attachTo.fromZip });
-    if (p.doc.kind === "email" && !attachTo) {
-      // An email deleted forever (its file removed) no longer counts, so it can be imported again.
-      const dup = seen.has(p.sha256) ? { deleted_at: null, title: "" } : get("SELECT title, deleted_at FROM documents WHERE case_id=? AND sha256=? AND kind='email' AND parent_id IS NULL AND NOT (deleted_at IS NOT NULL AND file_path IS NULL) ORDER BY deleted_at IS NOT NULL LIMIT 1", c.caseId, p.sha256);
+    if (!attachTo && (p.doc.kind === "email" || !c.versionOf)) {
+      // A document deleted forever (its file removed) no longer counts, so it can be imported again.
+      const dup = seen.has(p.sha256) ? { deleted_at: null, title: "" } : get("SELECT title, deleted_at FROM documents WHERE case_id=? AND sha256=? AND parent_id IS NULL AND NOT (deleted_at IS NOT NULL AND file_path IS NULL) ORDER BY deleted_at IS NOT NULL LIMIT 1", c.caseId, p.sha256);
       if (dup) {
-        skipped.push({ name: u.name, reason: seen.has(p.sha256) ? "a copy of another email in this import" : dup.deleted_at ? `already in this case, in the Trash ("${dup.title}"): restore it from the Trash, or delete it forever there and import it again` : `already in this case ("${dup.title}")` });
+        skipped.push({ name: u.name, reason: seen.has(p.sha256) ? "a copy of another file in this import" : dup.deleted_at ? `already in this case, in the Trash ("${dup.title}"): restore it from the Trash, or delete it forever there and import it again` : `already in this case ("${dup.title}")` });
         continue;
       }
       seen.add(p.sha256);
@@ -448,16 +457,18 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
         const id = insertDoc({ ...cc, library: p.library }, { ...p.doc, file_path: keys.get(p), sha256: p.sha256, size: p.buf.length, parent_id: parent,
           from_zip: p.zipOf ? written.get(p.zipOf) : p.doc.from_zip });
         written.set(p, id);
-        (p.rows ?? []).forEach((r, i) =>
+        for (const r of p.rows ?? [])
           run("INSERT INTO transactions (case_id, document_id, row_no, tx_date, reference, description, category, amount) VALUES (?,?,?,?,?,?,?,?)",
-            c.caseId, id, i + 2, r[0], r[1], r[2], r[3], Number(r[4])));
+            c.caseId, id, r.row, r.date, r.reference, r.description, r.category, r.amount);
         for (const ch of p.children) write(ch, { ...cc, versionOf: null, versionLabel: undefined }, id);
         return id;
       };
       return ready.map((p) => write(p, c, attachTo?.id ?? null));
     });
     startOcr();   // scanned pages are read in the background
-    return { ids, skipped, unpacked: ready.flatMap((p) => p.unpacked ?? []) };
+    return { ids, skipped, unpacked: ready.flatMap((p) => p.unpacked ?? []),
+      // What was read from each ledger, so the person can compare it with the file they have.
+      ledgers: ready.filter((p) => p.rows?.length).map((p) => ({ name: p.name, rows: p.rows!.length, total: p.rows!.reduce((n, r) => n + r.amount, 0) })) };
   } catch (e) {
     for (const k of stored) await deleteBlob(k).catch(() => {});
     throw e;

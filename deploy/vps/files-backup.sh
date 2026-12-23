@@ -23,7 +23,10 @@ backup() {
   done
   # File names are never logged by a normal run, only the outcome.
   [ "$ok" = 1 ] && echo "files-backup: done $(date -u +%FT%TZ)" || echo "files-backup: FAILED $(date -u +%FT%TZ), retrying in an hour" >&2
-  [ "$ok" = 1 ]
+  [ "$ok" = 1 ] || return 1
+  touch /tmp/files-backup.ok
+  # The address is a secret of the monitor, so it is never logged.
+  [ -z "${BACKUP_PING_URL:-}" ] || wget -q -T 20 -O /dev/null "$BACKUP_PING_URL" 2>/dev/null || echo "files-backup: the monitor could not be reached" >&2
 }
 
 if [ "${1:-}" = once ]; then backup; exit; fi

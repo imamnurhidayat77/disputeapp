@@ -4,7 +4,7 @@ import { SignIn, Setup, Account, Users as UsersPage } from "./pages/account";
 import { useLoad, MeCtx, CaseCtx, claimTask, endClaimTask, canWrite, type Me } from "./shared";
 import { AskAi } from "./assist";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Routes, Route, NavLink, Link, Outlet, Navigate, useNavigate, useParams, useLocation } from "react-router-dom";
+import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, NavLink, Link, Outlet, Navigate, useNavigate, useParams, useLocation } from "react-router-dom";
 import { api, LIBS } from "./api";
 import "./styles.css";
 import { CaseList, CaseHome, Members } from "./pages/cases";
@@ -153,6 +153,7 @@ function Frame({ kase, crumbs, title, note, children }: { kase?: any; crumbs: Re
   const [lastKase] = useLoad<any>(() => (last ? api(`/cases/${last}`).catch(() => null) : Promise.resolve(null)), [last]);
   const shown = kase || lastKase;
   const [asking, setAsking] = useState(false);
+  const aiOn = me.ai.enabled && !kase?.ai_off;
   return (
     <div className={`app ${open ? "" : "collapsed"} ${mobileNav ? "navopen" : ""}`}>
       {mobileNav && <div className="scrim" onClick={() => setMobileNav(false)} aria-hidden="true" />}
@@ -169,8 +170,8 @@ function Frame({ kase, crumbs, title, note, children }: { kase?: any; crumbs: Re
           </div>
         ) : null}
         <div className="sidefoot">
-          <span className={`aistate ${me.ai.enabled ? "ok" : "warn"}`} title={me.ai.enabled ? "" : "Set ANTHROPIC_API_KEY to draft with Claude"}>
-            <span className="dot" aria-hidden="true" />{me.ai.enabled ? `AI drafting: ${me.ai.model}` : "AI drafting: offline template"}
+          <span className={`aistate ${aiOn ? "ok" : "warn"}`} title={me.ai.enabled ? "" : "Set ANTHROPIC_API_KEY to draft with Claude"}>
+            <span className="dot" aria-hidden="true" />{aiOn ? `AI drafting: ${me.ai.model}` : me.ai.enabled ? "AI is off for this case" : "AI drafting: offline template"}
           </span>
           <div className="user">
             <NavLink to="/account" className="userlink" title="Your account">
@@ -190,7 +191,7 @@ function Frame({ kase, crumbs, title, note, children }: { kase?: any; crumbs: Re
             {crumbs.map((c, i) => <li key={i} aria-current={i === crumbs.length - 1 ? "page" : undefined}>{c}</li>)}
           </ol>
           {note && <span className="topnote">{note}</span>}
-          {kase && me.ai.enabled && <button className="secondary sm askbtn" onClick={() => setAsking(true)}>Ask AI</button>}
+          {kase && aiOn && <button className="secondary sm askbtn" onClick={() => setAsking(true)}>Ask AI</button>}
         </header>
         {asking && kase && <AskAi caseId={kase.id} onClose={() => setAsking(false)} />}
         <main className="main">{children}</main>
@@ -270,7 +271,7 @@ function CaseDrop({ title, onDone, write }: { title: string; onDone: () => void;
     };
   }, [write]);
   return <>
-    {over && <div className="dropcover" aria-hidden="true"><div className="dropcover-box"><Upload size={28} /><b>Drop to add to {title}</b><span>Emails from Outlook (.msg or .eml), PDFs, text, photos and CSV ledgers. You choose where each goes next.</span></div></div>}
+    {over && <div className="dropcover" aria-hidden="true"><div className="dropcover-box"><Upload size={28} /><b>Drop to add to {title}</b><span>Emails from Outlook (.msg or .eml), PDFs, Word and Excel files, text, photos and CSV ledgers. You choose where each goes next.</span></div></div>}
     {files && <AddDocuments initial={files} onClose={() => setFiles(null)} onDone={onDone} />}
   </>;
 }
@@ -303,11 +304,9 @@ function CaseLayout() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(
-  <BrowserRouter>
-    <ToastProvider><DialogProvider>
-    <Routes>
-      <Route element={<Shell />}>
+// A data router: useUnsaved needs it to stop a page change.
+const router = createBrowserRouter(createRoutesFromElements(
+      <Route element={<ToastProvider><DialogProvider><Shell /></DialogProvider></ToastProvider>}>
         <Route index element={<Start />} />
         <Route element={<HomeLayout />}>
           <Route path="home" element={<HomePage />} />
@@ -335,8 +334,6 @@ createRoot(document.getElementById("root")!).render(
           <Route path="trash" element={<TrashPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/home" replace />} />
-      </Route>
-    </Routes>
-    </DialogProvider></ToastProvider>
-  </BrowserRouter>,
-);
+      </Route>,
+));
+createRoot(document.getElementById("root")!).render(<RouterProvider router={router} />);

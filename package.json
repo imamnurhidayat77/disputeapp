@@ -11,6 +11,7 @@
     "demo:files": "tsx scripts/make-demo-contract.ts",
     "demo:walkthrough": "tsx scripts/walkthrough.ts",
     "typecheck": "tsc -p .",
+    "test": "tsx --test scripts/checks.test.ts",
     "setup:pdf": "sh tools/macos/build.sh"
   },
   "author": "",
@@ -42,5 +43,8 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.4"
   },
-  "type": "module"
+  "type": "module",
+  "overrides": {
+    "htmlparser2": "^12.0.0"
+  }
 }

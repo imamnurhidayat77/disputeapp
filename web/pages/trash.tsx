@@ -5,7 +5,7 @@ import { areaTile } from "../areas";
 import { useLoad, useCase, canWrite, PageHead, ErrorBox } from "../shared";
 import { DataTable, EmptyState, useToast, useConfirm } from "../ui";
 
-const KIND: Record<string, string> = { document: "Document", evidence: "Evidence", claim: "Claim", scenario: "Financial scenario" };
+const KIND: Record<string, string> = { document: "Document", evidence: "Evidence", claim: "Claim", scenario: "Financial scenario", note: "Strategy note", event: "Chronology event" };
 
 export function TrashPage() {
   const { kase, reload: reloadCase, version } = useCase();
@@ -25,10 +25,10 @@ export function TrashPage() {
   };
   return (
     <div className="pad">
-      <PageHead icon={areaTile("trash")} title="Trash" lead="Documents, evidence, claims and financial scenarios you delete wait here, out of every list, total and dispute pack, until you restore them. Anything an approved claim or an issued pack relies on cannot be deleted." />
+      <PageHead icon={areaTile("trash")} title="Trash" lead="Documents, evidence, claims, financial scenarios, strategy notes and chronology events you delete wait here, out of every list, total and dispute pack, until you restore them. Anything an approved claim or an issued pack relies on cannot be deleted." />
       <ErrorBox msg={err || ""} />
       <DataTable rows={rows} loading={!rows && !err} rowKey={(t: any) => t.id}
-        empty={<EmptyState title="The Trash is empty">When you delete a document, evidence item, claim or scenario, it appears here so you can bring it back.</EmptyState>}
+        empty={<EmptyState title="The Trash is empty">When you delete a document, evidence item, claim, scenario, note or chronology event, it appears here so you can bring it back.</EmptyState>}
         columns={[
           { key: "label", header: "Item", render: (t: any) => <><b>{t.label}</b>{t.evidence > 0 && t.kind !== "evidence" && <div className="small muted">with {t.evidence} evidence {t.evidence === 1 ? "item" : "items"}</div>}</> },
           { key: "kind", header: "Type", render: (t: any) => KIND[t.kind] ?? t.kind },

@@ -81,3 +81,21 @@ export async function unzip(zip: string, data: Buffer, opts: { password?: string
     await reader.close().catch(() => {});
   }
 }
+
+/** The parts of an Office file (itself a zip) whose path matches, as text. Same limits as a zip, so a small file cannot unpack to gigabytes. */
+export async function zipParts(data: Buffer, want: RegExp): Promise<Map<string, string>> {
+  const reader = new ZipReader(new Uint8ArrayReader(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)));
+  try {
+    const out = new Map<string, string>();
+    let room = ZIP_LIMITS.file;
+    for (const e of await reader.getEntries()) {
+      if (e.directory || !want.test(e.filename)) continue;
+      const bytes = await e.getData!(new CappedWriter(room), { checkSignature: true });
+      room -= bytes.length;
+      out.set(e.filename, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8"));
+    }
+    return out;
+  } finally {
+    await reader.close().catch(() => {});
+  }
+}

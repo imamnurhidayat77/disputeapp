@@ -1,10 +1,10 @@
 import { areaTile } from "../areas";
 import { Help, PageSkeleton, SkeletonLines, SkeletonRows } from "../ui";
 import { useConfirm, Modal, Button, Field, Input, Select, Textarea, useToast, DateInput } from "../ui";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, money, label, fmtDate, fmtDateTime } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, startClaimTask, useTrash } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, startClaimTask, useTrash, useUnsaved } from "../shared";
 import { EvidenceCard, Citation } from "./library";
 import { guess, cat } from "./financial";
 import { useAiOn } from "../assist";
@@ -108,6 +108,10 @@ export function ClaimBuilder() {
   const start = (stage: "summarise" | "draft") => setKick((k) => ({ stage, n: (k?.n ?? 0) + 1 }));
   const [calcing, setCalcing] = useState(() => wants("calc"));
   useEffect(() => { setTab(startTab()); setCalcing(wants("calc")); setFinding(wants("find")); }, [id]);
+  // Both forms stay mounted while another tab shows, so looking something up never loses what was typed.
+  const [formDirty, setFormDirty] = useState(false);
+  const [aiDirty, setAiDirty] = useState(false);
+  useUnsaved(formDirty || aiDirty);
   if (loadErr) return <div className="pad"><ErrorBox msg={loadErr} /></div>;
   if (!c) return <PageSkeleton kind="detail" />;
   const refresh = () => { reload(); reloadCase(); };
@@ -183,11 +187,11 @@ export function ClaimBuilder() {
       )}
       <div className="tabs" role="tablist">
         {[["claim", "Claim"], ["ai", "AI drafting"], ["inputs", `Evidence (${c.evidence.length}) & notes (${c.notes.length})`], ["versions", `Approved versions (${c.versions.length})`]].map(([k, l]) => (
-          <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)}>{l}</button>
+          <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)}>{l}{((k === "claim" && formDirty) || (k === "ai" && aiDirty)) && <span className="warn-text small"> · unsaved</span>}</button>
         ))}
       </div>
-      {tab === "claim" && <ClaimForm c={c} onSaved={refresh} goAi={() => setTab("ai")} approveMain={!next || next.cta === "Review and approve"} />}
-      {tab === "ai" && <AiFlow c={c} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} kick={kick} />}
+      <div hidden={tab !== "claim"}><ClaimForm key={c.id} c={c} shown={tab === "claim"} onDirty={setFormDirty} onSaved={refresh} goAi={() => setTab("ai")} approveMain={!next || next.cta === "Review and approve"} /></div>
+      <div hidden={tab !== "ai"}><AiFlow key={c.id} c={c} shown={tab === "ai"} formDirty={formDirty} onDirty={setAiDirty} onChange={refresh} goClaim={() => setTab("claim")} caseId={kase.id} firstLib={firstLib} caseEvidence={caseEvidence} finding={finding} setFinding={setFinding} calcing={calcing} setCalcing={setCalcing} kick={kick} /></div>
       {tab === "inputs" && (
         <div className="grid2 top">
           <div><div className="h3">Linked evidence</div>{c.evidence.map((e: any) => <EvidenceCard key={e.id} e={e} onChange={refresh} />)}{!c.evidence.length && <div className="empty small">No evidence linked yet. Extract passages from documents (or results from financial reports) and link them to {c.ref}.</div>}</div>
@@ -227,30 +231,48 @@ function useGrow(selector: string, dep: unknown) {
   }, [dep]);
 }
 
-function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => void; goAi: () => void; approveMain: boolean }) {
+const AMOUNT_FIELDS = ["amount", "amount_report_id", "amount_result_key"];
+
+function ClaimForm({ c, shown, onDirty, onSaved, goAi, approveMain }: { shown: boolean; onDirty: (v: boolean) => void; c: any; onSaved: () => void; goAi: () => void; approveMain: boolean }) {
   const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
   const init = () => ({ ...c, attached_evidence: JSON.parse(c.attached_evidence || "[]") });
   const [f, setF] = useState<any>(init);
-  const [dirty, setDirty] = useState(false);
-  useGrow(".claimform textarea", f);
+  const now = useRef(f);
+  now.current = f;
+  // Fields changed since the last save. A reload of the claim (evidence linked, a report run) keeps these and refreshes the rest.
+  const [touched, setTouched] = useState<string[]>([]);
+  const dirty = touched.length > 0;
+  const edit = (patch: any) => { setF((x: any) => ({ ...x, ...patch })); setTouched((t) => [...new Set([...t, ...Object.keys(patch)])]); };
+  useEffect(() => onDirty(dirty), [dirty]);
+  useGrow(".claimform textarea", shown && f);
   const [msg, setMsg] = useState("");
   const { busy, err, setErr, run } = useAction();
-  useEffect(() => { setF(init()); setDirty(false); }, [c]);
+  const last = useRef(c);
+  // The version of the claim this form shows. Sent with a save, so the server can refuse to write over a colleague's newer text.
+  const seen = useRef<string>(c.updated_at);
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
-  const set = (k: string) => (e: any) => { setF({ ...f, [k]: e.target.value }); setDirty(true); setMsg(""); };
+    if (last.current === c) return;
+    const was = last.current;
+    last.current = c;
+    // What the person just asked for on the AI tab wins over older typing: a new draft replaces the text, a new calculation the amount.
+    const amountMoved = AMOUNT_FIELDS.some((k) => was[k] !== c[k]);
+    const keep = c.draft_run?.id !== was.draft_run?.id ? [] : touched.filter((k) => !(amountMoved && AMOUNT_FIELDS.includes(k)));
+    setTouched(keep);
+    if (!keep.some((k) => was[k] !== c[k])) seen.current = c.updated_at;
+    setF((x: any) => ({ ...init(), ...Object.fromEntries(keep.map((k) => [k, x[k]])) }));
+  }, [c]);
+  // Typing that went on while the save was under way is still unsaved.
+  const markSaved = (sent: any) => setTouched(Object.keys(sent).filter((k) => now.current[k] !== sent[k]));
+  const set = (k: string) => (e: any) => { edit({ [k]: e.target.value }); setMsg(""); };
   const body = () => ({
     title: f.title, remedy_type: f.remedy_type, amount: f.amount === "" || f.amount == null ? null : Number(f.amount), amount_basis: f.amount_basis, amount_status: f.amount_status, remedy_text: f.remedy_text,
     relation_type: f.relation_type, relation_claim_id: f.relation_claim_id ? Number(f.relation_claim_id) : null, relation_note: f.relation_note, summary: f.summary, detail: f.detail, attached_evidence: f.attached_evidence,
     amount_report_id: f.amount_report_id ? Number(f.amount_report_id) : null, amount_result_key: f.amount_report_id ? f.amount_result_key || "result" : null,
   });
-  const save = () => run(async () => { await api(`/claims/${c.id}`, { method: "PATCH", body: body() }); setDirty(false); setMsg("Changes saved."); onSaved(); });
+  const send = async () => { seen.current = (await api(`/claims/${c.id}`, { method: "PATCH", body: { ...body(), seen: seen.current } })).updated_at; };
+  const save = () => run(async () => { await send(); markSaved(f); setMsg("Changes saved."); onSaved(); });
   const fin = f.remedy_type !== "non_financial";
   const approve = async () => {
     if (!f.summary?.trim() || !f.detail?.trim()) { setMsg(""); setErr("Write the Summary and Detail sections before approving."); return; }
@@ -266,9 +288,9 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
     }
     if (!(await confirm({ title: `Approve ${c.ref} as version ${v}?`, body: "The text and the exact versions of the evidence, notes and reports it relies on are recorded, and this version can be issued in the dispute pack.", confirmLabel: `Approve version ${v}` }))) return;
     run(async () => {
-      await api(`/claims/${c.id}`, { method: "PATCH", body: body() });
-      const r = await api(`/claims/${c.id}/approve`, { body: { amount_status: f.amount_status } });
-      setDirty(false); setMsg(`Approved as version ${r.version_no}.`); onSaved();
+      await send();
+      const r = await api(`/claims/${c.id}/approve`, { body: { amount_status: f.amount_status, seen: seen.current } });
+      markSaved(f); setMsg(`Approved as version ${r.version_no}.`); onSaved();
     });
   };
   const rep = c.reports.find((r: any) => r.id === Number(f.amount_report_id));
@@ -282,8 +304,8 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
           <label className="block">What are you asking for?<select disabled={!write} value={f.remedy_type} onChange={set("remedy_type")}><option value="financial">Money</option><option value="non_financial">Something other than money (e.g. more time)</option><option value="both">Money and something else</option></select></label>
           {fin && <label className="block">Amount claimed (NZD)<input id="claim-amount" disabled={!write} type="number" step="0.01" min="0.01" inputMode="decimal" value={f.amount ?? ""} onChange={set("amount")} /></label>}
           {fin && <label className="block">Is the amount final?<Help>Choose Estimate while the figure can still change, for example while interest is still adding up. Choose Final when it is the exact amount you claim.</Help><select disabled={!write} value={f.amount_status} onChange={set("amount_status")}><option value="provisional">Estimate, may still change</option><option value="confirmed">Final</option></select></label>}
-          {fin && <label className="block">Where the amount comes from<Help>The calculation (financial report) that produced this figure. Linking it lets the pack show how the figure was worked out, and warns you if the calculation is run again.</Help><select disabled={!write} value={f.amount_report_id ?? ""} onChange={(e) => { const r = c.reports.find((x: any) => x.id === Number(e.target.value)); setF({ ...f, amount_report_id: e.target.value, amount_result_key: "result", amount: r ? r.result : f.amount }); setDirty(true); }}><option value="">Typed in by hand</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref} ({r.scenario})</option>)}</select></label>}
-          {fin && rep && <label className="block">Report line<select disabled={!write} value={f.amount_result_key ?? "result"} onChange={(e) => { const l = rep.snapshot.calculation.find((x: any) => x.key === e.target.value); setF({ ...f, amount_result_key: e.target.value, amount: l ? l.value : f.amount }); setDirty(true); }}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.label}: {money(l.value)}</option>)}</select></label>}
+          {fin && <label className="block">Where the amount comes from<Help>The calculation (financial report) that produced this figure. Linking it lets the pack show how the figure was worked out, and warns you if the calculation is run again.</Help><select disabled={!write} value={f.amount_report_id ?? ""} onChange={(e) => { const r = c.reports.find((x: any) => x.id === Number(e.target.value)); edit({ amount_report_id: e.target.value, amount_result_key: "result", amount: r ? r.result : f.amount }); }}><option value="">Typed in by hand</option>{c.reports.map((r: any) => <option key={r.id} value={r.id}>{r.ref} ({r.scenario})</option>)}</select></label>}
+          {fin && rep && <label className="block">Report line<select disabled={!write} value={f.amount_result_key ?? "result"} onChange={(e) => { const l = rep.snapshot.calculation.find((x: any) => x.key === e.target.value); edit({ amount_result_key: e.target.value, amount: l ? l.value : f.amount }); }}>{rep.snapshot.calculation.map((l: any) => <option key={l.key} value={l.key}>{l.label}: {money(l.value)}</option>)}</select></label>}
         </div>
         {fin && !c.reports.length && <div className="hint">Tip: run a <Link to={`/cases/${kase.id}/scenarios`}>financial scenario</Link> and link the amount to its report so the figure is traceable.</div>}
         {rep?.newer_version_available && <div className="small warn-text"><Alert size={13} /> This claim cites {rep.ref}; {rep.latest_ref} is available. The amount stays on {rep.ref} unless you select the newer version.</div>}
@@ -300,13 +322,13 @@ function ClaimForm({ c, onSaved, goAi, approveMain }: { c: any; onSaved: () => v
       <section className="card">
         <div className="h3">2. Summary</div>
         <p className="hint nomt">In a few sentences: what happened, why you are entitled to it, and what you want. To point to proof, type its number in square brackets, like [EV-001].</p>
-        <textarea disabled={!write} rows={4} value={f.summary ?? ""} onChange={set("summary")} />
+        <textarea aria-label="Summary" disabled={!write} rows={4} value={f.summary ?? ""} onChange={set("summary")} />
         {f.summary && <div className="preview"><div className="previewlabel">Preview with citations</div><CitedText text={f.summary} evidence={c.evidence} reports={c.reports} /></div>}
       </section>
       <section className="card">
         <div className="h3">3. Detail</div>
         <p className="hint nomt">The full story: the facts in date order, the contract clauses you rely on and your reasoning. Say who said anything the other side disputes. Where proof is still missing, write [GAP: what is missing].</p>
-        <textarea className="full" disabled={!write} rows={12} value={f.detail ?? ""} onChange={set("detail")} />
+        <textarea aria-label="Detail" className="full" disabled={!write} rows={12} value={f.detail ?? ""} onChange={set("detail")} />
         {f.detail && <div className="preview"><div className="previewlabel">Preview with citations</div><CitedText text={f.detail} evidence={c.evidence} reports={c.reports} /></div>}
       </section>
       <section className="card">
@@ -410,10 +432,11 @@ function FindEvidenceModal({ c, caseId, onClose, onDone }: { c: any; caseId: num
   };
   const total = res?.results.reduce((n: number, d: any) => n + d.passages.length, 0) ?? 0;
   return (
-    <Modal title={`Find evidence for ${c.ref}`} description={res ? `Read ${res.documents} ${res.documents === 1 ? "document" : "documents"}. Untick anything that does not fit, then save.` : "The AI is reading your documents. This takes a few seconds."} size="lg" busy={busy} onClose={onClose} onSubmit={save}
+    <Modal title={`Find evidence for ${c.ref}`} description={res ? `Searched ${res.documents === 1 ? "1 document" : `all ${res.documents} documents`}${res.partial ? ` (${res.partial.of} pages) and read the ${res.partial.pages} pages that match ${c.ref} best` : ""}. Untick anything that does not fit, then save.` : "The AI is reading your documents. This takes a few seconds."} size="lg" busy={busy} onClose={onClose} onSubmit={save}
       footer={<><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button>{total > 0 && <Button type="submit" loading={busy} disabled={!pick.size}>Save {pick.size} as evidence</Button>}</>}>
       <ErrorBox msg={err} />
       {!res && !err && <div className="finding" role="status"><span className="spinner" aria-hidden="true" />Reading the documents…</div>}
+      {res?.missed > 0 && <div className="notice small" role="status"><Alert size={14} /> Part of the documents could not be read this time, so some passages may be missing. Open this again to retry.</div>}
       {res && !total && <div className="empty small">Nothing in the documents seems to be about {c.ref}. You can still open a document and select a passage yourself.</div>}
       {res?.results.map((d: any) => (
         <fieldset key={d.document.id} className="pick-list"><legend>{d.document.title}</legend>
@@ -424,7 +447,7 @@ function FindEvidenceModal({ c, caseId, onClose, onDone }: { c: any; caseId: num
           ))}
         </fieldset>
       ))}
-      {res?.engine === "offline-template" && total > 0 && <div className="small muted">Found by matching words, because AI is not set up. Check each one carefully.</div>}
+      {res?.engine === "offline-template" && total > 0 && <div className="small muted">Found by matching words, because AI is not in use for this case. Check each one carefully.</div>}
     </Modal>
   );
 }
@@ -451,11 +474,11 @@ function SuggestClaimsModal({ caseId, onClose, onDone }: { caseId: number; onClo
   };
   const offline = res?.engine === "offline-template";
   return (
-    <Modal title="Suggested claims" description={res ? (offline ? "" : `Read ${res.documents} ${res.documents === 1 ? "document" : "documents"}. Untick anything you do not want to claim, then add the rest.`) : "The AI is reading your documents. This takes a few seconds."} size="lg" busy={busy} onClose={onClose} onSubmit={save}
+    <Modal title="Suggested claims" description={res ? (offline ? "" : `Searched ${res.documents} ${res.documents === 1 ? "document" : "documents"}. Untick anything you do not want to claim, then add the rest.`) : "The AI is reading your documents. This takes a few seconds."} size="lg" busy={busy} onClose={onClose} onSubmit={save}
       footer={<><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button>{res?.claims.length > 0 && <Button type="submit" loading={busy} disabled={!pick.length}>Add {pick.length} {pick.length === 1 ? "claim" : "claims"}</Button>}</>}>
       <ErrorBox msg={err} />
       {!res && !err && <div className="finding" role="status"><span className="spinner" aria-hidden="true" />Reading the documents…</div>}
-      {offline && <div className="empty small">AI is not set up on this server, so it cannot suggest claims. Create them yourself with New claim.</div>}
+      {offline && <div className="empty small">AI is not in use for this case, so it cannot suggest claims. Create them yourself with New claim.</div>}
       {res && !offline && !res.claims.length && <div className="empty small">The documents do not point to any new claim. You can still create one yourself with New claim.</div>}
       {res?.claims.length > 0 && <fieldset className="pick-list"><legend>Claims you could make</legend>
         {res.claims.map((s: any, i: number) => (
@@ -482,7 +505,9 @@ function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
       interest: false, rate: 10, from: dates[dates.length - 1] ?? "", to: new Date().toISOString().slice(0, 10) });
   }, [data]);
   const sum = (k: string) => data?.categories.find((x: any) => x.category === k)?.total ?? 0;
-  const preview = !f ? 0 : f.kind === "delay" ? sum(f.delay) * (Number(f.days) || 0) : sum(f.add) - (f.less ? sum(f.less) : 0);
+  // Payments may be recorded as negative amounts; what was paid always comes off (the server does the same).
+  const paid = f?.less ? Math.abs(sum(f.less)) : 0;
+  const preview = !f ? 0 : f.kind === "delay" ? sum(f.delay) * (Number(f.days) || 0) : sum(f.add) - paid;
   const save = async () => {
     setBusy(true); setErr("");
     try {
@@ -528,13 +553,13 @@ function CalcModal({ c, caseId, onClose, onDone }: { c: any; caseId: number; onC
           <Field label="Number of days of delay"><Input type="number" min="1" step="1" value={f.days} onChange={(e) => setF({ ...f, days: e.target.value })} /></Field>
         </>}
         <div className="calc-preview">
-          {f.kind === "unpaid" ? <span>{money(sum(f.add))} charged{f.less ? <> − {money(sum(f.less))} paid</> : null}{f.interest ? " + interest" : ""}</span> : <span>{money(sum(f.delay))} × {Number(f.days) || 0} days</span>}
+          {f.kind === "unpaid" ? <span>{money(sum(f.add))} charged{f.less ? <> − {money(paid)} paid</> : null}{f.interest ? " + interest" : ""}</span> : <span>{money(sum(f.delay))} × {Number(f.days) || 0} days</span>}
           <b>= {money(preview)}{f.interest && f.kind === "unpaid" ? " + interest" : ""}</b>
         </div>
         {notPositive && <div className="error small" role="alert">{f.kind === "delay"
           ? `This comes to ${money(preview)}. Choose a daily cost category with a total above zero.`
           : f.less === f.add ? "What was charged and what was already paid are the same entries, so nothing is left to claim. Choose a different category for one of them."
-          : `What was already paid (${money(sum(f.less))}) is the same as or more than what was charged (${money(sum(f.add))}), so nothing is left to claim. Check the two categories.`}</div>}
+          : `What was already paid (${money(paid)}) is the same as or more than what was charged (${money(sum(f.add))}), so nothing is left to claim. Check the two categories.`}</div>}
         <div className="small muted">Covers every entry from {fmtDate(dates[0])} to {fmtDate(dates[dates.length - 1])}. For anything more detailed, use <Link to={`/cases/${caseId}/scenarios`}>Financial scenarios</Link>.</div>
       </>}
     </Modal>
@@ -619,7 +644,7 @@ function Working({ text }: { text: string }) {
 }
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding, calcing, setCalcing, kick }: { kick: { stage: "summarise" | "draft"; n: number } | null; calcing: boolean; setCalcing: (v: boolean) => void; c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
+function AiFlow({ c, shown, formDirty, onDirty, onChange, goClaim, caseId, firstLib, caseEvidence, finding, setFinding, calcing, setCalcing, kick }: { shown: boolean; formDirty: boolean; onDirty: (v: boolean) => void; kick: { stage: "summarise" | "draft"; n: number } | null; calcing: boolean; setCalcing: (v: boolean) => void; c: any; onChange: () => void; goClaim: () => void; caseId: number; firstLib: string; caseEvidence: number; finding: boolean; setFinding: (v: boolean) => void }) {
   const confirm = useConfirm();
   const { kase } = useCase();
   const write = canWrite(kase.role);
@@ -628,9 +653,13 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
   const s = c.summary_run?.output;
   const summarised = !!s && (c.summary_run.inputs?.evidence?.length ?? 0) > 0;
   const [conf, setConf] = useState<any>(null);
+  // Typed here and not confirmed yet: kept when the claim reloads, until it is confirmed.
+  const [typed, setTyped] = useState<string[]>([]);
+  const type = (patch: any) => { setConf((x: any) => ({ ...x, ...patch })); setTyped((t) => [...new Set([...t, ...Object.keys(patch)])]); };
+  useEffect(() => onDirty(typed.length > 0), [typed]);
   useEffect(() => {
     const prev = c.confirm_run?.output;
-    setConf({
+    setConf((x: any) => ({
       summary: prev?.summary ?? s?.proposed_position ?? "",
       principal: prev?.principal ?? "",
       alternatives: prev?.alternatives?.join("\n") ?? "",
@@ -639,16 +668,17 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
       report_ids: prev?.report_ids ?? c.reports.map((r: any) => r.id),
       amount_report_id: prev?.amount_report_id ?? c.amount_report_id ?? (c.reports.find((r: any) => r.ref === s?.proposed_calculation?.report_ref)?.id ?? ""),
       amount_result_key: prev?.amount_result_key ?? c.amount_result_key ?? s?.proposed_calculation?.result_key ?? "result",
-    });
+      ...Object.fromEntries(typed.map((k) => [k, x[k]])),
+    }));
   }, [c]);
   const go = async (stage: string, body?: any) => {
     setBusy(stage); setErr("");
-    try { await api(`/claims/${c.id}/${stage}`, { method: "POST", body }); onChange(); } catch (e: any) { setErr(e.message); }
+    try { await api(`/claims/${c.id}/${stage}`, { method: "POST", body }); if (stage === "confirm") setTyped([]); onChange(); } catch (e: any) { setErr(e.message); }
     setBusy("");
   };
   const ai = useAiOn();
   const [noting, setNoting] = useState(false);
-  const draft = async () => { if (!(c.summary || c.detail) || (await confirm({ title: "Replace the current claim text?", body: "Drafting replaces the amount, summary, detail and attached evidence on the Claim tab. Approved versions are not affected.", confirmLabel: "Draft again" }))) go("draft"); };
+  const draft = async () => { if (!(c.summary || c.detail || formDirty) || (await confirm({ title: "Replace the current claim text?", body: `Drafting replaces the amount, summary, detail and attached evidence on the Claim tab. ${formDirty ? "What you typed there and have not saved is lost too. " : ""}Approved versions are not affected.`, confirmLabel: "Draft again" }))) go("draft"); };
   // The next-step button runs the step it names, not only scrolls to it.
   useEffect(() => {
     if (!kick || !write || busy) return;
@@ -658,7 +688,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
   const [argsBusy, setArgsBusy] = useState(false);
   const suggestArgs = async () => {
     setArgsBusy(true); setErr("");
-    try { const r = await api(`/claims/${c.id}/ai-arguments`, { method: "POST" }); setConf((x: any) => ({ ...x, principal: r.principal, alternatives: r.alternatives.join("\n") })); }
+    try { const r = await api(`/claims/${c.id}/ai-arguments`, { method: "POST" }); type({ principal: r.principal, alternatives: r.alternatives.join("\n") }); }
     catch (x: any) { setErr(x.message); }
     setArgsBusy(false);
   };
@@ -669,7 +699,7 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
   // Move once the new summary has loaded, not when the request returns (the page re-renders with it).
   const [jumpFrom, setJumpFrom] = useState<number | null>(null);
   useEffect(() => { if (jumpFrom !== null && (c.summary_run?.id ?? 0) !== jumpFrom) { setJumpFrom(null); toConfirm(); } }, [c.summary_run?.id]);
-  useGrow("#step-confirm textarea", conf);
+  useGrow("#step-confirm textarea", shown && conf);
   if (!conf) return null;
   const financial = c.remedy_type !== "non_financial";
   // A money claim with no report and no amount: the summary would only say "no figure", so offer the calculation first.
@@ -717,12 +747,12 @@ function AiFlow({ c, onChange, goClaim, caseId, firstLib, caseEvidence, finding,
         <div className="h3">Step 2 · Confirm<Help>Check and adjust what the AI summarised: the position, the arguments, and which evidence, notes and report it may use. The draft in step 3 uses only what you confirm here.</Help></div>
         <div className="small muted">Edit the summary, choose the principal and any alternative argument, and approve the exact notes, evidence and report versions the draft may use.</div>
         {c.changes_since_confirm.length > 0 && <div className="notice small"><Alert /> Since your last confirmation: {c.changes_since_confirm.join(" ")}</div>}
-        <label className="block">Confirmed summary<textarea disabled={!write} rows={4} value={conf.summary} onChange={(e) => setConf({ ...conf, summary: e.target.value })} /></label>
+        <label className="block">Confirmed summary<textarea disabled={!write} rows={4} value={conf.summary} onChange={(e) => type({ summary: e.target.value })} /></label>
         {write && ai && summarised && <div className="row between gap wrap ai-find"><span className="small">Not sure how to argue it? The AI can propose the main argument and fallbacks from the evidence. You edit them before confirming.</span>
           <button type="button" className="secondary sm" disabled={argsBusy} onClick={async () => { if ((conf.principal || conf.alternatives) && !(await confirm({ title: "Replace your arguments?", body: "The AI's suggestion replaces what is in Principal argument and Alternative arguments.", confirmLabel: "Replace" }))) return; suggestArgs(); }}>{argsBusy ? "Thinking…" : "Suggest arguments with AI"}</button></div>}
-        <label className="block">Principal argument<span className="muted small"> · the main reason the claim should succeed</span><textarea disabled={!write} rows={2} placeholder="e.g. The amounts became due under clause 14 because no payment schedule was issued in time." value={conf.principal} onChange={(e) => setConf({ ...conf, principal: e.target.value })} /></label>
-        <div className="row gap wrap small">{c.notes.filter((n: any) => n.note_type === "argument").map((n: any) => <button key={n.id} type="button" className="link" onClick={() => setConf({ ...conf, principal: n.body })}>Use note: {n.title}</button>)}</div>
-        <label className="block">Alternative arguments<span className="muted small"> · optional, one per line: fallback reasons if the main one fails</span><textarea disabled={!write} rows={2} value={conf.alternatives} onChange={(e) => setConf({ ...conf, alternatives: e.target.value })} /></label>
+        <label className="block">Principal argument<span className="muted small"> · the main reason the claim should succeed</span><textarea disabled={!write} rows={2} placeholder="e.g. The amounts became due under clause 14 because no payment schedule was issued in time." value={conf.principal} onChange={(e) => type({ principal: e.target.value })} /></label>
+        <div className="row gap wrap small">{c.notes.filter((n: any) => n.note_type === "argument").map((n: any) => <button key={n.id} type="button" className="link" onClick={() => type({ principal: n.body })}>Use note: {n.title}</button>)}</div>
+        <label className="block">Alternative arguments<span className="muted small"> · optional, one per line: fallback reasons if the main one fails</span><textarea disabled={!write} rows={2} value={conf.alternatives} onChange={(e) => type({ alternatives: e.target.value })} /></label>
         <div className="grid3">
           <fieldset><legend>Strategy notes</legend>{c.notes.map((n: any) => <label key={n.id} className="chk"><input type="checkbox" disabled={!write} checked={conf.note_ids.includes(n.id)} onChange={() => toggle("note_ids", n.id)} /> {n.title} <span className="muted">v{n.version_no}</span></label>)}{!c.notes.length && <div className="muted small">No notes tagged to {c.ref}. Optional.</div>}</fieldset>
           <fieldset><legend>Evidence items</legend>{c.evidence.map((e: any) => <label key={e.id} className="chk" title={e.extract}><input type="checkbox" disabled={!write} checked={conf.evidence_ids.includes(e.id)} onChange={() => toggle("evidence_ids", e.id)} /> <b>{e.ref}</b> <span className="muted">{e.citation.replace(/^EV-\d+: /, "")}</span></label>)}{!c.evidence.length && <div className="muted small">No evidence linked to {c.ref} yet. Link evidence first (see the material box above).</div>}</fieldset>
