@@ -71,7 +71,7 @@ run("DELETE FROM sessions WHERE expires_at <= datetime('now')");
 export function readCookie(req: express.Request, name: string) {
   for (const part of (req.headers.cookie || "").split(";")) {
     const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();   // our tokens are plain base64url
   }
   return undefined;
 }
@@ -82,11 +82,11 @@ export function setSessionCookie(req: express.Request, res: express.Response, to
   res.setHeader("Set-Cookie", parts.join("; "));
 }
 
-/** Simple fixed-window limiter for sign-in attempts, keyed by IP + email. */
+/** Simple fixed-window limiter for sign-in attempts: per address and email, and (with a higher limit) per address over all emails. */
 const attempts = new Map<string, { n: number; until: number }>();
-export function tooManyAttempts(key: string) {
+export function tooManyAttempts(key: string, max = 8) {
   const a = attempts.get(key);
-  return !!a && a.until > Date.now() && a.n >= 8;
+  return !!a && a.until > Date.now() && a.n >= max;
 }
 export function noteFailedAttempt(key: string) {
   if (attempts.size > 10_000) for (const [k, v] of attempts) if (v.until < Date.now()) attempts.delete(k);

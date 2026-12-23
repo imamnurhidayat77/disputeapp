@@ -160,9 +160,11 @@ CREATE TABLE IF NOT EXISTS audit (
 
 // Additive upgrade: the edited executive summary for the next dispute pack.
 if (!(db.prepare("PRAGMA table_info(cases)").all() as any[]).some((c) => c.name === "exec_summary")) db.exec("ALTER TABLE cases ADD COLUMN exec_summary TEXT");
-// Additive upgrade: Trash. A deleted case, document, evidence item, claim or scenario keeps its row with deleted_at set,
+// Additive upgrade: an owner can switch AI off for a case, so nothing from it is sent to the AI provider.
+if (!(db.prepare("PRAGMA table_info(cases)").all() as any[]).some((c) => c.name === "ai_off")) db.exec("ALTER TABLE cases ADD COLUMN ai_off INTEGER NOT NULL DEFAULT 0");
+// Additive upgrade: Trash. A deleted case, document, evidence item, claim, scenario, note or chronology event keeps its row with deleted_at set,
 // so references from history stay valid and it can be restored; rows that only join things are kept in trash.extra.
-for (const t of ["cases", "documents", "evidence", "claims", "scenarios"])
+for (const t of ["cases", "documents", "evidence", "claims", "scenarios", "notes", "events"])
   if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((c) => c.name === "deleted_at")) db.exec(`ALTER TABLE ${t} ADD COLUMN deleted_at TEXT`);
 // Additive upgrade: a file unpacked from a zip attachment points at that zip, so it is not unpacked twice
 // and a zip found inside it is not opened.
@@ -187,6 +189,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS highlights (
   UNIQUE (document_id, page, start, "end")
 )`);
 
+// OCR text of an evidence item as corrected by a person; the text the machine read stays in extract / location.
+if (!(db.prepare("PRAGMA table_info(evidence)").all() as any[]).some((c) => c.name === "extract_fix")) db.exec("ALTER TABLE evidence ADD COLUMN extract_fix TEXT");
 // A second library a document also shows in (it stays in its own); and the zip a file dropped into a library came out of.
 if (!(db.prepare("PRAGMA table_info(documents)").all() as any[]).some((c) => c.name === "also_library")) db.exec("ALTER TABLE documents ADD COLUMN also_library TEXT");
 if (!(db.prepare("PRAGMA table_info(documents)").all() as any[]).some((c) => c.name === "zip_name")) db.exec("ALTER TABLE documents ADD COLUMN zip_name TEXT");

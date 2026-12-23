@@ -3,12 +3,13 @@ import { readI } from "../shared/readI";
 import React, { useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmtDate, money } from "./api";
-import { MeCtx, ErrorBox, useUnsaved } from "./shared";
+import { MeCtx, CaseCtx, ErrorBox, useUnsaved } from "./shared";
 import { Modal, Button, Field, Textarea, useToast } from "./ui";
 import { cat } from "./pages/financial";
 import { ArrowUp, Sparkle, Copy, Check, Plus, Alert } from "./icons";
 
-export const useAiOn = () => !!useContext(MeCtx)?.ai.enabled;
+/** AI is set up on the server and not switched off for the open case (the server refuses it as well). */
+export const useAiOn = () => { const c = useContext(CaseCtx); return !!useContext(MeCtx)?.ai.enabled && !c?.kase.ai_off; };
 
 /** Loads AI proposals, shows them ticked, and saves the ones the person keeps. `say` shows progress while loading, or a note that stays. */
 function AiPick<T>({ title, intro, load, item, group, save, addLabel, none, onClose, onDone }: {
@@ -82,7 +83,7 @@ export function DocDetailsAi({ doc, onClose, onDone }: { doc: any; onClose: () =
 
 /** A document still named after its file, or with no date, or (outside correspondence) no parties. Spreadsheets are rows, not documents: skipped. */
 // An attachment is named after its file on purpose, so only other documents are asked for a better title.
-export const missingDetails = (d: any) => d.kind !== "csv" && !d.parent_id && /\.[a-z0-9]{2,4}$/i.test(d.title) || !d.doc_date || (d.library !== "correspondence" && !d.parties?.length);
+export const missingDetails = (d: any) => d.kind !== "csv" && ((!d.parent_id && /\.[a-z0-9]{2,4}$/i.test(d.title)) || !d.doc_date || (d.library !== "correspondence" && !d.parties?.length));
 
 /* a, for a whole library: the same suggestions for every document with missing details, ticked per field. */
 // fresh: documents just imported, so every one is read and the library is checked too.
@@ -285,7 +286,7 @@ export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void
                       <div className="chat-sources-head">Sources</div>
                       <ol>{t.sources.map((s: any, k: number) => (
                         <li key={k}><span className="src-n" aria-hidden="true">{k + 1}</span><div className="src-text"><q>{readI(s.extract)}</q>
-                          <Link to={`/cases/${caseId}/documents/${s.document_id}`} onClick={onClose}>{s.document} · page {s.page}</Link></div></li>
+                          <Link to={`/cases/${caseId}/documents/${s.document_id}?page=${s.page}&at=${s.start}-${s.end}`} onClick={onClose}>{s.document} · page {s.page}</Link></div></li>
                       ))}</ol>
                     </div>}
                     <div className="answer-actions"><button type="button" className="ghost sm" onClick={() => copy(t)} aria-live="polite">{copied === t.id ? <><Check size={14} />Copied</> : <><Copy size={14} />Copy answer</>}</button></div>

@@ -7,17 +7,18 @@ import { fileURLToPath } from "node:url";
 import { db, all, get, run, tx, audit, J } from "./db.ts";
 import { ingestFile, ingestFiles, clauseAt, docPages, pdfText, tableLike, LIBRARY_TYPES, mimeFor, type Library, type Upload, type Skipped } from "./ingest.ts";
 import { unzip, looksLikeZip } from "./unzip.ts";
+import { officePages } from "./office.ts";
 import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
 import { thumbFile, areaFile, areaText, pageTurn, pageWords, pageShapes } from "./thumbs.ts";
 import type { Region } from "./png.ts";
 import { applyForwards, cleanForwardParties } from "./forward.ts";
 import { runScenario, checkScenario, LEDGER_DOCS } from "./finance.ts";
-import { suggestLibraries, documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
+import { suggestLibraries, documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, findPassages, suggestClaims, caseDocs, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
-import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims, suggestArguments } from "./ai.ts";
+import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, suggestArguments } from "./ai.ts";
 import { issuePack, packCheck } from "./pack.ts";
 import { caseTodo } from "./todo.ts";
-import { trashDocument, trashEvidence, trashClaim, trashScenario, trashCase, listTrash, restore, purge, trashCaseOf } from "./trash.ts";
+import { trashDocument, trashEvidence, trashClaim, trashScenario, trashSimple, trashCase, listTrash, restore, purge, trashCaseOf } from "./trash.ts";
 import { sendBlob, displayName, localPath, sizeOnDisk } from "./storage.ts";
 import { COOKIE, PUBLIC_USER, readCookie, setSessionCookie, userForToken, createSession, endSession, endAllSessions, hashPassword, verifyPassword,
   passwordProblem, DUMMY_HASH, needsRehash, tooManyAttempts, noteFailedAttempt, clearAttempts, setupNeeded, normEmail, validEmail } from "./auth.ts";
@@ -30,9 +31,10 @@ app.use((req, _res, next) => {
   if (!bodyIsSane(req.body)) return next(new HttpError(400, "The request is too large or too deeply nested."));
   next();
 });
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024, files: 2000, fields: 2100 } });
+const MAX_UPLOAD = 100 * 1024 * 1024;   // one request; the page sends larger imports in parts (BATCH_BYTES in library.tsx)
 // The file types the import reads. Kept in step with OK_EXT in web/pages/library.tsx.
-const IMPORTABLE = /\.(eml|msg|pdf|txt|csv|png|jpe?g|zip)$/i;
+const IMPORTABLE = /\.(eml|msg|pdf|docx|xlsx|txt|csv|png|jpe?g|zip)$/i;
 const isZipName = (name: string) => /\.zip$/i.test(name);
 /** A zip password from a form: used for this request only, never stored, logged or audited. */
 function zipPassword(v: unknown): string | undefined {
@@ -46,7 +48,8 @@ import { text, oneOf, num, idsInCase, bodyIsSane } from "./validate.ts";
 
 /* ------------------------------------------------------------------ security headers, same-origin writes */
 app.disable("x-powered-by");
-if (process.env.TRUST_PROXY) app.set("trust proxy", process.env.TRUST_PROXY);
+// A number is how many proxies to trust: as text, Express would read "1" as an address and log the proxy instead of the visitor.
+if (process.env.TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "same-origin");
@@ -92,13 +95,14 @@ app.post("/api/auth/setup", (req: Req, res) => {
   res.json({ ok: true });
 });
 app.post("/api/auth/login", (req: Req, res) => {
-  const email = normEmail(req.body.email), key = `${clientIp(req)}|${email}`;
-  if (tooManyAttempts(key)) fail(429, "Too many attempts. Wait 15 minutes and try again.");
+  const email = normEmail(req.body.email), ip = clientIp(req), key = `${ip}|${email}`;
+  // Per email from one address, and per address over many emails. Never per email alone: that would let anyone lock someone out.
+  if (tooManyAttempts(key) || tooManyAttempts(ip, 40)) fail(429, "Too many attempts. Wait 15 minutes and try again.");
   const u = get("SELECT * FROM users WHERE email=?", email);
   // Always run the hash check so an unknown email takes as long as a wrong password.
   const ok = verifyPassword(String(req.body.password || ""), u?.password_hash ?? DUMMY_HASH);
   if (!u || u.disabled || !ok) {
-    noteFailedAttempt(key);
+    noteFailedAttempt(key); noteFailedAttempt(ip);
     audit(null, u?.id ?? null, "account.login_failed", { email: email.slice(0, 254), ip: clientIp(req) });
     fail(401, "Email or password is incorrect.");
   }
@@ -186,12 +190,12 @@ const caseOf = {
   document: (id: any) => get("SELECT case_id FROM documents WHERE id=? AND deleted_at IS NULL", id)?.case_id,
   evidence: (id: any) => get("SELECT case_id FROM evidence WHERE id=? AND deleted_at IS NULL", id)?.case_id,
   claim: (id: any) => get("SELECT case_id FROM claims WHERE id=? AND deleted_at IS NULL", id)?.case_id,
-  note: (id: any) => get("SELECT case_id FROM notes WHERE id=?", id)?.case_id,
+  note: (id: any) => get("SELECT case_id FROM notes WHERE id=? AND deleted_at IS NULL", id)?.case_id,
   scenario: (id: any) => get("SELECT case_id FROM scenarios WHERE id=? AND deleted_at IS NULL", id)?.case_id,
   report: (id: any) => get("SELECT r.case_id FROM reports r JOIN scenarios s ON s.id=r.scenario_id WHERE r.id=? AND s.deleted_at IS NULL", id)?.case_id,
   link: (id: any) => get("SELECT e.case_id FROM evidence_links l JOIN evidence e ON e.id=l.evidence_id JOIN claims c ON c.id=l.claim_id WHERE l.id=? AND e.deleted_at IS NULL AND c.deleted_at IS NULL", id)?.case_id,
   pack: (id: any) => get("SELECT case_id FROM packs WHERE id=?", id)?.case_id,
-  event: (id: any) => get("SELECT case_id FROM events WHERE id=?", id)?.case_id,
+  event: (id: any) => get("SELECT case_id FROM events WHERE id=? AND deleted_at IS NULL", id)?.case_id,
   highlight: (id: any) => get("SELECT h.case_id FROM highlights h JOIN documents d ON d.id=h.document_id WHERE h.id=? AND d.deleted_at IS NULL", id)?.case_id,
 };
 const cid = (req: Req) => Number(req.params.cid);
@@ -233,7 +237,7 @@ app.get("/api/cases/:cid/timeline", (req: Req, res) => {
   const reports = all("SELECT id, ref, result, date(created_at) date FROM reports WHERE case_id=? AND scenario_id IN (SELECT id FROM scenarios WHERE deleted_at IS NULL)", id).map((r) => ({ type: "report", ...r }));
   const approvals = all(`SELECT k.id claim_id, k.ref, v.version_no, date(v.approved_at) date FROM claim_versions v JOIN claims k ON k.id=v.claim_id WHERE k.case_id=? AND v.approved_at IS NOT NULL`, id).map((a) => ({ type: "approval", ...a }));
   const packs = all("SELECT id, version_no, date(issued_at) date FROM packs WHERE case_id=?", id).map((p) => ({ type: "pack", ...p }));
-  const events = all("SELECT id, event_date date, title, document_id, page, quote FROM events WHERE case_id=? AND (document_id IS NULL OR document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL))", id).map((e) => ({ type: "event", ...e }));
+  const events = all("SELECT id, event_date date, title, document_id, page, quote FROM events WHERE case_id=? AND deleted_at IS NULL AND (document_id IS NULL OR document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL))", id).map((e) => ({ type: "event", ...e }));
   res.json([...docs, ...events, ...reports, ...approvals, ...packs].sort((a, b) => String(a.date).localeCompare(String(b.date))));
 });
 
@@ -304,7 +308,7 @@ app.get("/api/cases/:cid", (req: Req, res) => {
   const c = get("SELECT * FROM cases WHERE id=?", cid(req));
   const counts = Object.fromEntries(all(`SELECT lib library, COUNT(*) n FROM (SELECT library lib FROM documents WHERE case_id=? AND deleted_at IS NULL
       UNION ALL SELECT also_library FROM documents WHERE case_id=? AND deleted_at IS NULL AND also_library IS NOT NULL) GROUP BY lib`, c.id, c.id).map((r) => [r.library, r.n]));
-  counts.strategy = get("SELECT COUNT(*) n FROM notes WHERE case_id=?", c.id).n;
+  counts.strategy = get("SELECT COUNT(*) n FROM notes WHERE case_id=? AND deleted_at IS NULL", c.id).n;
   res.json({
     ...c, parties: J(c.parties, []), role, counts,
     members: all("SELECT u.id, u.name, u.email, m.role FROM case_members m JOIN users u ON u.id=m.user_id WHERE m.case_id=? ORDER BY u.id", c.id),
@@ -338,9 +342,18 @@ app.patch("/api/cases/:cid", (req: Req, res) => {
   audit(cur.id, req.user.id, "case.update");
   res.json({ ok: true });
 });
+// Whether documents of this case may be sent to the AI. The owner decides; the AI calls themselves check it (callClaude).
+app.put("/api/cases/:cid/ai", (req: Req, res) => {
+  need(req, cid(req), true, true);
+  if (typeof req.body.on !== "boolean") fail(400, "Choose on or off.");
+  run("UPDATE cases SET ai_off=? WHERE id=?", req.body.on ? 0 : 1, cid(req));
+  audit(cid(req), req.user.id, req.body.on ? "ai.switch_on" : "ai.switch_off");
+  res.json({ ok: true });
+});
 app.put("/api/cases/:cid/members", (req: Req, res) => {
   need(req, cid(req), true, true);
   const { user_id, role } = req.body;
+  if (!Number.isInteger(user_id)) fail(400, "Choose a person.");
   if (role !== null && !["owner", "editor", "viewer"].includes(role)) fail(400, "Unknown role.");
   if (!get("SELECT 1 FROM users WHERE id=?", user_id)) fail(404, "User not found.");
   tx(() => {
@@ -385,8 +398,13 @@ app.get("/api/cases/:cid/documents", (req: Req, res) => {
   res.json(rows.map((r) => ({ ...r, parties: J(r.parties, []) })));
 });
 
-app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, res) => {
+/** Runs before the files are read into memory: who may write here, and how much one request may hold. */
+const mayUpload = (req: Req, _res: express.Response, next: express.NextFunction) => {
   need(req, cid(req), true);
+  if (Number(req.header("content-length") ?? 0) > MAX_UPLOAD) fail(413, "These files are more than 100 MB together. Import them in smaller groups.");
+  next();
+};
+app.post("/api/cases/:cid/documents", mayUpload, upload.array("files"), async (req: Req, res) => {
   const files = (req.files as Express.Multer.File[]) || [];
   if (!files.length) fail(400, "No file uploaded");
   // One library for the whole batch, or one per file (Add documents sorts each file on its own).
@@ -396,9 +414,11 @@ app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, re
   const libs = (perFile ?? files.map(() => req.body.library)) as Library[];
   if (!libs.every((l) => typeof l === "string" && LIBRARIES.includes(l))) fail(400, "Unknown library");
   if (req.body.version_of && caseOf.document(req.body.version_of) !== cid(req)) fail(400, "The earlier version is not a document in this case.");
+  if (req.body.doc_date && !/^\d{4}-\d{2}-\d{2}$/.test(req.body.doc_date)) fail(400, "Enter the date as YYYY-MM-DD.");
+  text(req.body.title, 500, "Title"); text(req.body.version_label, 100, "Version label"); text(req.body.parties, 5000, "Parties");
   // Check every file's type before reading any; ingestFiles then reads them all before storing anything.
   const refused = files.find((f) => !IMPORTABLE.test(f.originalname));
-  if (refused) fail(400, `${refused.originalname} cannot be imported. Use emails (.eml or Outlook .msg), PDF, text, CSV, JPG/PNG images, or a .zip of them.`);
+  if (refused) fail(400, `${refused.originalname} cannot be imported. Use emails (.eml or Outlook .msg), PDF, Word (.docx), Excel (.xlsx), text, CSV, JPG/PNG images, or a .zip of them.`);
   const hasZip = files.some((f) => isZipName(f.originalname));
   if (hasZip && req.body.version_of) fail(400, "A zip cannot be a new version of a document. Import the file itself.");
   const password = zipPassword(req.body.password);
@@ -419,12 +439,12 @@ app.post("/api/cases/:cid/documents", upload.array("files"), async (req: Req, re
   const r = uploads.length ? await ingestFiles({ caseId: cid(req), library: libs[0], userId: req.user.id, title: files.length === 1 && !hasZip ? req.body.title || undefined : undefined,
     versionOf: req.body.version_of ? Number(req.body.version_of) : null, versionLabel: req.body.version_label || undefined, docDate: req.body.doc_date || undefined,
     parties: req.body.parties ? String(req.body.parties).split(",").map((s) => s.trim()).filter(Boolean) : undefined },
-    uploads) : { ids: [], skipped: [], unpacked: [] };
+    uploads) : { ids: [], skipped: [], unpacked: [], ledgers: [] };
   const ids = r.ids, skipped = [...unzipped, ...r.skipped];
   // Zip attachments of the imported emails that were unpacked on import, alongside the zips dropped here.
   zips.push(...r.unpacked.map((u) => ({ name: u.name, files: u.files, attached: true })));
   if (ids.length || zips.length) audit(cid(req), req.user.id, "document.import", { ids, skipped: skipped.length ? skipped.map((x) => x.name) : undefined, zips: zips.length ? zips : undefined });
-  res.json({ ids, skipped });
+  res.json({ ids, skipped, ledgers: r.ledgers });
 });
 
 // Unpacks a zip attached to an email: its files become attachments of the same email.
@@ -452,33 +472,28 @@ app.post("/api/documents/:id/unpack", async (req: Req, res) => {
   res.json({ ids: r.ids, skipped });
 });
 
-// Suggests passages in a document that bear on a claim. Nothing is saved: the user reviews each one and saves it as evidence.
+// Suggests passages that bear on a claim, in one document or in the whole case. Nothing is saved: the user picks what to keep.
 app.post("/api/documents/:id/suggest", async (req: Req, res) => {
   const c = caseOf.document(req.params.id); need(req, c, true);
   if (caseOf.claim(req.body?.claim_id) !== c) fail(400, "Choose a claim in this case.");
-  const d = get("SELECT title, pages, kind FROM documents WHERE id=?", req.params.id);
+  const d = get("SELECT id, title, library, doc_date, pages, kind FROM documents WHERE id=?", req.params.id);
   if (d.kind === "image" || d.kind === "csv") fail(400, "Passages can only be found in text documents.");
   const claim = get("SELECT id, ref, title, summary, remedy_text FROM claims WHERE id=?", req.body.claim_id);
-  const r = await findPassages(claim, { title: d.title, pages: J(d.pages, []) });
-  audit(c, req.user.id, "ai.find_passages", { document: Number(req.params.id), claim: claim.id, engine: r.engine, found: r.passages.length });
-  res.json(r);
+  const r = await findPassages(c, claim, [{ ...d, pages: J(d.pages, []).filter((p: any) => p.text?.trim()) }]);
+  const passages = r.results[0]?.passages ?? [];
+  audit(c, req.user.id, "ai.find_passages", { document: d.id, claim: claim.id, engine: r.engine, found: passages.length });
+  res.json({ engine: r.engine, passages, partial: r.partial });
 });
-// Searches every latest-version text document in the case for one claim. Nothing is saved: the user picks what to keep.
 app.post("/api/claims/:id/find-evidence", async (req: Req, res) => {
   const c = caseOf.claim(req.params.id); need(req, c, true);
   const claim = get("SELECT id, ref, title, summary, remedy_text FROM claims WHERE id=?", req.params.id);
-  const docs = all(`SELECT id, title, library, pages FROM documents d WHERE case_id=? AND deleted_at IS NULL AND kind NOT IN ('image','csv')
-    AND version_no=(SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group) ORDER BY id LIMIT 12`, c);
+  const docs = caseDocs(c);
   if (!docs.length) fail(400, "There are no text documents in this case yet. Import a contract or correspondence first.");
+  const r = await findPassages(c, claim, docs);
   const saved = all("SELECT document_id, location FROM evidence WHERE case_id=? AND deleted_at IS NULL AND document_id IS NOT NULL", c).map((e) => ({ doc: e.document_id, loc: J(e.location, {}) }));
-  const results = await Promise.all(docs.map(async (d) => {
-    const r = await findPassages(claim, { title: d.title, pages: J(d.pages, []) });
-    const fresh = r.passages.filter((p) => !saved.some((e) => e.doc === d.id && e.loc.page === p.page && e.loc.start < p.end && e.loc.end > p.start));
-    return { engine: r.engine, document: { id: d.id, title: d.title, library: d.library }, passages: fresh };
-  }));
-  const found = results.reduce((n, r) => n + r.passages.length, 0);
-  audit(c, req.user.id, "ai.find_passages", { claim: claim.id, documents: docs.length, engine: results[0].engine, found });
-  res.json({ engine: results[0].engine, documents: docs.length, results: results.filter((r) => r.passages.length) });
+  const results = r.results.map((x) => ({ ...x, passages: x.passages.filter((p) => !saved.some((e) => e.doc === x.document.id && e.loc.page === p.page && e.loc.start < p.end && e.loc.end > p.start)) })).filter((x) => x.passages.length);
+  audit(c, req.user.id, "ai.find_passages", { claim: claim.id, documents: docs.length, engine: r.engine, found: results.reduce((n, x) => n + x.passages.length, 0) });
+  res.json({ engine: r.engine, documents: docs.length, partial: r.partial, missed: r.missed, results });
 });
 /** One attachment row on its email's page: type, size, pages and how its text was read, without the text itself. */
 function attachmentView(a: any) {
@@ -488,18 +503,18 @@ function attachmentView(a: any) {
     : count("done") ? { state: "done", pages: count("done") } : count("none") ? { state: "none", pages: count("none") } : null;
   return { id: a.id, title: a.title, kind: a.kind, size: a.size, from_zip: a.from_zip, page_count: a.kind === "pdf" ? pages.length : null, ocr };
 }
+const liveDocument = (id: unknown) => get("SELECT * FROM documents WHERE id=? AND deleted_at IS NULL", id) ?? fail(404, "This document is not here. It may be in the Trash of its case.");
 app.get("/api/documents/:id", async (req: Req, res) => {
-  const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
-  if (!d) fail(404, "Not found");
+  const d = liveDocument(req.params.id);
   const role = need(req, d.case_id);
-  const isPdf = d.kind === "pdf" && d.file_path && !d.deleted_at;
+  const isPdf = d.kind === "pdf" && d.file_path;
   const drawn = isPdf ? await pageShapes(d.id, d.file_path, J(d.pages, []).length) : { shapes: {}, turns: {} };
   const evidence = all("SELECT id FROM evidence WHERE document_id=? AND deleted_at IS NULL ORDER BY id", d.id).map((r) => evidenceView(r.id));
   const highlights = all(`SELECT id, page, start, "end", extract, region FROM highlights WHERE document_id=? ORDER BY page, start`, d.id).map((h) => ({ ...h, region: h.region ? J(h.region, null) : null }));
   res.json({
-    ...d, file_path: undefined, role, parties: J(d.parties, []), pages: J(d.pages, []), evidence, highlights, shapes: drawn.shapes, turns: drawn.turns,
+    ...d, file_path: undefined, original_only: originalOnly(d), role, parties: J(d.parties, []), pages: J(d.pages, []), evidence, highlights, shapes: drawn.shapes, turns: drawn.turns,
     forwarded: d.forwarded ? J(d.forwarded, null) : null,
-    versions: all("SELECT id, version_no, version_label, created_at FROM documents WHERE version_group=? ORDER BY version_no", d.version_group),
+    versions: all("SELECT id, version_no, version_label, created_at FROM documents WHERE version_group=? AND deleted_at IS NULL ORDER BY version_no", d.version_group),
     thread: d.thread_id ? all("SELECT id, title, sender, doc_date, kind, parent_id FROM documents WHERE case_id=? AND thread_id=? AND parent_id IS NULL AND deleted_at IS NULL ORDER BY doc_date, id", d.case_id, d.thread_id) : [],
     attachments: all("SELECT id, title, kind, size, from_zip, pages FROM documents WHERE parent_id=? AND deleted_at IS NULL ORDER BY id", d.id).map(attachmentView),
     parent: d.parent_id ? get("SELECT id, title FROM documents WHERE id=? AND deleted_at IS NULL", d.parent_id) ?? null : null,
@@ -510,8 +525,7 @@ app.get("/api/documents/:id", async (req: Req, res) => {
   });
 });
 app.get("/api/documents/:id/file", async (req: Req, res) => {
-  const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
-  if (!d) fail(404, "Not found");
+  const d = liveDocument(req.params.id);
   need(req, d.case_id);
   // Only types the browser renders safely are shown inline; anything else (HTML, SVG, ...) downloads.
   const safe = /^(application\/pdf|image\/(png|jpe?g|gif|webp)|text\/plain)$/.test(d.mime || "");
@@ -520,11 +534,22 @@ app.get("/api/documents/:id/file", async (req: Req, res) => {
   res.setHeader("Content-Disposition", `${safe ? "inline" : "attachment"}; filename="${displayName(d.file_path)}"`);
   await sendBlob(res, d.file_path);
 });
+/** A Word or Excel file imported before the app could read them: only the original was kept. */
+const originalOnly = (d: any) => d.kind === "text" && !!d.file_path && /\.(docx|xlsx)$/i.test(d.file_path) && J(d.pages, [])[0]?.label === "Original file only";
 // Read the scanned pages again with the current OCR. Pages with evidence or important passages keep their text.
 // Read again: scanned pages with OCR, table pages with their layout (each row on one line).
 app.post("/api/documents/:id/ocr-again", async (req: Req, res) => {
   const c = caseOf.document(req.params.id); need(req, c, true);
   const d = get("SELECT id, kind, file_path, pages FROM documents WHERE id=?", req.params.id);
+  if (originalOnly(d)) {
+    const file = await localPath(d.file_path);
+    if (!file) fail(404, "The stored file is missing.");
+    const pages = await officePages(displayName(d.file_path), fs.readFileSync(file!));
+    // Only our own "cannot be shown here" line is replaced: there is no document text to keep.
+    run("UPDATE documents SET pages=? WHERE id=?", JSON.stringify(pages), d.id);
+    audit(c, req.user.id, "document.read_text", { document: d.id });
+    return res.json({ read: true });
+  }
   if (d.kind !== "pdf") fail(400, "Only PDF documents can be read again.");
   let layout: string[] | null = null;
   if ((J(d.pages, []) as any[]).some((p) => !p.meta?.ocr && p.meta?.layout !== "table" && tableLike(p.text))) {
@@ -616,8 +641,7 @@ app.post("/api/documents/:id/area-text", async (req: Req, res) => {
 });
 
 app.patch("/api/documents/:id", (req: Req, res) => {
-  const d = get("SELECT * FROM documents WHERE id=?", req.params.id);
-  if (!d) fail(404, "Not found");
+  const d = liveDocument(req.params.id);
   need(req, d.case_id, true);
   const b = req.body;
   if (b.review_status != null && !["unreviewed", "in_review", "reviewed"].includes(b.review_status)) fail(400, "Unknown review status.");
@@ -651,7 +675,7 @@ app.post("/api/cases/:cid/library-suggestions", async (req: Req, res) => {
     cid(req), JSON.stringify(ids), JSON.stringify(ids))
     .filter((d) => !(d.parent_id && /\.zip$/i.test(d.title)) && !(d.kind === "email" && d.kids > 0 && ids.length > 1));
   const items = rows.map((d) => ({ id: d.id, title: d.title, kind: d.kind, library: d.library, pages: J(d.pages, []) }));
-  const sugg = await suggestLibraries(items);
+  const sugg = await suggestLibraries(cid(req), items);
   res.json(rows.map((d, i) => ({ id: d.id, title: d.title, kind: d.kind, library: d.library, current: d.also_library ?? "",
     attachment: !!d.parent_id, zip_name: d.zip_name, suggest: sugg[i].library === d.library ? "" : sugg[i].library, why: sugg[i].why, engine: sugg[i].engine })));
 });
@@ -659,7 +683,7 @@ app.post("/api/cases/:cid/library-suggestions", async (req: Req, res) => {
 app.post("/api/documents/:id/ai-details", async (req: Req, res) => {
   const c = caseOf.document(req.params.id); need(req, c, true);
   const d = get("SELECT title, library, kind, pages, forwarded FROM documents WHERE id=?", req.params.id);
-  const r = await documentDetails({ ...d, pages: J(d.pages, []), forwarded: d.forwarded ? J(d.forwarded, null) : null });
+  const r = await documentDetails(c, { ...d, pages: J(d.pages, []), forwarded: d.forwarded ? J(d.forwarded, null) : null });
   audit(c, req.user.id, "ai.document_details", { document: Number(req.params.id) });
   res.json(r);
 });
@@ -667,7 +691,7 @@ app.post("/api/documents/:id/ai-details", async (req: Req, res) => {
 app.post("/api/documents/:id/ai-summary", async (req: Req, res) => {
   const c = caseOf.document(req.params.id); need(req, c);
   const d = get("SELECT title, library, pages FROM documents WHERE id=?", req.params.id);
-  const r = await documentSummary({ ...d, pages: J(d.pages, []) });
+  const r = await documentSummary(c, { ...d, pages: J(d.pages, []) });
   audit(c, req.user.id, "ai.document_summary", { document: Number(req.params.id), points: r.points.length });
   res.json(r);
 });
@@ -711,13 +735,6 @@ app.post("/api/cases/:cid/events", (req: Req, res) => {
   }
   tx(() => { for (const e of ev) run("INSERT INTO events (case_id, event_date, title, document_id, page, quote, created_by) VALUES (?,?,?,?,?,?,?)", cid(req), e.date, e.title.trim(), e.document_id ?? null, Number.isInteger(e.page) ? e.page : null, e.quote ?? null, req.user.id); });
   audit(cid(req), req.user.id, "event.create", { count: ev.length });
-  res.json({ ok: true });
-});
-app.delete("/api/events/:id", (req: Req, res) => {
-  const c = caseOf.event(req.params.id); need(req, c, true);
-  const e = get("SELECT title FROM events WHERE id=?", req.params.id);
-  run("DELETE FROM events WHERE id=?", req.params.id);
-  audit(c, req.user.id, "event.delete", { title: e?.title });
   res.json({ ok: true });
 });
 app.post("/api/cases/:cid/ai-pack-check", async (req: Req, res) => {
@@ -767,12 +784,14 @@ function nextRef(caseId: number) {
   const n = all("SELECT ref FROM evidence WHERE case_id=?", caseId).reduce((m, r) => Math.max(m, Number(r.ref.split("-")[1])), 0);
   return `EV-${String(n + 1).padStart(3, "0")}`;
 }
+const RELATIONS = ["supports", "contradicts", "context"] as const;
 function addLinks(caseId: number, evId: number, links: any[] = []) {
   if (!Array.isArray(links)) fail(400, "Claim links must be a list.");
   idsInCase("claims", links.map((l) => l?.claim_id), caseId, "Linked claims");
   for (const l of links) {
     if (typeof l.point !== "string" || !l.point.trim()) fail(400, "Each claim link needs a claim and the specific point it addresses.");
-    if (!["supports", "contradicts", "context"].includes(l.relation)) fail(400, "Relation must be supports, contradicts or context.");
+    if (!RELATIONS.includes(l.relation)) fail(400, "Relation must be supports, contradicts or context.");
+    text(l.point, 5000, "Point");
     run("INSERT INTO evidence_links (evidence_id, claim_id, point, relation) VALUES (?,?,?,?)", evId, l.claim_id, l.point.trim(), l.relation);
   }
 }
@@ -908,28 +927,42 @@ app.post("/api/cases/:cid/evidence", (req: Req, res) => {
 app.get("/api/evidence/:id", (req: Req, res) => { need(req, caseOf.evidence(req.params.id)); res.json(evidenceView(Number(req.params.id))); });
 app.patch("/api/evidence/:id", (req: Req, res) => {
   const c = caseOf.evidence(req.params.id); need(req, c, true);
-  const explanation = text(req.body.explanation, 20_000, "Explanation");
-  if (explanation === undefined) fail(400, "Send the explanation to save.");
+  const id = Number(req.params.id), e = get("SELECT * FROM evidence WHERE id=?", id);
+  const explanation = "explanation" in req.body ? text(req.body.explanation, 20_000, "Explanation") : e.explanation;
+  let fix = "extract_fix" in req.body ? text(req.body.extract_fix, 20_000, "Corrected text")?.trim() || null : e.extract_fix;
+  if (!("explanation" in req.body || "extract_fix" in req.body) || explanation === undefined || fix === undefined) fail(400, "Send the explanation or the corrected text to save.");
+  if (fix !== e.extract_fix) {
+    const v = evidenceView(id)!;
+    if (!v.from_ocr) fail(400, "Only text read from a scanned page or an image can be corrected. Other quotes stay exactly as in the document.");
+    if (fix === (v.ocr_original ?? (v.location.region ? v.location.ocr : v.extract))) fix = null;
+  }
   // updated_at tells the pack check that approved evidence changed, so saving the same words must not move it.
-  if (run("UPDATE evidence SET explanation=?, updated_at=datetime('now') WHERE id=? AND explanation IS NOT ?", explanation, req.params.id, explanation).changes)
-    audit(c, req.user.id, "evidence.update", { id: Number(req.params.id) });
-  res.json(evidenceView(Number(req.params.id)));
+  if (run("UPDATE evidence SET explanation=?, extract_fix=?, updated_at=datetime('now') WHERE id=? AND (explanation IS NOT ? OR extract_fix IS NOT ?)", explanation, fix, id, explanation, fix).changes)
+    audit(c, req.user.id, "evidence.update", { id, ref: e.ref, ...(fix !== e.extract_fix ? { ocr_text: fix ? "corrected" : "back to the original" } : {}) });
+  res.json(evidenceView(id));
 });
 app.post("/api/evidence/:id/links", (req: Req, res) => {
   const c = caseOf.evidence(req.params.id); need(req, c, true);
   if (caseOf.claim(req.body.claim_id) !== c) fail(400, "Claim not in this case");
   addLinks(c, Number(req.params.id), [req.body]);
+  audit(c, req.user.id, "evidence.link", { id: Number(req.params.id), claim: Number(req.body.claim_id) });
   res.json(evidenceView(Number(req.params.id)));
 });
 app.patch("/api/links/:id", (req: Req, res) => {
-  need(req, caseOf.link(req.params.id), true);
+  const c = caseOf.link(req.params.id); need(req, c, true);
   const l = get("SELECT * FROM evidence_links WHERE id=?", req.params.id);
-  run("UPDATE evidence_links SET point=?, relation=? WHERE id=?", req.body.point ?? l.point, req.body.relation ?? l.relation, l.id);
+  const point = text(req.body.point, 5000, "Point")?.trim() ?? l.point, relation = oneOf(req.body.relation, RELATIONS, "Relation") ?? l.relation;
+  if (!point) fail(400, "Say which point this evidence addresses.");
+  if (run("UPDATE evidence_links SET point=?, relation=? WHERE id=? AND (point IS NOT ? OR relation IS NOT ?)", point, relation, l.id, point, relation).changes)
+    audit(c, req.user.id, "evidence.link_update", { id: l.evidence_id, claim: l.claim_id, relation, was: l.relation });
   res.json({ ok: true });
 });
 app.delete("/api/links/:id", (req: Req, res) => {
-  need(req, caseOf.link(req.params.id), true);
-  run("DELETE FROM evidence_links WHERE id=?", req.params.id);
+  const c = caseOf.link(req.params.id); need(req, c, true);
+  const l = get("SELECT * FROM evidence_links WHERE id=?", req.params.id);
+  run("DELETE FROM evidence_links WHERE id=?", l.id);
+  // The link itself is gone, so the log keeps what it said.
+  audit(c, req.user.id, "evidence.unlink", { id: l.evidence_id, claim: l.claim_id, relation: l.relation, point: l.point });
   res.json({ ok: true });
 });
 
@@ -948,7 +981,7 @@ const setNoteTags = (id: number, b: any) => {
 app.get("/api/cases/:cid/notes", (req: Req, res) => {
   need(req, cid(req));
   const q = req.query as Record<string, string>;
-  let rows = all("SELECT id FROM notes WHERE case_id=? ORDER BY updated_at DESC", cid(req)).map((r) => noteView(r.id)!);
+  let rows = all("SELECT id FROM notes WHERE case_id=? AND deleted_at IS NULL ORDER BY updated_at DESC", cid(req)).map((r) => noteView(r.id)!);
   if (q.claim) rows = rows.filter((n) => n.whole_dispute || n.claims.some((c: any) => c.id === Number(q.claim)));
   if (q.status) rows = rows.filter((n) => n.status === q.status);
   res.json(rows);
@@ -971,6 +1004,8 @@ app.patch("/api/notes/:id", (req: Req, res) => {
   need(req, caseOf.note(req.params.id), true);
   const n = get("SELECT * FROM notes WHERE id=?", req.params.id), b = req.body;
   checkNote(b, n.case_id);
+  if (b.title !== undefined && !String(b.title ?? "").trim()) fail(400, "Give the note a title.");
+  if (b.seen !== undefined && b.seen !== n.version_no) fail(409, `Someone else saved version ${n.version_no} of this note after you opened it, so your changes were not saved over theirs. Copy anything you want to keep, reload the page and add it again.`);
   tx(() => {
     run("UPDATE notes SET title=?, body=?, note_type=?, status=?, whole_dispute=?, version_no=version_no+1, updated_at=datetime('now') WHERE id=?",
       b.title ?? n.title, b.body ?? n.body, b.note_type ?? n.note_type, b.status ?? n.status, b.whole_dispute != null ? (b.whole_dispute ? 1 : 0) : n.whole_dispute, n.id);
@@ -996,6 +1031,10 @@ app.delete("/api/claims/:id", (req: Req, res) => {
 app.delete("/api/scenarios/:id", (req: Req, res) => {
   const c = caseOf.scenario(req.params.id); need(req, c, true);
   res.json(trashScenario(c, idOf(req), req.user.id));
+});
+for (const kind of ["note", "event"] as const) app.delete(`/api/${kind}s/:id`, (req: Req, res) => {
+  const c = caseOf[kind](req.params.id); need(req, c, true);
+  trashSimple(kind, c, idOf(req), req.user.id); res.json({ ok: true });
 });
 app.delete("/api/cases/:cid", (req: Req, res) => {
   need(req, cid(req), true, true);
@@ -1026,15 +1065,6 @@ app.delete("/api/trash/:id", async (req: Req, res) => {
   if (t.kind !== "case") need(req, t.case_id, true);
   if (roleIn(t.case_id, req.user.id) !== "owner") fail(403, "Only a case owner can delete items forever.");
   await purge(idOf(req), req.user.id);
-  res.json({ ok: true });
-});
-
-app.delete("/api/notes/:id", (req: Req, res) => {
-  const c = caseOf.note(req.params.id);
-  need(req, c, true);
-  const n = get("SELECT title FROM notes WHERE id=?", req.params.id);
-  run("DELETE FROM notes WHERE id=?", req.params.id);
-  audit(c, req.user.id, "note.delete", { title: n?.title });
   res.json({ ok: true });
 });
 
@@ -1085,6 +1115,13 @@ app.get("/api/reports/:id", (req: Req, res) => {
 
 /* ------------------------------------------------------------------ claims & AI drafting */
 
+/** Refuses to write over changes the person has not seen: `seen` is the updated_at of the claim they started from. */
+function claimNotMoved(c: any, seen: unknown, caseId: number) {
+  if (seen === undefined || seen === c.updated_at) return;
+  const by = get("SELECT u.name FROM audit a JOIN users u ON u.id=a.user_id WHERE a.case_id=? AND json_valid(a.detail) AND json_extract(a.detail, '$.claim')=? ORDER BY a.id DESC LIMIT 1", caseId, c.id)?.name ?? "Someone";
+  fail(409, `${by} changed ${c.ref} after you opened it, so your changes were not saved over theirs. Copy anything you want to keep, reload the page and add it again.`);
+}
+
 app.get("/api/cases/:cid/claims", (req: Req, res) => {
   need(req, cid(req));
   res.json(all(`SELECT c.*, (SELECT COUNT(*) FROM evidence_links l JOIN evidence e ON e.id=l.evidence_id WHERE l.claim_id=c.id AND e.deleted_at IS NULL) links,
@@ -1095,13 +1132,10 @@ app.get("/api/cases/:cid/claims", (req: Req, res) => {
 app.post("/api/cases/:cid/suggest-claims", async (req: Req, res) => {
   need(req, cid(req), true);
   const kase = get("SELECT title, description FROM cases WHERE id=?", cid(req));
-  const docs = all(`SELECT title, pages FROM documents d WHERE case_id=? AND deleted_at IS NULL AND kind NOT IN ('image','csv')
-    AND version_no=(SELECT MAX(version_no) FROM documents x WHERE x.version_group=d.version_group) ORDER BY id LIMIT 20`, cid(req)).map((d) => ({ title: d.title, pages: J(d.pages, []) }));
-  if (!docs.length) fail(400, "Import the contract or correspondence first, so the AI has something to read.");
   const existing = all("SELECT ref, title FROM claims WHERE case_id=? AND deleted_at IS NULL", cid(req)).map((c) => `${c.ref} ${c.title}`);
-  const r = await suggestClaims(kase, existing, docs);
-  audit(cid(req), req.user.id, "ai.suggest_claims", { engine: r.engine, documents: docs.length, suggested: r.claims.length });
-  res.json({ ...r, documents: docs.length });
+  const r = await suggestClaims(cid(req), kase, existing);
+  audit(cid(req), req.user.id, "ai.suggest_claims", { engine: r.engine, documents: r.documents, suggested: r.claims.length });
+  res.json(r);
 });
 app.post("/api/cases/:cid/claims", (req: Req, res) => {
   need(req, cid(req), true);
@@ -1135,13 +1169,14 @@ app.patch("/api/claims/:id", (req: Req, res) => {
   need(req, caseOf.claim(req.params.id), true);
   const c = get("SELECT * FROM claims WHERE id=?", req.params.id), b = req.body;
   const f = ["title", "remedy_type", "amount", "amount_basis", "amount_report_id", "amount_result_key", "amount_status", "remedy_text", "relation_type", "relation_claim_id", "relation_note", "summary", "detail", "attached_evidence"];
+  claimNotMoved(c, b.seen, c.case_id);
   checkClaim(b, c.case_id, c.id);
   const vals = f.map((k) => (k in b ? (k === "attached_evidence" && typeof b[k] !== "string" ? JSON.stringify(b[k]) : b[k]) : c[k]));
   // editing an approved claim moves it back to review; the approved version stays in history
   const status = f.some((k) => k in b) && c.status === "approved" ? "in_review" : c.status;
   run(`UPDATE claims SET ${f.map((k) => `${k}=?`).join(", ")}, status=?, updated_at=datetime('now') WHERE id=?`, ...vals, status, c.id);
   audit(c.case_id, req.user.id, "claim.update", { claim: c.id, fields: f.filter((k) => k in b) });
-  res.json({ ok: true });
+  res.json({ ok: true, updated_at: get("SELECT updated_at FROM claims WHERE id=?", c.id).updated_at });
 });
 
 // Move the claim amount to the latest run of the report it cites (same line), e.g. FR-2 v1 -> FR-2 v2.
@@ -1176,6 +1211,10 @@ app.post("/api/claims/:id/confirm", (req: Req, res) => {
   if (typeof b.summary !== "string" || !b.summary.trim()) fail(400, "The confirmed summary is empty.");
   text(b.summary, 50_000, "Summary"); text(b.principal, 50_000, "Principal argument");
   if (b.amount_report_id != null) idsInCase("reports", b.amount_report_id, c, "Amount report");
+  if (b.alternatives !== undefined && (!Array.isArray(b.alternatives) || b.alternatives.length > 20)) fail(400, "The alternative arguments are not valid.");
+  for (const a of b.alternatives ?? []) if (typeof text(a, 20_000, "Alternative argument") !== "string") fail(400, "The alternative arguments are not valid.");
+  for (const ids of [b.note_ids, b.evidence_ids, b.report_ids]) if (ids !== undefined && !Array.isArray(ids)) fail(400, "The chosen notes, evidence and reports are not valid.");
+  text(b.amount_result_key, 100, "Report line");
   const inp = gatherClaimInputs(id);
   const pick = <T extends { id: number }>(xs: T[], ids: number[]) => xs.filter((x) => ids.includes(x.id));
   const notes = pick(inp.notes as any[], b.note_ids || []), evidence = pick(inp.evidence as any[], b.evidence_ids || []), reports = pick(inp.reports as any[], b.report_ids || []);
@@ -1185,9 +1224,10 @@ app.post("/api/claims/:id/confirm", (req: Req, res) => {
     amount_report_id: b.amount_report_id ?? null, amount_result_key: b.amount_result_key ?? null, ...snap };
   // notes approved for drafting are marked as such in the strategy library
   for (const n of notes) if (n.status === "working") run("UPDATE notes SET status='approved', updated_at=datetime('now') WHERE id=?", n.id);
-  output.notes = snapshotInputs({ claim: inp.claim, notes: notes.map((n) => noteView(n.id)), evidence: [], reports: [] }).notes;
+  output.notes = snapshotInputs({ claim: inp.claim, notes: notes.map((n) => noteView(n.id, id)), evidence: [], reports: [] }).notes;
   const row = run("INSERT INTO ai_runs (claim_id, stage, inputs, output, engine, created_by) VALUES (?,?,?,?,?,?)", id, "confirm", JSON.stringify(snap), JSON.stringify(output), "author", req.user.id);
   run("UPDATE claims SET amount_report_id=COALESCE(?, amount_report_id), amount_result_key=COALESCE(?, amount_result_key) WHERE id=?", b.amount_report_id ?? null, b.amount_result_key ?? null, id);
+  audit(c, req.user.id, "claim.confirm", { claim: id, evidence: evidence.map((e: any) => e.ref), notes: notes.length, reports: reports.map((r: any) => r.ref) });
   res.json({ id: row.id, output });
 });
 
@@ -1212,6 +1252,8 @@ app.post("/api/claims/:id/approve", (req: Req, res) => {
   const id = Number(req.params.id);
   const claim = get("SELECT * FROM claims WHERE id=?", id);
   const conf = get("SELECT * FROM ai_runs WHERE claim_id=? AND stage='confirm' ORDER BY id DESC LIMIT 1", id);
+  claimNotMoved(claim, req.body.seen, c);
+  oneOf(req.body.amount_status, CLAIM_ENUMS.amount_status, "Amount status");
   if (!claim.summary || !claim.detail) fail(400, "The claim needs a summary and detail before approval.");
   // A money claim without an amount would go into the pack as $0.00.
   if (claim.remedy_type !== "non_financial" && !(claim.amount > 0)) fail(400, "Enter the amount claimed before approving. If this claim is not about money, change “What are you asking for?”.");
@@ -1282,10 +1324,12 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
   const status = err instanceof HttpError ? err.status
     : err instanceof multer.MulterError ? (err.code === "LIMIT_FILE_SIZE" ? 413 : 400)
     : /constraint failed/i.test(String(err.message)) && /sqlite/i.test(String(err.code)) ? 400
+    // A list or object where one value belongs: SQLite refuses to store it.
+    : /cannot be bound to SQLite|Unknown named parameter/i.test(String(err.message)) ? 400
     : err.status >= 400 && err.status < 500 ? err.status : 500;
   if (status === 500) console.error(err);
   // Internal errors (SQL, file system...) are logged, never sent to the browser.
-  if (status === 400 && /constraint failed/i.test(String(err.message)) && !(err instanceof HttpError)) return res.status(400).json({ error: "One of the values is not allowed. Check the form and try again." });
+  if (status === 400 && /constraint failed|cannot be bound|Unknown named parameter/i.test(String(err.message)) && !(err instanceof HttpError)) return res.status(400).json({ error: "One of the values is not allowed. Check the form and try again." });
   if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "A file is larger than 50 MB. Split it or save a smaller copy, then try again." });
   const known = err instanceof HttpError || err instanceof multer.MulterError || (status < 500 && err.expose);
   res.status(status).json({ error: known ? err.message : "Something went wrong on the server. Try again, and tell an administrator if it keeps happening.", code: err instanceof HttpError ? err.code : undefined });

@@ -15,6 +15,7 @@ import { markForOcr, startOcr } from "./ocr.ts";
 import { warmTurns } from "./thumbs.ts";
 import { forwardFields, outerHop } from "./forward.ts";
 import { readLedger, type LedgerRow } from "./ledger.ts";
+import { officePages } from "./office.ts";
 
 export type Page = { n: number; label: string; text: string; meta?: any };
 export type Library = "correspondence" | "contracts" | "legal" | "reports" | "financial";
@@ -179,6 +180,10 @@ type Mail = {
  */
 export function htmlText(html: string): string {
   const keepCase = { options: { uppercase: false } };
+  // Thousands of tags inside one another take the converter half a minute, and nobody writes that: keep the words only.
+  let depth = 0, deepest = 0;
+  for (const m of html.matchAll(/<(\/?)(?!(?:br|img|hr|meta|link|input|col|wbr|area|base|p|li|td|tr|th|dt|dd|o:p)\b)[a-z][\w:-]*/gi)) deepest = Math.max(deepest, (depth += m[1] ? -1 : 1));
+  if (deepest > 2000) return html.replace(/<(style|script)\b[^]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/[ \t]+/g, " ").trim();
   try {
     return convert(html, {
       wordwrap: false,
@@ -378,7 +383,12 @@ async function prepareFile(name: string, buf: Buffer, mime: string, library: Lib
   if (/^image\//.test(mime) || [".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(ext)) {
     return { ...base, doc: { mime, kind: "image", title: title || name, pages: [{ n: 1, label: "Image", text: "" }] } };
   }
-  // Uploads are limited to readable types; an email attachment may be anything (Word, Excel, zip).
+  if (ext === ".docx" || ext === ".xlsx") {
+    // An attachment that cannot be read (a password, damage) is still kept with its email, as the original only.
+    const pages = await officePages(name, buf).catch((e) => { if (attachment) return null; throw e; });
+    if (pages) return { ...base, doc: { mime: mimeFor(name), kind: "text", title: title || name, pages } };
+  }
+  // Uploads are limited to readable types; an email attachment may be anything (an older Word file, a zip).
   // Keep such a file, linked to its email, but do not show its bytes as text.
   const readable = [".txt", ".md", ".log"].includes(ext) || /^text\//.test(mime) || (!attachment && !ext);
   const text = readable ? buf.toString("utf8").replace(/\r/g, "") : "This file type cannot be shown here. Use Open original to read it.";
@@ -389,12 +399,13 @@ export type Upload = { name: string; buf: Buffer; mime: string; library: Library
 
 /** The file types each library takes (the same lists as the import picker). */
 export const LIBRARY_TYPES: Record<Library, string[]> = {
-  correspondence: [".eml", ".msg", ".pdf", ".txt"], contracts: [".pdf", ".txt"], legal: [".pdf", ".txt"],
-  reports: [".pdf", ".txt", ".png", ".jpg", ".jpeg"], financial: [".csv", ".pdf", ".txt"],
+  correspondence: [".eml", ".msg", ".pdf", ".docx", ".txt"], contracts: [".pdf", ".docx", ".txt"], legal: [".pdf", ".docx", ".txt"],
+  reports: [".pdf", ".docx", ".xlsx", ".txt", ".png", ".jpg", ".jpeg"], financial: [".csv", ".xlsx", ".pdf", ".docx", ".txt"],
 };
 const MIME: Record<string, string> = {
   ".eml": "message/rfc822", ".msg": "application/vnd.ms-outlook", ".pdf": "application/pdf", ".txt": "text/plain",
   ".csv": "text/csv", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".zip": "application/zip",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
 /** The type of a file taken out of a zip, from its name (a zip has no content types). */
 export const mimeFor = (name: string) => MIME[path.extname(name).toLowerCase()] ?? "application/octet-stream";
@@ -404,9 +415,9 @@ export type Skipped = { name: string; reason: string };
 
 /**
  * Imports a batch of files as one step: every file is read and checked first, and nothing is
- * stored unless all of them can be. An email already in the case (same SHA-256) is skipped.
+ * stored unless all of them can be. A file already in the case (same SHA-256) is skipped, unless it comes in as a new version.
  */
-export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: AttachTo): Promise<{ ids: number[]; skipped: Skipped[]; unpacked: { name: string; files: number }[] }> {
+export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: AttachTo): Promise<{ ids: number[]; skipped: Skipped[]; unpacked: { name: string; files: number }[]; ledgers: { name: string; rows: number; total: number }[] }> {
   const ready: Prepared[] = [];
   const skipped: Skipped[] = [];
   const seen = new Set<string>();
@@ -419,11 +430,11 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
       : await prepareFile(u.name, u.buf, u.mime, u.library, uploads.length === 1 ? c.title : undefined, false, !u.fromZip);
     if (u.zipName) p.doc.zip_name = u.zipName;
     if (attachTo) Object.assign(p.doc, { thread_id: attachTo.thread_id, sender: attachTo.sender, doc_date: p.doc.doc_date ?? attachTo.doc_date, from_zip: attachTo.fromZip });
-    if (p.doc.kind === "email" && !attachTo) {
-      // An email deleted forever (its file removed) no longer counts, so it can be imported again.
-      const dup = seen.has(p.sha256) ? { deleted_at: null, title: "" } : get("SELECT title, deleted_at FROM documents WHERE case_id=? AND sha256=? AND kind='email' AND parent_id IS NULL AND NOT (deleted_at IS NOT NULL AND file_path IS NULL) ORDER BY deleted_at IS NOT NULL LIMIT 1", c.caseId, p.sha256);
+    if (!attachTo && (p.doc.kind === "email" || !c.versionOf)) {
+      // A document deleted forever (its file removed) no longer counts, so it can be imported again.
+      const dup = seen.has(p.sha256) ? { deleted_at: null, title: "" } : get("SELECT title, deleted_at FROM documents WHERE case_id=? AND sha256=? AND parent_id IS NULL AND NOT (deleted_at IS NOT NULL AND file_path IS NULL) ORDER BY deleted_at IS NOT NULL LIMIT 1", c.caseId, p.sha256);
       if (dup) {
-        skipped.push({ name: u.name, reason: seen.has(p.sha256) ? "a copy of another email in this import" : dup.deleted_at ? `already in this case, in the Trash ("${dup.title}"): restore it from the Trash, or delete it forever there and import it again` : `already in this case ("${dup.title}")` });
+        skipped.push({ name: u.name, reason: seen.has(p.sha256) ? "a copy of another file in this import" : dup.deleted_at ? `already in this case, in the Trash ("${dup.title}"): restore it from the Trash, or delete it forever there and import it again` : `already in this case ("${dup.title}")` });
         continue;
       }
       seen.add(p.sha256);
@@ -455,7 +466,9 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
       return ready.map((p) => write(p, c, attachTo?.id ?? null));
     });
     startOcr();   // scanned pages are read in the background
-    return { ids, skipped, unpacked: ready.flatMap((p) => p.unpacked ?? []) };
+    return { ids, skipped, unpacked: ready.flatMap((p) => p.unpacked ?? []),
+      // What was read from each ledger, so the person can compare it with the file they have.
+      ledgers: ready.filter((p) => p.rows?.length).map((p) => ({ name: p.name, rows: p.rows!.length, total: p.rows!.reduce((n, r) => n + r.amount, 0) })) };
   } catch (e) {
     for (const k of stored) await deleteBlob(k).catch(() => {});
     throw e;

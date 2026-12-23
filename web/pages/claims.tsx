@@ -250,6 +250,8 @@ function ClaimForm({ c, shown, onDirty, onSaved, goAi, approveMain }: { shown: b
   const [msg, setMsg] = useState("");
   const { busy, err, setErr, run } = useAction();
   const last = useRef(c);
+  // The version of the claim this form shows. Sent with a save, so the server can refuse to write over a colleague's newer text.
+  const seen = useRef<string>(c.updated_at);
   useEffect(() => {
     if (last.current === c) return;
     const was = last.current;
@@ -258,6 +260,7 @@ function ClaimForm({ c, shown, onDirty, onSaved, goAi, approveMain }: { shown: b
     const amountMoved = AMOUNT_FIELDS.some((k) => was[k] !== c[k]);
     const keep = c.draft_run?.id !== was.draft_run?.id ? [] : touched.filter((k) => !(amountMoved && AMOUNT_FIELDS.includes(k)));
     setTouched(keep);
+    if (!keep.some((k) => was[k] !== c[k])) seen.current = c.updated_at;
     setF((x: any) => ({ ...init(), ...Object.fromEntries(keep.map((k) => [k, x[k]])) }));
   }, [c]);
   // Typing that went on while the save was under way is still unsaved.
@@ -268,7 +271,8 @@ function ClaimForm({ c, shown, onDirty, onSaved, goAi, approveMain }: { shown: b
     relation_type: f.relation_type, relation_claim_id: f.relation_claim_id ? Number(f.relation_claim_id) : null, relation_note: f.relation_note, summary: f.summary, detail: f.detail, attached_evidence: f.attached_evidence,
     amount_report_id: f.amount_report_id ? Number(f.amount_report_id) : null, amount_result_key: f.amount_report_id ? f.amount_result_key || "result" : null,
   });
-  const save = () => run(async () => { await api(`/claims/${c.id}`, { method: "PATCH", body: body() }); markSaved(f); setMsg("Changes saved."); onSaved(); });
+  const send = async () => { seen.current = (await api(`/claims/${c.id}`, { method: "PATCH", body: { ...body(), seen: seen.current } })).updated_at; };
+  const save = () => run(async () => { await send(); markSaved(f); setMsg("Changes saved."); onSaved(); });
   const fin = f.remedy_type !== "non_financial";
   const approve = async () => {
     if (!f.summary?.trim() || !f.detail?.trim()) { setMsg(""); setErr("Write the Summary and Detail sections before approving."); return; }
@@ -284,8 +288,8 @@ function ClaimForm({ c, shown, onDirty, onSaved, goAi, approveMain }: { shown: b
     }
     if (!(await confirm({ title: `Approve ${c.ref} as version ${v}?`, body: "The text and the exact versions of the evidence, notes and reports it relies on are recorded, and this version can be issued in the dispute pack.", confirmLabel: `Approve version ${v}` }))) return;
     run(async () => {
-      await api(`/claims/${c.id}`, { method: "PATCH", body: body() });
-      const r = await api(`/claims/${c.id}/approve`, { body: { amount_status: f.amount_status } });
+      await send();
+      const r = await api(`/claims/${c.id}/approve`, { body: { amount_status: f.amount_status, seen: seen.current } });
       markSaved(f); setMsg(`Approved as version ${r.version_no}.`); onSaved();
     });
   };
@@ -318,13 +322,13 @@ function ClaimForm({ c, shown, onDirty, onSaved, goAi, approveMain }: { shown: b
       <section className="card">
         <div className="h3">2. Summary</div>
         <p className="hint nomt">In a few sentences: what happened, why you are entitled to it, and what you want. To point to proof, type its number in square brackets, like [EV-001].</p>
-        <textarea disabled={!write} rows={4} value={f.summary ?? ""} onChange={set("summary")} />
+        <textarea aria-label="Summary" disabled={!write} rows={4} value={f.summary ?? ""} onChange={set("summary")} />
         {f.summary && <div className="preview"><div className="previewlabel">Preview with citations</div><CitedText text={f.summary} evidence={c.evidence} reports={c.reports} /></div>}
       </section>
       <section className="card">
         <div className="h3">3. Detail</div>
         <p className="hint nomt">The full story: the facts in date order, the contract clauses you rely on and your reasoning. Say who said anything the other side disputes. Where proof is still missing, write [GAP: what is missing].</p>
-        <textarea className="full" disabled={!write} rows={12} value={f.detail ?? ""} onChange={set("detail")} />
+        <textarea aria-label="Detail" className="full" disabled={!write} rows={12} value={f.detail ?? ""} onChange={set("detail")} />
         {f.detail && <div className="preview"><div className="previewlabel">Preview with citations</div><CitedText text={f.detail} evidence={c.evidence} reports={c.reports} /></div>}
       </section>
       <section className="card">
@@ -428,10 +432,11 @@ function FindEvidenceModal({ c, caseId, onClose, onDone }: { c: any; caseId: num
   };
   const total = res?.results.reduce((n: number, d: any) => n + d.passages.length, 0) ?? 0;
   return (
-    <Modal title={`Find evidence for ${c.ref}`} description={res ? `Read ${res.documents} ${res.documents === 1 ? "document" : "documents"}. Untick anything that does not fit, then save.` : "The AI is reading your documents. This takes a few seconds."} size="lg" busy={busy} onClose={onClose} onSubmit={save}
+    <Modal title={`Find evidence for ${c.ref}`} description={res ? `Searched ${res.documents === 1 ? "1 document" : `all ${res.documents} documents`}${res.partial ? ` (${res.partial.of} pages) and read the ${res.partial.pages} pages that match ${c.ref} best` : ""}. Untick anything that does not fit, then save.` : "The AI is reading your documents. This takes a few seconds."} size="lg" busy={busy} onClose={onClose} onSubmit={save}
       footer={<><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button>{total > 0 && <Button type="submit" loading={busy} disabled={!pick.size}>Save {pick.size} as evidence</Button>}</>}>
       <ErrorBox msg={err} />
       {!res && !err && <div className="finding" role="status"><span className="spinner" aria-hidden="true" />Reading the documents…</div>}
+      {res?.missed > 0 && <div className="notice small" role="status"><Alert size={14} /> Part of the documents could not be read this time, so some passages may be missing. Open this again to retry.</div>}
       {res && !total && <div className="empty small">Nothing in the documents seems to be about {c.ref}. You can still open a document and select a passage yourself.</div>}
       {res?.results.map((d: any) => (
         <fieldset key={d.document.id} className="pick-list"><legend>{d.document.title}</legend>
@@ -442,7 +447,7 @@ function FindEvidenceModal({ c, caseId, onClose, onDone }: { c: any; caseId: num
           ))}
         </fieldset>
       ))}
-      {res?.engine === "offline-template" && total > 0 && <div className="small muted">Found by matching words, because AI is not set up. Check each one carefully.</div>}
+      {res?.engine === "offline-template" && total > 0 && <div className="small muted">Found by matching words, because AI is not in use for this case. Check each one carefully.</div>}
     </Modal>
   );
 }
@@ -469,11 +474,11 @@ function SuggestClaimsModal({ caseId, onClose, onDone }: { caseId: number; onClo
   };
   const offline = res?.engine === "offline-template";
   return (
-    <Modal title="Suggested claims" description={res ? (offline ? "" : `Read ${res.documents} ${res.documents === 1 ? "document" : "documents"}. Untick anything you do not want to claim, then add the rest.`) : "The AI is reading your documents. This takes a few seconds."} size="lg" busy={busy} onClose={onClose} onSubmit={save}
+    <Modal title="Suggested claims" description={res ? (offline ? "" : `Searched ${res.documents} ${res.documents === 1 ? "document" : "documents"}. Untick anything you do not want to claim, then add the rest.`) : "The AI is reading your documents. This takes a few seconds."} size="lg" busy={busy} onClose={onClose} onSubmit={save}
       footer={<><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button>{res?.claims.length > 0 && <Button type="submit" loading={busy} disabled={!pick.length}>Add {pick.length} {pick.length === 1 ? "claim" : "claims"}</Button>}</>}>
       <ErrorBox msg={err} />
       {!res && !err && <div className="finding" role="status"><span className="spinner" aria-hidden="true" />Reading the documents…</div>}
-      {offline && <div className="empty small">AI is not set up on this server, so it cannot suggest claims. Create them yourself with New claim.</div>}
+      {offline && <div className="empty small">AI is not in use for this case, so it cannot suggest claims. Create them yourself with New claim.</div>}
       {res && !offline && !res.claims.length && <div className="empty small">The documents do not point to any new claim. You can still create one yourself with New claim.</div>}
       {res?.claims.length > 0 && <fieldset className="pick-list"><legend>Claims you could make</legend>
         {res.claims.map((s: any, i: number) => (

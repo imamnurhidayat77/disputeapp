@@ -1659,3 +1659,15 @@ dialog.dialog[open]:has(.pick-full) .modal-body { overflow-y: auto; overscroll-b
   .evrow-menu { grid-area: 1 / 2; }
   .evrow-main, .evrow-claims { grid-column: 1 / -1; }
 }
+
+/* Case details: one row per further party; the switch for AI on Access & permissions. */
+.partyrow { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0 .75rem; align-items: end; }
+.partyrow > .iconbtn { margin-bottom: 1rem; }
+.aiswitch { margin-bottom: 1rem; } .aiswitch p { margin-top: .4rem; max-width: 75ch; }
+@media (max-width: 600px) { .partyrow { grid-template-columns: 1fr auto; } .partyrow > :nth-child(2) { grid-row: 2; } .partyrow > .iconbtn { grid-row: 1 / span 2; grid-column: 2; align-self: center; } }
+/* References inside a sentence are links: said by an underline, not only by colour. */
+.prewrap .cite { text-decoration: underline; }
+.askbtn { white-space: nowrap; flex: none; }
+/* Initials sit on a light circle, also in the dark sidebar, so they keep their dark colour there. */
+.side .av.t-blue { --tf: var(--t-blue); } .side .av.t-violet { --tf: var(--t-violet); } .side .av.t-green { --tf: var(--t-green); } .side .av.t-orange { --tf: var(--t-orange); }
+.side .av.t-teal { --tf: var(--t-teal); } .side .av.t-rose { --tf: var(--t-rose); } .side .av.t-brand { --tf: var(--t-brand); } .side .av.t-slate { --tf: var(--t-slate); }
