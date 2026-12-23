@@ -1,3 +1,4 @@
+import { readI } from "../shared/readI.ts";
 import "./env.ts";
 import { HttpError } from "./errors.ts";
 import { GUARD, fence } from "./guard.ts";
@@ -33,7 +34,8 @@ export function evidenceView(evId: number) {
   // The fingerprint counts links to claims in the Trash too, so deleting a draft claim does not make other approvals look stale.
   const fingerprint = hash({ extract: e.extract, location: loc, explanation: e.explanation, document_id: e.document_id, report_id: e.report_id, links: all_links.map((l) => [l.claim_id, l.point, l.relation]) });
   const links = all_links.filter((l) => !l.deleted_at).map(({ deleted_at, ...l }) => l);
-  return { ...e, location: loc, source, links, citation: citationText(e.ref, source, loc), fingerprint };
+  // Shown and printed with "I" where OCR read "|"; the stored extract (and the fingerprint above) stay as saved.
+  return { ...e, extract: readI(e.extract), location: loc, source, links, citation: citationText(e.ref, source, loc), fingerprint };
 }
 
 export function citationText(ref: string, source: any, loc: any) {
@@ -302,17 +304,18 @@ export type Page = { n: number; text: string };
 
 /** Finds where a quoted passage sits in the stored page text; quotes that do not match exactly are dropped. */
 export function locate(pages: Page[], page: number, quote: string): Omit<Suggestion, "why" | "relation"> | null {
-  const q = quote.trim();
+  // The AI may write "I" where an OCR page says "|": both sides are compared the same way, the stored text is returned.
+  const q = readI(quote.trim());
   if (q.length < 12) return null;
   for (const p of [...pages.filter((x) => x.n === page), ...pages.filter((x) => x.n !== page)]) {
-    const i = p.text.indexOf(q);
-    if (i >= 0) return { page: p.n, start: i, end: i + q.length, extract: q };
+    const i = readI(p.text).indexOf(q);
+    if (i >= 0) return { page: p.n, start: i, end: i + q.length, extract: p.text.slice(i, i + q.length) };
   }
   // The AI writes a quote on one line; the page may break it across lines (PDF line wraps).
   const loose = new RegExp(q.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"));
   for (const p of pages) {
-    const m = loose.exec(p.text);
-    if (m) return { page: p.n, start: m.index, end: m.index + m[0].length, extract: m[0] };
+    const m = loose.exec(readI(p.text));
+    if (m) return { page: p.n, start: m.index, end: m.index + m[0].length, extract: p.text.slice(m.index, m.index + m[0].length) };
   }
   return null;
 }

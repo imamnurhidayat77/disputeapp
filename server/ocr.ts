@@ -3,6 +3,7 @@
 // A page waiting for OCR carries meta.ocr = "pending"; when read it becomes "done" (text found) or "none";
 // past OCR_MAX_PAGES it is "skipped".
 // Only empty pages are written, so offsets of evidence and marks on other pages never move.
+import { readI } from "../shared/readI.ts";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
@@ -131,9 +132,9 @@ export async function readImage(png: string): Promise<string> {
   }
 }
 
-/** Trailing spaces and extra blank lines go; a very long gap (a page number far to the right) shrinks to 8 spaces; misread roman numerals at the start of a line are fixed. */
+/** Trailing spaces and extra blank lines go; a very long gap (a page number far to the right) shrinks to 8 spaces; misread roman numerals at the start of a line and an "I" read as "|" are fixed. */
 export function tidyOcr(s: string) {
-  return s.replace(/\r/g, "").replace(/[ \t]+$/gm, "").replace(/ {9,}/g, " ".repeat(8)).replace(/\n{3,}/g, "\n\n")
+  return readI(s).replace(/\r/g, "").replace(/[ \t]+$/gm, "").replace(/ {9,}/g, " ".repeat(8)).replace(/\n{3,}/g, "\n\n")
     // (iti) -> (iii), (it) -> (ii), (1v) -> (iv); a single letter stays, since (l) is a list letter.
     .replace(/^(\s*)\(([ivxlt1|]{2,5})\)(?= )/gim, (_, sp: string, r: string) => `${sp}(${r.replace(/[lt1|]/gi, "i")})`)
     .trim();

@@ -4,5 +4,5 @@
     "strict": true, "noImplicitAny": false, "skipLibCheck": true, "esModuleInterop": true,
     "allowImportingTsExtensions": true, "noEmit": true, "types": ["node"], "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "include": ["server", "scripts", "web"]
+  "include": ["server", "scripts", "shared", "web"]
 }
