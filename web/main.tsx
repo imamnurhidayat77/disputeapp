@@ -4,7 +4,7 @@ import { SignIn, Setup, Account, Users as UsersPage } from "./pages/account";
 import { useLoad, MeCtx, CaseCtx, claimTask, endClaimTask, canWrite, type Me } from "./shared";
 import { AskAi } from "./assist";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Routes, Route, NavLink, Link, Outlet, Navigate, useNavigate, useParams, useLocation } from "react-router-dom";
+import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, NavLink, Link, Outlet, Navigate, useNavigate, useParams, useLocation } from "react-router-dom";
 import { api, LIBS } from "./api";
 import "./styles.css";
 import { CaseList, CaseHome, Members } from "./pages/cases";
@@ -303,11 +303,9 @@ function CaseLayout() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(
-  <BrowserRouter>
-    <ToastProvider><DialogProvider>
-    <Routes>
-      <Route element={<Shell />}>
+// A data router: useUnsaved needs it to stop a page change.
+const router = createBrowserRouter(createRoutesFromElements(
+      <Route element={<ToastProvider><DialogProvider><Shell /></DialogProvider></ToastProvider>}>
         <Route index element={<Start />} />
         <Route element={<HomeLayout />}>
           <Route path="home" element={<HomePage />} />
@@ -335,8 +333,6 @@ createRoot(document.getElementById("root")!).render(
           <Route path="trash" element={<TrashPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/home" replace />} />
-      </Route>
-    </Routes>
-    </DialogProvider></ToastProvider>
-  </BrowserRouter>,
-);
+      </Route>,
+));
+createRoot(document.getElementById("root")!).render(<RouterProvider router={router} />);

@@ -2,7 +2,7 @@ import { areaTile } from "../areas";
 import React, { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, money, fmtDate, fmtDateTime, label } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, useTrash } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, useTrash, useUnsaved } from "../shared";
 import { LinkEditor, type LinkDraft } from "./evidence";
 import { Citation } from "./library";
 import { Plus, X, ArrowLeft, Alert } from "../icons";
@@ -60,7 +60,7 @@ export function Financial() {
             <thead><tr><th>Type of amount</th><th className="num">Entries</th><th className="num">Total</th></tr></thead>
             <tbody>{data.categories.map((c: any) => <tr key={c.category}><td>{cat(c.category)}</td><td className="num">{c.n}</td><td className="num">{money(c.total)}</td></tr>)}</tbody>
           </table>
-        ) : <div className="empty"><b>No transactions yet.</b><div>Import a CSV ledger with the columns date, reference, description, category and amount into the <Link to={`/cases/${kase.id}/library/financial`}>Financial library</Link>. Scenarios can be created once records exist.</div></div>}
+        ) : <div className="empty"><b>No transactions yet.</b><div>Import a CSV ledger or bank statement with the columns date and amount (or debit and credit), and reference, description and category if you have them, into the <Link to={`/cases/${kase.id}/library/financial`}>Financial library</Link>. Scenarios can be created once records exist.</div></div>}
       </section>
 
       {data.categories.length > 0 && <section className="section">
@@ -189,6 +189,8 @@ export function ScenarioPage() {
 function ScenarioForm({ s, categories, onDone }: { s: any; categories: string[]; onDone: (changed: boolean) => void }) {
   const { kase } = useCase();
   const [f, setF] = useState(() => JSON.parse(JSON.stringify(s)));
+  const [start] = useState(f);   // every edit makes a new object
+  const saved = useUnsaved(f !== start);
   const { busy, err, setErr, run } = useAction();
   const c = f.config;
   const setC = (patch: any) => setF({ ...f, config: { ...c, ...patch } });
@@ -231,7 +233,7 @@ function ScenarioForm({ s, categories, onDone }: { s: any; categories: string[];
         less: withKeys(c.less, "less"), adjustments: withKeys(c.adjustments, "adj"), assumptions: (c.assumptions || []).map((x: string) => x.trim()).filter(Boolean),
         interest: c.interest?.rate_pa ? c.interest : null,
       } };
-      if (await run(() => (f.id ? api(`/scenarios/${f.id}`, { method: "PATCH", body }) : api(`/cases/${kase.id}/scenarios`, { body })))) onDone(true);
+      if (await run(() => (f.id ? api(`/scenarios/${f.id}`, { method: "PATCH", body }) : api(`/cases/${kase.id}/scenarios`, { body })))) { saved(); onDone(true); }
     }}>
       <ErrorBox msg={err} />
       <div className="grid2">

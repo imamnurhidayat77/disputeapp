@@ -1376,6 +1376,7 @@ button:disabled:not(.secondary):not(.ghost):not(.link):not(.tab):not(.iconbtn):n
 @media (max-width: 640px) {
   .tabs { display: flex; flex-wrap: wrap; overflow: visible; }
   .tabs .tab { flex: 1 1 auto; text-align: center; }
+  .nextbar > .nextacts { flex: 1 1 100%; }
 }
 /* The document reader is not a .pad page but follows the same rhythm. */
 .docpane > * { margin-top: 0; margin-bottom: 0; }

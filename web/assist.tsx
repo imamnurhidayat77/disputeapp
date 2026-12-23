@@ -2,7 +2,7 @@
 import React, { useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmtDate, money } from "./api";
-import { MeCtx, ErrorBox } from "./shared";
+import { MeCtx, ErrorBox, useUnsaved } from "./shared";
 import { Modal, Button, Field, Textarea, useToast } from "./ui";
 import { cat } from "./pages/financial";
 import { ArrowUp, Sparkle, Copy, Check, Plus, Alert } from "./icons";
@@ -306,6 +306,7 @@ export function ExecSummary({ kase, ai, write, onSaved }: { kase: any; ai: boole
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const dirty = text.trim() !== (kase.exec_summary ?? "").trim();
+  useUnsaved(write && dirty);
   const draft = async () => {
     setBusy("ai"); setErr("");
     try { setText((await api(`/cases/${kase.id}/ai-exec-summary`, { method: "POST" })).text); } catch (x: any) { setErr(x.message); }

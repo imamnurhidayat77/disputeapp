@@ -3,7 +3,7 @@ import { useConfirm, SkeletonLines, SkeletonCards } from "../ui";
 import React, { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, fmtDateTime } from "../api";
-import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox } from "../shared";
+import { useLoad, useCase, canWrite, PageHead, useAction, ErrorBox, useUnsaved } from "../shared";
 import { useAiOn, NotesAi } from "../assist";
 import { Plus, ArrowLeft } from "../icons";
 
@@ -89,13 +89,15 @@ export function NotePage() {
 function NoteForm({ note, evidence, onDone }: { note: any; evidence: any[]; onDone: (changed: boolean) => void }) {
   const { kase } = useCase();
   const [n, setN] = useState(note);
+  const [start] = useState(n);   // every edit makes a new object
+  const saved = useUnsaved(n !== start);
   const { busy, err, run } = useAction();
   const toggle = (k: "claim_ids" | "evidence_ids", id: number) => setN({ ...n, [k]: n[k].includes(id) ? n[k].filter((x: number) => x !== id) : [...n[k], id] });
   return (
     <form className="card formcard" onSubmit={async (e) => {
       e.preventDefault();
       const body = { title: n.title, body: n.body, note_type: n.note_type, status: n.status, whole_dispute: !!n.whole_dispute, claim_ids: n.claim_ids, evidence_ids: n.evidence_ids };
-      if (await run(() => (n.id ? api(`/notes/${n.id}`, { method: "PATCH", body }) : api(`/cases/${kase.id}/notes`, { body })))) onDone(true);
+      if (await run(() => (n.id ? api(`/notes/${n.id}`, { method: "PATCH", body }) : api(`/cases/${kase.id}/notes`, { body })))) { saved(); onDone(true); }
     }}>
       <ErrorBox msg={err} />
       <label className="block">Title<input required autoFocus value={n.title} onChange={(e) => setN({ ...n, title: e.target.value })} /></label>

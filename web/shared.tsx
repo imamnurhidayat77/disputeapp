@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useBlocker } from "react-router-dom";
 import { api } from "./api";
 import { useConfirm, useToast } from "./ui";
 
@@ -37,6 +38,26 @@ export function useAction() {
     try { await fn(); return true; } catch (e: any) { setErr(e.message || "Something went wrong."); return false; } finally { setBusy(false); }
   };
   return { busy, err, setErr, run };
+}
+/** Asks before unsaved text is lost, on a link inside the app as well as on closing or reloading the browser tab.
+ *  Use it once per page. Returns a function to call right after saving, so moving on does not ask. */
+export function useUnsaved(dirty: boolean) {
+  const confirm = useConfirm();
+  const saved = useRef(false);
+  useEffect(() => { saved.current = false; }, [dirty]);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && !saved.current && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    confirm({ title: "Leave without saving?", body: "What you wrote on this page has not been saved and will be lost.", confirmLabel: "Leave without saving", cancelLabel: "Keep editing", tone: "danger" })
+      .then((leave) => (leave ? blocker.proceed() : blocker.reset()));
+  }, [blocker.state]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  return () => { saved.current = true; };
 }
 export const ErrorBox = ({ msg }: { msg: string }) => (msg ? <div className="error" role="alert">{msg}</div> : null);
 
