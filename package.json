@@ -43,5 +43,8 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.4"
   },
-  "type": "module"
+  "type": "module",
+  "overrides": {
+    "htmlparser2": "^12.0.0"
+  }
 }
