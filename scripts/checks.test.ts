@@ -267,7 +267,8 @@ test("odd requests are refused with a reason, not a server error", async () => {
   // Someone without access is refused before their files are read.
   const other = run("INSERT INTO cases (title, parties) VALUES ('Theirs', '[]')").id;
   assert.equal((await addText(other, "a.txt", "x")).status, 403);
-  const locked = (email: string, n: number) => Promise.all(Array.from({ length: n }, (_, i) => fetch(`${base}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: email.replace("#", String(i)), password: "wrong password" }) }).then((r) => r.status)));
+  // One fixed address: "localhost" can be IPv4 or IPv6 from one request to the next, and the limit counts per address.
+  const locked = (email: string, n: number) => Promise.all(Array.from({ length: n }, (_, i) => fetch(`${base.replace("localhost", "127.0.0.1")}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: email.replace("#", String(i)), password: "wrong password" }) }).then((r) => r.status)));
   assert.ok((await locked("same@example.com", 9)).includes(429));
   assert.ok((await locked("user#@example.com", 40)).includes(429));
 });
