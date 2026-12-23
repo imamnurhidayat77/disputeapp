@@ -1,5 +1,5 @@
 import "./pdftools.ts";
-import { HttpError } from "./errors.ts";
+import { HttpError, fail } from "./errors.ts";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -13,7 +13,7 @@ import {
 } from "docx";
 import { all, get, run, J } from "./db.ts";
 import { saveBlob, localPath } from "./storage.ts";
-import { evidenceView, reportView } from "./ai.ts";
+import { evidenceView, reportView, sourceChanges } from "./ai.ts";
 import { areaFile } from "./thumbs.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -22,12 +22,47 @@ const anchor = (ref: string) => "x_" + ref.replace(/[^A-Za-z0-9]/g, "_");
 
 /* ------------------------------------------------------------------ pack model */
 
+const approvedClaims = (caseId: number) => all("SELECT * FROM claims WHERE case_id=? AND status='approved' AND deleted_at IS NULL ORDER BY sort_order, id", caseId).map((c) => {
+  const v = get("SELECT * FROM claim_versions WHERE claim_id=? ORDER BY version_no DESC LIMIT 1", c.id);
+  return { ...c, version: v, content: J(v.content), inputs: J(v.inputs) };
+});
+
+/** Evidence and report references in a text, as written in its square brackets: "EV-001", "FR-2 v1". */
+const refsIn = (text: string | null | undefined) => [...(text ?? "").matchAll(/\[([^\]]+)\]/g)]
+  .flatMap((m) => m[1].match(/\bEV-\d+|\bFR-\d+(?: v\d+)?/g) ?? []);
+
+export type PackNote = { claim_id: number | null; ref: string; message: string };
+/**
+ * Blockers stop a pack: it would show text nobody approved, an unfinished passage or a reference that leads nowhere.
+ * Warnings do not: an approved claim may go on citing the version it was written from.
+ */
+export function packCheck(caseId: number): { blockers: PackNote[]; warnings: PackNote[] } {
+  const blockers: PackNote[] = [], warnings: PackNote[] = [];
+  const check = (claim_id: number | null, ref: string, texts: (string | null | undefined)[], more: string[] = []) => {
+    const block = (message: string) => blockers.push({ claim_id, ref, message });
+    if (texts.some((t) => /\[GAP:/i.test(t ?? ""))) block("The text still has a [GAP: …] note. Fill it in or take it out.");
+    const refs = [...new Set([...texts.flatMap(refsIn), ...more])];
+    const evidence = refs.filter((r) => r.startsWith("EV")).map((r) => ({ ref: r, row: get("SELECT updated_at FROM evidence WHERE case_id=? AND ref=? AND deleted_at IS NULL", caseId, r) }));
+    const missing = [...evidence.filter((e) => !e.row).map((e) => e.ref), ...refs.filter((r) => r.startsWith("FR") && !get("SELECT 1 FROM reports WHERE case_id=? AND ref=?", caseId, r))];
+    if (missing.length) block(`${missing.join(", ")} ${missing.length === 1 ? "is cited but does" : "are cited but do"} not exist in this case. Correct the reference${missing.length === 1 ? "" : "s"}.`);
+    return evidence.filter((e) => e.row);
+  };
+  for (const c of approvedClaims(caseId)) {
+    const k = c.content;
+    const cited = check(c.id, c.ref, [k.summary, k.detail, k.amount_basis, k.remedy_text], [...(k.attached_evidence || []).map((a: any) => a.ref), ...(k.amount_report_ref ? [k.amount_report_ref] : [])]);
+    // The exhibits print "What it shows" as it stands now, so it has to be what was approved.
+    const edited = cited.filter((e) => get("SELECT 1 FROM evidence WHERE case_id=? AND ref=? AND updated_at>created_at AND updated_at>=?", caseId, e.ref, c.version.approved_at)).map((e) => e.ref);
+    if (edited.length) blockers.push({ claim_id: c.id, ref: c.ref, message: `The explanation of ${edited.join(", ")} was edited after this claim was approved. Read it again and approve the claim again.` });
+    for (const message of sourceChanges(c.inputs)) if (!edited.some((r) => message.startsWith(`Evidence ${r} was edited`))) warnings.push({ claim_id: c.id, ref: c.ref, message });
+  }
+  const kase = get("SELECT exec_summary, description, outcome_sought FROM cases WHERE id=?", caseId);
+  check(null, "Executive summary", [kase.exec_summary || kase.description, kase.outcome_sought]);
+  return { blockers, warnings };
+}
+
 export function buildPackModel(caseId: number, versionNo: number) {
   const kase = get("SELECT * FROM cases WHERE id=?", caseId);
-  const claims = all("SELECT * FROM claims WHERE case_id=? AND status='approved' AND deleted_at IS NULL ORDER BY sort_order, id", caseId).map((c) => {
-    const v = get("SELECT * FROM claim_versions WHERE claim_id=? ORDER BY version_no DESC LIMIT 1", c.id);
-    return { ...c, version: v, content: J(v.content), inputs: J(v.inputs) };
-  });
+  const claims = approvedClaims(caseId);
   if (!claims.length) throw new HttpError(409, "No approved claims to include. Approve at least one claim first.");
 
   // evidence cited: attached evidence of each approved claim + refs cited in the text
@@ -35,12 +70,7 @@ export function buildPackModel(caseId: number, versionNo: number) {
   const repRefs = new Set<string>();
   for (const c of claims) {
     for (const a of c.content.attached_evidence || []) evRefs.add(a.ref);
-    for (const m of `${c.content.summary}\n${c.content.detail}\n${c.content.amount_basis}`.matchAll(/\[([^\]]+)\]/g))
-      for (const part of m[1].split(/[;,]/)) {
-        const r = part.trim().split(":")[0].trim();
-        if (/^EV-\d+$/.test(r)) evRefs.add(r);
-        if (/^FR-\d+ v\d+$/.test(r)) repRefs.add(r);
-      }
+    for (const r of [c.content.summary, c.content.detail, c.content.amount_basis].flatMap(refsIn)) (r.startsWith("EV") ? evRefs : repRefs).add(r);
     if (c.content.amount_report_ref) repRefs.add(c.content.amount_report_ref);
   }
   const evidence = [...evRefs].sort().map((ref) => {
@@ -582,6 +612,8 @@ export async function renderPdf(m: Model, versionNo: number, file: string) {
 export async function issuePack(caseId: number, userId: number) {
   const versionNo = (get("SELECT MAX(version_no) m FROM packs WHERE case_id=?", caseId)?.m || 0) + 1;
   const m = buildPackModel(caseId, versionNo);
+  const { blockers } = packCheck(caseId);
+  if (blockers.length) fail(409, `This pack cannot be issued yet. ${blockers.slice(0, 5).map((b) => `${b.ref}: ${b.message}`).join(" ")}`);
   // Exhibits show the cited PDF page, which pdftoppm renders from a file on this machine.
   for (const d of m.docs.values()) if (d?.kind === "pdf" && d.file_path) d.local = await localPath(d.file_path);
   // An area of a page image is shown as the area itself, cut from the original file.

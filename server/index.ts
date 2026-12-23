@@ -11,11 +11,11 @@ import { ocrAvailable, queueReadAgain, resumeOcr, startOcr } from "./ocr.ts";
 import { thumbFile, areaFile, areaText, pageTurn, pageWords, pageShapes } from "./thumbs.ts";
 import type { Region } from "./png.ts";
 import { applyForwards, cleanForwardParties } from "./forward.ts";
-import { runScenario } from "./finance.ts";
+import { runScenario, checkScenario, LEDGER_DOCS } from "./finance.ts";
 import { suggestLibraries, documentDetails, documentSummary, suggestNotes, suggestCategories, suggestEvents, checkPack, askCase, draftExecSummary, OFF_TOPIC } from "./assist.ts";
 import { looksLikeInjection, askQuotaLeft } from "./guard.ts";
 import { evidenceView, noteView, reportView, summarise, draft, sourceChanges, gatherClaimInputs, snapshotInputs, aiEnabled, MODEL, findPassages, suggestClaims, suggestArguments } from "./ai.ts";
-import { issuePack } from "./pack.ts";
+import { issuePack, packCheck } from "./pack.ts";
 import { caseTodo } from "./todo.ts";
 import { trashDocument, trashEvidence, trashClaim, trashScenario, trashCase, listTrash, restore, purge, trashCaseOf } from "./trash.ts";
 import { sendBlob, displayName, localPath, sizeOnDisk } from "./storage.ts";
@@ -767,9 +767,11 @@ function nextRef(caseId: number) {
   const n = all("SELECT ref FROM evidence WHERE case_id=?", caseId).reduce((m, r) => Math.max(m, Number(r.ref.split("-")[1])), 0);
   return `EV-${String(n + 1).padStart(3, "0")}`;
 }
-function addLinks(evId: number, links: any[] = []) {
+function addLinks(caseId: number, evId: number, links: any[] = []) {
+  if (!Array.isArray(links)) fail(400, "Claim links must be a list.");
+  idsInCase("claims", links.map((l) => l?.claim_id), caseId, "Linked claims");
   for (const l of links) {
-    if (!l.claim_id || !l.point?.trim()) fail(400, "Each claim link needs a claim and the specific point it addresses.");
+    if (typeof l.point !== "string" || !l.point.trim()) fail(400, "Each claim link needs a claim and the specific point it addresses.");
     if (!["supports", "contradicts", "context"].includes(l.relation)) fail(400, "Relation must be supports, contradicts or context.");
     run("INSERT INTO evidence_links (evidence_id, claim_id, point, relation) VALUES (?,?,?,?)", evId, l.claim_id, l.point.trim(), l.relation);
   }
@@ -890,7 +892,7 @@ app.post("/api/cases/:cid/evidence", (req: Req, res) => {
     const ref = nextRef(cid(req));
     const r = run("INSERT INTO evidence (case_id, ref, kind, document_id, report_id, extract, location, explanation, created_by) VALUES (?,?,?,?,?,?,?,?,?)",
       cid(req), ref, kind, docId, repId, extract, JSON.stringify(location), b.explanation ?? null, req.user.id);
-    addLinks(r.id, b.links);
+    addLinks(cid(req), r.id, b.links ?? []);
     // Made from an important passage: the passage becomes this evidence item, so the blue mark goes.
     if (b.highlight_id != null) {
       const h = get("SELECT id FROM highlights WHERE id=? AND document_id=?", b.highlight_id, docId);
@@ -905,14 +907,18 @@ app.post("/api/cases/:cid/evidence", (req: Req, res) => {
 });
 app.get("/api/evidence/:id", (req: Req, res) => { need(req, caseOf.evidence(req.params.id)); res.json(evidenceView(Number(req.params.id))); });
 app.patch("/api/evidence/:id", (req: Req, res) => {
-  need(req, caseOf.evidence(req.params.id), true);
-  run("UPDATE evidence SET explanation=?, updated_at=datetime('now') WHERE id=?", req.body.explanation ?? null, req.params.id);
+  const c = caseOf.evidence(req.params.id); need(req, c, true);
+  const explanation = text(req.body.explanation, 20_000, "Explanation");
+  if (explanation === undefined) fail(400, "Send the explanation to save.");
+  // updated_at tells the pack check that approved evidence changed, so saving the same words must not move it.
+  if (run("UPDATE evidence SET explanation=?, updated_at=datetime('now') WHERE id=? AND explanation IS NOT ?", explanation, req.params.id, explanation).changes)
+    audit(c, req.user.id, "evidence.update", { id: Number(req.params.id) });
   res.json(evidenceView(Number(req.params.id)));
 });
 app.post("/api/evidence/:id/links", (req: Req, res) => {
   const c = caseOf.evidence(req.params.id); need(req, c, true);
   if (caseOf.claim(req.body.claim_id) !== c) fail(400, "Claim not in this case");
-  addLinks(Number(req.params.id), [req.body]);
+  addLinks(c, Number(req.params.id), [req.body]);
   res.json(evidenceView(Number(req.params.id)));
 });
 app.patch("/api/links/:id", (req: Req, res) => {
@@ -1037,8 +1043,8 @@ app.delete("/api/notes/:id", (req: Req, res) => {
 app.get("/api/cases/:cid/financial", (req: Req, res) => {
   need(req, cid(req));
   res.json({
-    transactions: all("SELECT t.*, d.title doc_title, d.version_label FROM transactions t JOIN documents d ON d.id=t.document_id WHERE t.case_id=? AND d.deleted_at IS NULL ORDER BY tx_date, row_no", cid(req)),
-    categories: all("SELECT category, COUNT(*) n, SUM(amount) total FROM transactions WHERE case_id=? AND document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL) GROUP BY category", cid(req)),
+    transactions: all(`SELECT t.*, d.title doc_title, d.version_label FROM transactions t JOIN documents d ON d.id=t.document_id WHERE t.case_id=? AND t.document_id IN (${LEDGER_DOCS}) ORDER BY tx_date, row_no`, cid(req)),
+    categories: all(`SELECT category, COUNT(*) n, SUM(amount) total FROM transactions WHERE case_id=? AND document_id IN (${LEDGER_DOCS}) GROUP BY category`, cid(req)),
     scenarios: all("SELECT * FROM scenarios WHERE case_id=? AND deleted_at IS NULL ORDER BY id", cid(req)).map((s) => ({
       ...s, config: J(s.config),
       reports: all("SELECT id, ref, version_no, result, created_at FROM reports WHERE scenario_id=? ORDER BY version_no DESC", s.id),
@@ -1048,7 +1054,8 @@ app.get("/api/cases/:cid/financial", (req: Req, res) => {
 app.post("/api/cases/:cid/scenarios", (req: Req, res) => {
   need(req, cid(req), true);
   if (typeof req.body.name !== "string" || !req.body.name.trim()) fail(400, "Give the scenario a name.");
-  if (!req.body.config?.period?.from || !req.body.config?.period?.to) fail(400, "Set the period the scenario covers.");
+  text(req.body.name, 300, "Name"); text(req.body.description, 5000, "Description");
+  checkScenario(req.body.config, cid(req));
   const r = run("INSERT INTO scenarios (case_id, name, description, config) VALUES (?,?,?,?)", cid(req), req.body.name.trim(), req.body.description ?? "", JSON.stringify(req.body.config));
   audit(cid(req), req.user.id, "scenario.create", { scenario: r.id });
   res.json({ id: r.id });
@@ -1058,6 +1065,7 @@ app.patch("/api/scenarios/:id", (req: Req, res) => {
   const s = get("SELECT * FROM scenarios WHERE id=?", req.params.id);
   text(req.body.name, 300, "Name"); text(req.body.description, 5000, "Description");
   if (req.body.name !== undefined && !String(req.body.name).trim()) fail(400, "Give the scenario a name.");
+  if (req.body.config !== undefined) checkScenario(req.body.config, s.case_id);
   audit(s.case_id, req.user.id, "scenario.update", { scenario: s.id });
   run("UPDATE scenarios SET name=?, description=?, config=? WHERE id=?", req.body.name ?? s.name, req.body.description ?? s.description, req.body.config ? JSON.stringify(req.body.config) : s.config, s.id);
   res.json({ ok: true });
@@ -1130,7 +1138,7 @@ app.patch("/api/claims/:id", (req: Req, res) => {
   checkClaim(b, c.case_id, c.id);
   const vals = f.map((k) => (k in b ? (k === "attached_evidence" && typeof b[k] !== "string" ? JSON.stringify(b[k]) : b[k]) : c[k]));
   // editing an approved claim moves it back to review; the approved version stays in history
-  const status = f.some((k) => k in b && k !== "title") && c.status === "approved" ? "in_review" : c.status;
+  const status = f.some((k) => k in b) && c.status === "approved" ? "in_review" : c.status;
   run(`UPDATE claims SET ${f.map((k) => `${k}=?`).join(", ")}, status=?, updated_at=datetime('now') WHERE id=?`, ...vals, status, c.id);
   audit(c.case_id, req.user.id, "claim.update", { claim: c.id, fields: f.filter((k) => k in b) });
   res.json({ ok: true });
@@ -1240,6 +1248,8 @@ app.get("/api/cases/:cid/packs", (req: Req, res) => {
   need(req, cid(req));
   res.json(all("SELECT p.id, p.version_no, p.title, p.issued_at, u.name issued_by FROM packs p LEFT JOIN users u ON u.id=p.issued_by WHERE case_id=? ORDER BY version_no DESC", cid(req)));
 });
+/** What must be fixed before a pack can be issued, and what is worth knowing first. */
+app.get("/api/cases/:cid/pack-check", (req: Req, res) => { need(req, cid(req)); res.json(packCheck(cid(req))); });
 app.post("/api/cases/:cid/packs", async (req: Req, res) => {
   need(req, cid(req), true);
   const r = await issuePack(cid(req), req.user.id);

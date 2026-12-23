@@ -264,7 +264,7 @@ function ImportForm({ lib, docs, onDone, onClose, initial }: { lib: string; docs
   return (
     <>
     <Modal size="lg" title={`Import into ${LIBS[lib]}`} busy={!!busy} onClose={onClose}
-      description={<>Accepted: {ACCEPT[lib].replaceAll(",", ", ")}. A .zip is opened and each file in it is imported.{lib === "financial" && " CSV columns: date, reference, description, category, amount."} Up to 50 MB per file.</>}
+      description={<>Accepted: {ACCEPT[lib].replaceAll(",", ", ")}. A .zip is opened and each file in it is imported.{lib === "financial" && " CSV files need the columns date and amount (or debit and credit); reference, description and category are optional. Dates are read day first."} Up to 50 MB per file.</>}
       onSubmit={async (e) => {
         const form = new FormData(e.currentTarget); form.append("library", lib);
         let r: ImportResult = { ids: [], skipped: [] };

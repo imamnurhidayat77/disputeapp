@@ -14,6 +14,7 @@ import { unzip, looksLikeZip, ZIP_LIMITS } from "./unzip.ts";
 import { markForOcr, startOcr } from "./ocr.ts";
 import { warmTurns } from "./thumbs.ts";
 import { forwardFields, outerHop } from "./forward.ts";
+import { readLedger, type LedgerRow } from "./ledger.ts";
 
 export type Page = { n: number; label: string; text: string; meta?: any };
 export type Library = "correspondence" | "contracts" | "legal" | "reports" | "financial";
@@ -90,7 +91,7 @@ export function clauseAt(pages: Page[], pageIdx: number, offset: number): string
   return null;
 }
 
-export function parseCsv(text: string): string[][] {
+export function parseCsv(text: string, keepBlank = false): string[][] {
   const rows: string[][] = [];
   let row: string[] = [], cur = "", q = false;
   for (let i = 0; i < text.length; i++) {
@@ -105,7 +106,7 @@ export function parseCsv(text: string): string[][] {
     else if (c !== "\r") cur += c;
   }
   if (cur || row.length) { row.push(cur); rows.push(row); }
-  return rows.filter((r) => r.some((x) => x.trim() !== ""));
+  return keepBlank ? rows : rows.filter((r) => r.some((x) => x.trim() !== ""));
 }
 
 type Common = { caseId: number; library: Library; userId: number; title?: string; versionOf?: number | null; versionLabel?: string; docDate?: string; parties?: string[] };
@@ -284,7 +285,7 @@ function fromMsg(buf: Buffer, name: string): Mail {
 type Prepared = {
   name: string; buf: Buffer; sha256: string; library: Library;
   doc: Record<string, any>;            // documents row, without file, case, version or parent
-  rows?: string[][];                   // ledger rows of a CSV, as [date, reference, description, category, amount]
+  rows?: LedgerRow[];                  // ledger rows of a CSV
   children: Prepared[];                // email attachments
   zipOf?: Prepared;                    // the zip attachment this file was unpacked from
   unpacked?: { name: string; files: number }[]; // zip attachments unpacked on import
@@ -369,13 +370,10 @@ async function prepareFile(name: string, buf: Buffer, mime: string, library: Lib
   }
   if (ext === ".csv" || mime === "text/csv") {
     const all = parseCsv(buf.toString("utf8"));
-    const [head = [], ...data] = all;
-    const h = head.map((x) => x.trim().toLowerCase());
-    const col = (n: string) => h.indexOf(n);
-    const rows = col("date") >= 0 && col("amount") >= 0
-      ? data.map((r) => [r[col("date")], r[col("reference")] ?? "", r[col("description")] ?? "", (r[col("category")] ?? "uncategorised").trim(), r[col("amount")]])
-      : undefined;
-    return { ...base, rows, doc: { mime: "text/csv", kind: "csv", title: title || name, pages: [{ n: 1, label: "Table", text: all.map((r) => r.join(" | ")).join("\n"), meta: { header: head } }] } };
+    let ledger: ReturnType<typeof readLedger> = { head: all[0] ?? [], rows: [] };
+    // An email attachment may be any CSV: it is kept as a document even when it is not a ledger.
+    try { ledger = readLedger(name, parseCsv(buf.toString("utf8"), true)); } catch (e) { if (!attachment) throw e; }
+    return { ...base, rows: ledger.rows, doc: { mime: "text/csv", kind: "csv", title: title || name, pages: [{ n: 1, label: "Table", text: all.map((r) => r.join(" | ")).join("\n"), meta: { header: ledger.head } }] } };
   }
   if (/^image\//.test(mime) || [".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(ext)) {
     return { ...base, doc: { mime, kind: "image", title: title || name, pages: [{ n: 1, label: "Image", text: "" }] } };
@@ -448,9 +446,9 @@ export async function ingestFiles(c: Common, uploads: Upload[], attachTo?: Attac
         const id = insertDoc({ ...cc, library: p.library }, { ...p.doc, file_path: keys.get(p), sha256: p.sha256, size: p.buf.length, parent_id: parent,
           from_zip: p.zipOf ? written.get(p.zipOf) : p.doc.from_zip });
         written.set(p, id);
-        (p.rows ?? []).forEach((r, i) =>
+        for (const r of p.rows ?? [])
           run("INSERT INTO transactions (case_id, document_id, row_no, tx_date, reference, description, category, amount) VALUES (?,?,?,?,?,?,?,?)",
-            c.caseId, id, i + 2, r[0], r[1], r[2], r[3], Number(r[4])));
+            c.caseId, id, r.row, r.date, r.reference, r.description, r.category, r.amount);
         for (const ch of p.children) write(ch, { ...cc, versionOf: null, versionLabel: undefined }, id);
         return id;
       };

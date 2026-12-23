@@ -120,7 +120,7 @@ Record anything not yet covered as a known risk.
 1. **Understand first:** read the code you are changing and the callers it affects.
 2. **Smallest complete change:** solve the whole problem, nothing more. Never trade away validation, security, data-loss handling or accessibility to make a change smaller.
 3. **Verify before you say it is done:**
-   - `npm run typecheck` and `npm run build`
+   - `npm run typecheck`, `npm test` and `npm run build`
    - `DATA_DIR=<scratch> npm run seed && DATA_DIR=<scratch> npm run demo:walkthrough` after server changes (then `git checkout -- demo/`)
    - open every changed screen in a browser, desktop and 375 px wide
    - for security changes, test the refusal path too (wrong role, bad input, cross-site request)
@@ -134,5 +134,6 @@ Record anything not yet covered as a known risk.
 - `npm run dev:api` + `npm run dev:web`: development.
 - `npm run build && npm start`: single server on :3001.
 - `npm run typecheck`: TypeScript check.
+- `npm test`: checks for ledger import, amounts, case boundaries and pack contents (own scratch data).
 - `deploy/vps/`: VPS deploy (Docker + Cloudflare Tunnel, database and files backed up to R2). `deploy/cloudflare/`: Cloudflare Containers deploy. See their READMEs.
 - `npm run setup:pdf`: builds the PDFKit stand-ins for `pdftotext` / `pdftoppm` on macOS when poppler is missing.
