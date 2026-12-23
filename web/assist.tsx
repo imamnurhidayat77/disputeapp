@@ -1,4 +1,5 @@
 // Optional AI helpers. Every one proposes; the person ticks what to keep, and nothing is saved without that click.
+import { readI } from "../shared/readI";
 import React, { useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmtDate, money } from "./api";
@@ -160,7 +161,7 @@ export function EventsAi({ caseId, onClose, onDone }: { caseId: number; onClose:
         say(`The AI has read ${r.total - r.unread.length} of ${r.total} documents. You can close this and come back: what it has read is kept.`);
       }
     }}
-    item={(e) => <Item head={`${fmtDate(e.date)} · ${e.title}`} sub={e.document} body={<>“{e.extract}”</>} />}
+    item={(e) => <Item head={`${fmtDate(e.date)} · ${e.title}`} sub={e.document} body={<>“{readI(e.extract)}”</>} />}
     group={(e) => e.date.slice(0, 4)}
     addLabel={(n) => `Add ${n} ${n === 1 ? "event" : "events"}`}
     save={async (keep) => {
@@ -241,7 +242,7 @@ export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void
   };
   const retry = (i: number) => send(turns[i].q, turns.slice(0, i));
   const copy = async (t: Turn) => {
-    const src = (t.sources || []).map((s: any, k: number) => `[${k + 1}] ${s.document}, page ${s.page}: "${s.extract}"`).join("\n");
+    const src = (t.sources || []).map((s: any, k: number) => `[${k + 1}] ${s.document}, page ${s.page}: "${readI(s.extract)}"`).join("\n");
     try { await navigator.clipboard.writeText(src ? `${t.a}\n\nSources:\n${src}` : t.a!); setCopied(t.id); setTimeout(() => setCopied(-1), 1500); } catch { /* clipboard refused: nothing to undo */ }
   };
   const left = MAX_Q - q.length;
@@ -283,7 +284,7 @@ export function AskAi({ caseId, onClose }: { caseId: number; onClose: () => void
                     {!!t.sources?.length && <div className="chat-sources">
                       <div className="chat-sources-head">Sources</div>
                       <ol>{t.sources.map((s: any, k: number) => (
-                        <li key={k}><span className="src-n" aria-hidden="true">{k + 1}</span><div className="src-text"><q>{s.extract}</q>
+                        <li key={k}><span className="src-n" aria-hidden="true">{k + 1}</span><div className="src-text"><q>{readI(s.extract)}</q>
                           <Link to={`/cases/${caseId}/documents/${s.document_id}`} onClick={onClose}>{s.document} · page {s.page}</Link></div></li>
                       ))}</ol>
                     </div>}

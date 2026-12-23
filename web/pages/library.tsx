@@ -1,3 +1,4 @@
+import { readI } from "../../shared/readI";
 import { areaTile } from "../areas";
 import { EmptyState, useConfirm, DateInput, DateRange, SearchInput, Modal, Button, useToast, PageSkeleton, SkeletonRows, SkeletonLines, Menu, Segmented, type MenuItem } from "../ui";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -1026,7 +1027,7 @@ function DocumentPage() {
               ? <img className={`area-crop${cropIn ? " in" : ""}`} src={areaUrl(doc.id, sel.page, sel.region)} alt={`The chosen area, ${sel.page_label.toLowerCase()}`}
                   width={cropShape ? Math.round(cropShape * 1000) : undefined} height={cropShape ? 1000 : undefined}
                   onLoad={() => setCropIn(true)} onError={() => setCropIn(true)} />
-              : <blockquote>{sel.extract}</blockquote>}
+              : <blockquote>{readI(sel.extract)}</blockquote>}
             <div className="small muted">Location: {sel.page_label}</div>
             {sel.region && <label className="block">OCR text <span className="opt">optional caption, read by machine: the image is the evidence</span>
               <textarea rows={3} value={ocr.text} disabled={ocr.busy} placeholder={ocr.busy ? "Reading the text in this area…" : "No text found. You can type a caption, or leave it empty."} onChange={(e) => setOcr({ text: e.target.value })} />
@@ -1055,7 +1056,7 @@ function DocumentPage() {
               <li key={h.id} className="card hlcard">
                 {h.region
                   ? <button className="ghost hl-jump" onClick={() => jumpTo(h)} aria-label={`Show the important area on page ${h.page}`}><img className="area-crop sm" src={areaUrl(doc.id, h.page, h.region)} alt="" loading="lazy" /></button>
-                  : <button className="ghost hl-jump" onClick={() => jumpTo(h)} aria-label={`Show in the document: ${h.extract.slice(0, 80)}`}><blockquote className="clamp3">{h.extract}</blockquote></button>}
+                  : <button className="ghost hl-jump" onClick={() => jumpTo(h)} aria-label={`Show in the document: ${h.extract.slice(0, 80)}`}><blockquote className="clamp3">{readI(h.extract)}</blockquote></button>}
                 <div className="row between gap ev-foot">
                   <span className="small muted">{doc.pages.find((x: any) => x.n === h.page)?.label ?? `Page ${h.page}`}</span>
                   {write && <span className="row gap">
