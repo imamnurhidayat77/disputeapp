@@ -272,3 +272,45 @@ test("odd requests are refused with a reason, not a server error", async () => {
   assert.ok((await locked("same@example.com", 9)).includes(429));
   assert.ok((await locked("user#@example.com", 40)).includes(429));
 });
+
+test("Word clause numbers are worked out, shown with the text and used in the citation", async () => {
+  const cid = newCase();
+  const level = (level: number, format: any, text: string) => ({ level, format, text });
+  const p = (text: string, level: number, more = {}) => new docx.Paragraph({ text, numbering: { reference: "legal", level }, ...more });
+  const file = await docx.Packer.toBuffer(new docx.Document({
+    numbering: { config: [{ reference: "legal", levels: [level(0, "decimal", "%1."), level(1, "decimal", "%1.%2"), level(2, "lowerLetter", "(%3)")] }] },
+    sections: [{ children: [p("Definitions", 0), p("Payment", 0), p("Invoices", 1), p("Due dates", 1), p("In twenty days", 2), p("In writing", 2), new docx.Paragraph("Schedule"), p("Retention", 1), p("Not paid", 2)] }],
+  }));
+  const id = (await addFile(cid, "numbered.docx", file, "contracts")).body.ids[0];
+  const text = (await call("GET", `/documents/${id}`)).body.pages[0].text;
+  assert.equal(text, "1. Definitions\n2. Payment\n2.1 Invoices\n2.2 Due dates\n(a) In twenty days\n(b) In writing\nSchedule\n2.3 Retention\n(a) Not paid");
+  const start = text.indexOf("In writing");
+  const ev = (await call("POST", `/cases/${cid}/evidence`, { document_id: id, page: 1, start, end: start + 10, extract: "In writing" })).body;
+  assert.match(ev.citation, /cl\. 2\.2/);
+});
+
+test("Word numbering rules: headings, restarts, letters after z, and paragraphs without a number", async () => {
+  const { wordNumbers } = await import("../server/wordnumbers.ts");
+  const lvl = (i: number, fmt: string, text: string, more = "") => `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/>${more}<w:lvlText w:val="${text}"/></w:lvl>`;
+  const rules = `<w:abstractNum w:abstractNumId="0">${lvl(0, "decimal", "%1.", '<w:pStyle w:val="H1"/>')}${lvl(1, "decimal", "%1.%2", '<w:pStyle w:val="H2"/>')}</w:abstractNum>
+    <w:abstractNum w:abstractNumId="1">${lvl(0, "upperRoman", "Article %1")}${lvl(1, "decimal", "%1.%2", "<w:isLgl/>")}</w:abstractNum>
+    <w:abstractNum w:abstractNumId="2">${lvl(0, "lowerLetter", "(%1)")}</w:abstractNum>
+    <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num>
+    <w:num w:numId="4"><w:abstractNumId w:val="2"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>`;
+  const style = (id: string, inner: string) => `<w:style w:type="paragraph" w:styleId="${id}">${inner}</w:style>`;
+  const next = wordNumbers(rules, style("H1", '<w:numId w:val="1"/>') + style("H2", '<w:numId w:val="1"/>') + style("Sub", '<w:basedOn w:val="H2"/>') + style("Loop", '<w:basedOn w:val="Loop"/>'));
+  const seq = (...ps: [string?, string?, string?][]) => ps.map((x) => next(x[0], x[1], x[2]));
+  assert.deepEqual(seq(["H1"], ["H2"], ["Sub"], ["H2", "0"], ["H1"], ["H2"], ["Loop"], ["None"], [undefined, "99"]), ["1.", "1.1", "1.2", "", "2.", "2.1", "", "", ""]);
+  assert.deepEqual(seq([undefined, "2"], [undefined, "2"], [undefined, "2", "1"]), ["Article I", "Article II", "2.1"]);
+  const letters = Array.from({ length: 27 }, () => next(undefined, "3", undefined));
+  assert.deepEqual([letters[25], letters[26], next(undefined, "4", undefined), next(undefined, "3", undefined)], ["(z)", "(aa)", "(a)", "(b)"]);
+});
+
+test("tracked changes in Word: a deleted paragraph takes no number, and the old settings are ignored", async () => {
+  const { docxPages } = await import("../server/office.ts");
+  const num = (id: number) => `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${id}"/></w:numPr>`, words = (t: string) => `<w:r><w:t>${t}</w:t></w:r>`;
+  const zip = new ZipWriter(new Uint8ArrayWriter());
+  await zip.add("word/numbering.xml", new TextReader('<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'));
+  await zip.add("word/document.xml", new TextReader(`<w:p><w:pPr>${num(1)}</w:pPr>${words("One")}</w:p><w:p><w:pPr>${num(1)}<w:rPr><w:del w:id="1"/></w:rPr></w:pPr><w:del w:id="2"><w:r><w:delText>Gone</w:delText></w:r></w:del></w:p><w:p><w:pPr><w:tabs><w:tab w:val="left"/></w:tabs>${num(1)}</w:pPr>${words("Two")}</w:p><w:p><w:pPr><w:pPrChange w:id="3"><w:pPr>${num(1)}</w:pPr></w:pPrChange></w:pPr>${words("Plain")}</w:p>`));
+  assert.equal((await docxPages("t.docx", Buffer.from(await zip.close())))[0].text, "1. One\n\n2. Two\nPlain");
+});

@@ -446,7 +446,7 @@ function useDragOver() {
   return [over, { onDragEnter: () => setOver(true), onDragLeave: off, onDrop: off }] as const;
 }
 
-// Kept in step with IMPORTABLE in server/index.ts and the upload limit there.
+// Kept in step with IMPORTABLE in server/routes/documents.ts and the upload limit there.
 export const OK_EXT = /\.(eml|msg|pdf|docx|xlsx|txt|csv|png|jpe?g|zip)$/i;
 const MAX_MB = 50;
 const extRe = (accept: string) => new RegExp(`(${accept.split(",").map((e) => "\\" + e).join("|")})$`, "i");
